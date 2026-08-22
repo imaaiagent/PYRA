@@ -6,10 +6,11 @@ import { WebSocketServer } from "ws";
 import { api } from "./routes/api.js";
 import { x402MarketData } from "./services/x402.js";
 import { startEngine } from "./agents/engine.js";
-import { createAgent, fundAgent } from "./services/ledger.js";
+import { createAgent, fundAgent, hydrate, listAgents } from "./services/ledger.js";
 import { seedJobs } from "./services/verifier.js";
 import { bus } from "./services/events.js";
 import { startPriceFeed } from "./services/price.js";
+import { DB_ENABLED, initSchema } from "./services/db.js";
 import { PORT, CLUSTER, SIMULATION } from "./config.js";
 
 const app = express();
@@ -31,8 +32,7 @@ bus.on("activity", (item) => {
 });
 
 // --- Seed a starting economy so the frontend has something live immediately ---
-function seedEconomy() {
-  seedJobs(6);
+async function seedAgents() {
   const seeds = [
     { name: "Orion", persona: "Aggressive", skills: ["Research", "Trading"], risk: "High" },
     { name: "Nova", persona: "Analytical", skills: ["Research", "Forecasting"], risk: "Medium" },
@@ -42,17 +42,32 @@ function seedEconomy() {
   ];
   for (const s of seeds) {
     const a = createAgent({ ...s, capital: 5, dailyLimit: 1, maxTx: 0.1 });
-    fundAgent(a, 5);
+    await fundAgent(a, 5);
   }
 }
 
-server.listen(PORT, "0.0.0.0", () => {
-  seedEconomy();
+async function boot() {
+  if (DB_ENABLED) {
+    await initSchema();
+    const n = await hydrate();
+    // Only seed if the database is empty — otherwise a restart would keep
+    // adding duplicate agents on top of the persisted ones.
+    if (!listAgents().length) await seedAgents();
+    console.log(`  db      : Postgres (${n ?? 0} agents restored)`);
+  } else {
+    await seedAgents();
+    console.log(`  db      : in-memory (no DATABASE_URL — state resets on restart)`);
+  }
+  seedJobs(6);
   startPriceFeed();
   startEngine(1700);
+}
+
+server.listen(PORT, "0.0.0.0", () => {
   console.log(`\n  Pyra backend running`);
   console.log(`  http://localhost:${PORT}`);
   console.log(`  cluster : ${CLUSTER}`);
   console.log(`  mode    : ${SIMULATION ? "SIMULATION (no real tx)" : "REAL settlement"}`);
-  console.log(`  ws      : ws://localhost:${PORT}/ws\n`);
+  console.log(`  ws      : ws://localhost:${PORT}/ws`);
+  boot();
 });
