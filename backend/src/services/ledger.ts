@@ -115,8 +115,8 @@ export async function fundAgent(a: Agent, capital: number, sig?: SettleResult) {
   a.balance += capital;
   a.tx.unshift(result);
   a.reputation = reputationOf(a);
+  await persist(a);          // agent row must exist before its tx (FK)
   await persistTx(a.id, result, "in");
-  await persist(a);
   return a;
 }
 
@@ -127,8 +127,8 @@ export async function spend(a: Agent, amount: number, memo: string) {
   const result = await settle({ kind: "x402", amountUsd: amount, memo });
   a.balance -= amount; a.spent += amount; a.policy.spentToday += amount;
   a.tx.unshift(result); a.tx = a.tx.slice(0, 60);
+  await persist(a);          // agent row must exist before its tx (FK)
   await persistTx(a.id, result, "out");
-  await persist(a);
   return result;
 }
 
@@ -139,8 +139,8 @@ export async function credit(
   a.balance += amount; a.earned += amount;
   a.tx.unshift(result); a.tx = a.tx.slice(0, 60);
   a.reputation = reputationOf(a);
+  await persist(a);          // agent row must exist before its tx (FK)
   await persistTx(a.id, result, "in");
-  await persist(a);
   return result;
 }
 
