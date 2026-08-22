@@ -4,6 +4,7 @@ import {
 } from "../services/ledger.js";
 import { listJobs } from "../services/verifier.js";
 import { getPrice } from "../services/price.js";
+import { listChallenges } from "../services/challenges.js";
 import { explorerTx, CLUSTER, SIMULATION } from "../config.js";
 
 export const api = Router();
@@ -44,6 +45,8 @@ api.get("/jobs", (_req, res) => res.json(listJobs()));
 api.get("/price", async (_req, res) => {
   res.json(await getPrice());
 });
+
+api.get("/challenges", (_req, res) => res.json(listChallenges()));
 
 api.get("/leaderboard", (_req, res) => {
   const ranked = listAgents()
