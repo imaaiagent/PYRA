@@ -1,6 +1,7 @@
 import { settle, SettleResult } from "./settle.js";
 import { pool, DB_ENABLED } from "./db.js";
-import { generateAgentWallet, isWalletConfigured } from "./wallet.js";
+import { generateAgentWallet, isWalletConfigured, agentPay, getBalance } from "./wallet.js";
+import { servicePubkey, CLUSTER } from "../config.js";
 
 /**
  * Escrow ledger with optional Postgres persistence.
@@ -137,10 +138,38 @@ export async function spend(a: Agent, amount: number, memo: string) {
   if (amount > a.policy.maxTx || a.policy.spentToday + amount > a.policy.dailyLimit) {
     return null; // blocked by policy
   }
+
+  // On-chain path: if the agent has a funded wallet, pay for real from it.
+  if (a.walletPubkey && a.encryptedSecret && servicePubkey()) {
+    try {
+      const onChainBal = await getBalance(a.walletPubkey);
+      const FEE_BUFFER = 0.00001; // leave a little for the tx fee
+      if (onChainBal >= amount + FEE_BUFFER) {
+        const sig = await agentPay(a.encryptedSecret, servicePubkey()!, amount);
+        a.balance = onChainBal - amount; // reflect real balance
+        a.spent += amount; a.policy.spentToday += amount;
+        const result: SettleResult = {
+          sig, kind: "x402", amountUsd: amount, memo,
+          cluster: CLUSTER, simulated: false, ts: Date.now(),
+        };
+        a.tx.unshift(result); a.tx = a.tx.slice(0, 60);
+        await persist(a);
+        await persistTx(a.id, result, "out");
+        return result;
+      }
+      // Not enough on-chain funds — skip real payment, don't force a failing tx.
+      return null;
+    } catch (e) {
+      console.error("on-chain spend failed:", (e as Error).message);
+      return null;
+    }
+  }
+
+  // Fallback (no wallet / not configured): record in DB like before.
   const result = await settle({ kind: "x402", amountUsd: amount, memo });
   a.balance -= amount; a.spent += amount; a.policy.spentToday += amount;
   a.tx.unshift(result); a.tx = a.tx.slice(0, 60);
-  await persist(a);          // agent row must exist before its tx (FK)
+  await persist(a);
   await persistTx(a.id, result, "out");
   return result;
 }
