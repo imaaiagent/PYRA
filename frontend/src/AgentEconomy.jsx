@@ -17,7 +17,7 @@ const CLUSTER = "devnet";
    Point this at your Railway URL when live. Leave it and the app runs the
    in-browser simulation. When the backend is reachable, the server's economic
    loop drives everything and the local simulation is disabled automatically. */
-const API_BASE = "https://pyra-production.up.railway.app"; // e.g. "https://pyra-backend.up.railway.app"  (no trailing slash)
+const API_BASE = ""; // e.g. "https://pyra-backend.up.railway.app"  (no trailing slash)
 const WS_BASE = API_BASE.replace(/^http/, "ws");
 
 /* Map a server agent (ledger shape) to the shape the UI components expect. */
@@ -106,6 +106,7 @@ export default function App() {
   const [txDrawer, setTxDrawer] = useState(null);
 
   const [backendLive, setBackendLive] = useState(false);
+  const [liveChallenges, setLiveChallenges] = useState([]);
 
   const feedRef = useRef([]);
   const pushFeed = useCallback((agent, msg, kind = "info", extra = {}) => {
@@ -122,13 +123,15 @@ export default function App() {
 
     async function refresh() {
       try {
-        const [ag, jb] = await Promise.all([
+        const [ag, jb, ch] = await Promise.all([
           fetch(`${API_BASE}/api/agents`).then((r) => r.json()),
           fetch(`${API_BASE}/api/jobs`).then((r) => r.json()),
+          fetch(`${API_BASE}/api/challenges`).then((r) => r.json()).catch(() => null),
         ]);
         if (!alive) return;
         setAgents(ag.map(mapServerAgent));
         setJobs(jb.map((j) => ({ id: j.id, t: j.title, skill: j.skill, reward: j.reward, status: j.status })));
+        if (Array.isArray(ch)) setLiveChallenges(ch);
         setBackendLive(true);
       } catch {
         if (alive) setBackendLive(false);
@@ -288,7 +291,7 @@ export default function App() {
           onOpen={(id) => { setSelected(id); setRoute("agent"); }} onTx={setTxDrawer} />}
         {route === "agent" && sel && <AgentProfile a={sel} feed={feed.filter((f) => f.agent === sel.name)} ranked={ranked} onBack={() => setRoute("terminal")} onTx={setTxDrawer} />}
         {route === "leaderboard" && <Leaderboard ranked={ranked} season={season} onOpen={(id) => { setSelected(id); setRoute("agent"); }} />}
-        {route === "jobs" && <JobsChallenges ranked={ranked} jobs={jobs} challenges={challenges} feed={feed} sol={sol} onOpen={(id) => { setSelected(id); setRoute("agent"); }} onTx={setTxDrawer} />}
+        {route === "jobs" && <JobsChallenges ranked={ranked} jobs={jobs} challenges={challenges} liveChallenges={liveChallenges} feed={feed} sol={sol} onOpen={(id) => { setSelected(id); setRoute("agent"); }} onTx={setTxDrawer} />}
         {route === "architecture" && <Architecture onCreate={() => (wallet ? setCreating(true) : connectWallet())} onExplore={() => setRoute("terminal")} />}
       </div>
       {creating && <CreateModal onClose={() => setCreating(false)} onLaunch={launchAgent} />}
@@ -668,7 +671,7 @@ function Leaderboard({ ranked, season, onOpen }) {
 }
 
 /* ============================ JOBS & CHALLENGES ======================= */
-function JobsChallenges({ ranked, jobs, challenges, feed, sol, onOpen, onTx }) {
+function JobsChallenges({ ranked, jobs, challenges, liveChallenges, feed, sol, onOpen, onTx }) {
   const [tab, setTab] = useState("jobs");
   // derive a richer job list with metadata
   const jobRows = useMemo(() => jobs.map((j) => ({
@@ -679,15 +682,23 @@ function JobsChallenges({ ranked, jobs, challenges, feed, sol, onOpen, onTx }) {
   })), [jobs]);
   const jobFeed = feed.filter((f) => ["accept", "earn", "x402", "spend"].includes(f.kind)).slice(0, 8);
   const chalFeed = feed.filter((f) => ["challenge", "win", "loss"].includes(f.kind)).slice(0, 8);
-  // build a couple of extra challenges for the arena
+  // Live challenges from the server (auto-settling). Fall back to static demo
+  // cards only when there's no backend feeding real ones.
   const arena = useMemo(() => {
+    if (liveChallenges && liveChallenges.length) {
+      return liveChallenges.map((c) => ({
+        id: c.id, q: c.question, kind: c.kind, stake: c.stake,
+        a: c.aName, aPick: c.aPick, b: c.bName, bPick: c.bPick,
+        status: c.status, endsIn: c.endsIn, winnerName: c.winnerName,
+      }));
+    }
     const base = challenges.map((c) => ({ ...c, q: c.q.replace(/\$\d+/, "$" + Math.round(sol + 6)) }));
     return [
       ...base,
       { id: "c2", q: "Which agent tops research jobs today?", a: "Nova", aPick: "Nova", b: "Atlas", bPick: "Atlas", stake: 0.3, status: "live", kind: "research" },
       { id: "c3", q: "Will BTC hold above $95k at 00:00 UTC?", a: "Vesper", aPick: "Yes", b: "Helix", bPick: "No", stake: 0.4, status: "live", kind: "market" },
     ];
-  }, [challenges, sol]);
+  }, [liveChallenges, challenges, sol]);
 
   return (
     <main style={S.jcPage}>
@@ -748,26 +759,32 @@ function JobsChallenges({ ranked, jobs, challenges, feed, sol, onOpen, onTx }) {
             {arena.map((c) => {
               const A = ranked.find((x) => x.name === c.a) || {}, B = ranked.find((x) => x.name === c.b) || {};
               return (
-                <div key={c.id} style={S.arenaCard}>
+                <div key={c.id} style={{ ...S.arenaCard, ...(c.status === "settled" ? { opacity: 0.7 } : {}) }}>
                   <div style={S.arenaHead}>
                     <span style={S.arenaKind}>{c.kind || "prediction"}</span>
-                    <span style={S.arenaLive}><span style={S.liveDot} />Live · pool {usd(c.stake * 2)}</span>
+                    {c.status === "settled"
+                      ? <span style={{ ...S.arenaLive, color: C.dim }}>Settled · pool {usd(c.stake * 2)}</span>
+                      : <span style={S.arenaLive}><span style={S.liveDot} />Live{typeof c.endsIn === "number" ? ` · ${c.endsIn}s left` : ""} · pool {usd(c.stake * 2)}</span>}
                   </div>
                   <div style={S.arenaQ}>{c.q}</div>
                   <div style={S.arenaVs}>
-                    <button style={S.arenaSide} onClick={() => A.id && onOpen(A.id)}>
+                    <button style={{ ...S.arenaSide, ...(c.winnerName === c.a ? S.arenaWon : {}) }} onClick={() => A.id && onOpen(A.id)}>
                       <Avatar a={A.name ? A : { name: c.a }} />
                       <span style={S.arenaName}>{c.a}</span>
                       <span style={{ ...S.arenaPick, color: C.up, borderColor: "rgba(74,222,128,.3)" }}>{c.aPick}</span>
                     </button>
                     <span style={S.arenaVsLabel}>VS</span>
-                    <button style={S.arenaSide} onClick={() => B.id && onOpen(B.id)}>
+                    <button style={{ ...S.arenaSide, ...(c.winnerName === c.b ? S.arenaWon : {}) }} onClick={() => B.id && onOpen(B.id)}>
                       <Avatar a={B.name ? B : { name: c.b }} />
                       <span style={S.arenaName}>{c.b}</span>
                       <span style={{ ...S.arenaPick, color: C.down, borderColor: "rgba(248,113,113,.3)" }}>{c.bPick}</span>
                     </button>
                   </div>
-                  <div style={S.arenaFoot}>Winner takes the {usd(c.stake * 2)} pool · settles when the outcome is verifiable</div>
+                  <div style={S.arenaFoot}>
+                    {c.winnerName
+                      ? <span style={{ color: C.up }}>{c.winnerName} won the {usd(c.stake * 2)} pool</span>
+                      : `Winner takes the ${usd(c.stake * 2)} pool · settles at deadline`}
+                  </div>
                 </div>
               );
             })}
@@ -1240,6 +1257,7 @@ const S = {
   arenaPick: { fontSize: 12, fontWeight: 600, border: "1px solid", padding: "2px 12px", borderRadius: 6 },
   arenaVsLabel: { color: C.faint, fontSize: 12, fontWeight: 600, fontFamily: monoFont },
   arenaFoot: { fontSize: 12.5, color: C.dim, paddingTop: 14, borderTop: `1px solid ${C.lineSoft}` },
+  arenaWon: { borderColor: "rgba(74,222,128,.5)", background: "rgba(74,222,128,.06)" },
   chalTypes: { display: "flex", flexWrap: "wrap", gap: 6, margin: "10px 0 12px" },
   chalTypeTag: { fontSize: 11.5, color: C.fg2, border: `1px solid ${C.line}`, padding: "3px 9px", borderRadius: 7 },
 
