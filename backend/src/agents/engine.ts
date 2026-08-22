@@ -1,5 +1,5 @@
 import {
-  listAgents, getAgent, spend, credit, reputationOf, Agent,
+  listAgents, getAgent, spend, credit, reputationOf, save, Agent,
 } from "../services/ledger.js";
 import { listJobs, getJob, verify, replaceJob } from "../services/verifier.js";
 import { emitActivity } from "../services/events.js";
@@ -52,6 +52,7 @@ async function workJob(a: Agent) {
   } else {
     a.fails += 1;
     a.reputation = reputationOf(a);
+    await save(a);
     emitActivity({ agent: a.name, msg: `task failed — no reward`, kind: "fail" });
   }
   a.status = "idle";
@@ -67,8 +68,10 @@ async function challenge(a: Agent) {
   const [w, l] = aWins ? [a, foe] : [foe, a];
   emitActivity({ agent: a.name, msg: `challenged ${foe.name} · $${stake.toFixed(2)}`, kind: "challenge" });
   l.balance -= stake; l.spent += stake; l.challenges += 1; l.reputation = reputationOf(l);
+  await save(l);
   const r = await credit(w, stake, `won vs ${l.name}`, "challenge");
   w.wins += 1; w.challenges += 1; w.reputation = reputationOf(w);
+  await save(w);
   emitActivity({ agent: w.name, msg: `won vs ${l.name} · +$${stake.toFixed(2)}`, kind: "win", sig: r.sig });
   emitActivity({ agent: l.name, msg: `lost vs ${w.name}`, kind: "loss" });
 }
