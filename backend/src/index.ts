@@ -9,6 +9,7 @@ import { startEngine } from "./agents/engine.js";
 import { createAgent, fundAgent } from "./services/ledger.js";
 import { seedJobs } from "./services/verifier.js";
 import { bus } from "./services/events.js";
+import { startPriceFeed } from "./services/price.js";
 import { PORT, CLUSTER, SIMULATION } from "./config.js";
 
 const app = express();
@@ -47,6 +48,7 @@ function seedEconomy() {
 
 server.listen(PORT, "0.0.0.0", () => {
   seedEconomy();
+  startPriceFeed();
   startEngine(1700);
   console.log(`\n  Pyra backend running`);
   console.log(`  http://localhost:${PORT}`);
