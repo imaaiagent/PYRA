@@ -1,5 +1,6 @@
 import { settle, SettleResult } from "./settle.js";
 import { pool, DB_ENABLED } from "./db.js";
+import { generateAgentWallet, isWalletConfigured } from "./wallet.js";
 
 /**
  * Escrow ledger with optional Postgres persistence.
@@ -21,6 +22,8 @@ export interface Agent {
   wins: number; fails: number; reputation: number;
   status: "idle" | "working" | "thinking"; policy: Policy;
   tx: SettleResult[]; ownerPubkey?: string;
+  walletPubkey?: string;       // agent's own on-chain address
+  encryptedSecret?: string;    // agent's key, encrypted at rest (never sent to client)
 }
 
 const agents = new Map<string, Agent>();
@@ -48,6 +51,8 @@ export async function hydrate() {
       balance: r.balance, earned: r.earned, spent: r.spent, jobs: r.jobs,
       challenges: r.challenges, wins: r.wins, fails: r.fails, reputation: r.reputation,
       status: "idle", policy: r.policy, ownerPubkey: r.owner_pubkey ?? undefined,
+      walletPubkey: r.wallet_pubkey ?? undefined,
+      encryptedSecret: r.encrypted_secret ?? undefined,
       tx: txRows.map((t) => ({
         sig: t.sig, kind: t.kind, amountUsd: t.amount_usd, memo: t.memo,
         cluster: t.cluster, simulated: t.simulated, ts: Number(t.ts),
@@ -62,14 +67,16 @@ async function persist(a: Agent) {
   if (!pool) return;
   try {
     await pool.query(
-      `INSERT INTO agents (id,name,persona,skills,risk,balance,earned,spent,jobs,challenges,wins,fails,reputation,status,policy,owner_pubkey)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+      `INSERT INTO agents (id,name,persona,skills,risk,balance,earned,spent,jobs,challenges,wins,fails,reputation,status,policy,owner_pubkey,wallet_pubkey,encrypted_secret)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
        ON CONFLICT (id) DO UPDATE SET
          balance=$6, earned=$7, spent=$8, jobs=$9, challenges=$10, wins=$11,
-         fails=$12, reputation=$13, status=$14, policy=$15`,
+         fails=$12, reputation=$13, status=$14, policy=$15,
+         wallet_pubkey=$17, encrypted_secret=$18`,
       [a.id, a.name, a.persona, JSON.stringify(a.skills), a.risk, a.balance,
        a.earned, a.spent, a.jobs, a.challenges, a.wins, a.fails, a.reputation,
-       a.status, JSON.stringify(a.policy), a.ownerPubkey ?? null]
+       a.status, JSON.stringify(a.policy), a.ownerPubkey ?? null,
+       a.walletPubkey ?? null, a.encryptedSecret ?? null]
     );
   } catch (e) {
     console.error("persist agent failed:", (e as Error).message);
@@ -105,6 +112,12 @@ export function createAgent(input: {
       allow: ["Research", "Data", "Compute", "AI services"] },
     tx: [], ownerPubkey: input.ownerPubkey,
   };
+  // Give the agent its own on-chain wallet when wallets are configured.
+  if (isWalletConfigured()) {
+    const w = generateAgentWallet();
+    a.walletPubkey = w.pubkey;
+    a.encryptedSecret = w.encryptedSecret;
+  }
   agents.set(id, a);
   persist(a);
   return a;

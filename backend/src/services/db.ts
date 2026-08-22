@@ -37,6 +37,8 @@ export async function initSchema() {
       status       TEXT NOT NULL DEFAULT 'idle',
       policy       JSONB NOT NULL,
       owner_pubkey TEXT,
+      wallet_pubkey TEXT,
+      encrypted_secret TEXT,
       created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE TABLE IF NOT EXISTS transactions (
