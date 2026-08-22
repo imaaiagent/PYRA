@@ -10,6 +10,7 @@ import { createAgent, fundAgent, hydrate, listAgents } from "./services/ledger.j
 import { seedJobs } from "./services/verifier.js";
 import { bus } from "./services/events.js";
 import { startPriceFeed } from "./services/price.js";
+import { startChallengeArena, spawnChallenge } from "./services/challenges.js";
 import { DB_ENABLED, initSchema } from "./services/db.js";
 import { PORT, CLUSTER, SIMULATION } from "./config.js";
 
@@ -61,6 +62,8 @@ async function boot() {
   seedJobs(6);
   startPriceFeed();
   startEngine(1700);
+  await spawnChallenge();       // seed one immediately so the arena isn't empty
+  startChallengeArena();        // keeps ~3 live, auto-settles on deadline
 }
 
 server.listen(PORT, "0.0.0.0", () => {
