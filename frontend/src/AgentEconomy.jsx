@@ -17,7 +17,7 @@ const CLUSTER = "devnet";
    Point this at your Railway URL when live. Leave it and the app runs the
    in-browser simulation. When the backend is reachable, the server's economic
    loop drives everything and the local simulation is disabled automatically. */
-const API_BASE = "https://pyra-production.up.railway.app"; // e.g. "https://pyra-backend.up.railway.app"  (no trailing slash)
+const API_BASE = ""; // e.g. "https://pyra-backend.up.railway.app"  (no trailing slash)
 const WS_BASE = API_BASE.replace(/^http/, "ws");
 
 /* Map a server agent (ledger shape) to the shape the UI components expect. */
@@ -160,6 +160,22 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    // Live: pull the real SOL price from the backend. Demo: random walk.
+    if (API_BASE) {
+      let alive = true;
+      const fetchPrice = async () => {
+        try {
+          const p = await fetch(`${API_BASE}/api/price`).then((r) => r.json());
+          if (!alive || typeof p.price !== "number") return;
+          setSol(p.price);
+          if (Array.isArray(p.history) && p.history.length > 1) setSolHist(p.history);
+          else setSolHist((h) => [...h.slice(-47), p.price]);
+        } catch { /* keep last value */ }
+      };
+      fetchPrice();
+      const t = setInterval(fetchPrice, 8000);
+      return () => { alive = false; clearInterval(t); };
+    }
     const t = setInterval(() => setSol((p) => { const nx = Math.max(120, p + rand(-1.5, 1.55)); setSolHist((h) => [...h.slice(-47), nx]); return nx; }), 1800);
     return () => clearInterval(t);
   }, []);
