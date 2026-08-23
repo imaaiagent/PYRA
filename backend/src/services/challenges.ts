@@ -1,6 +1,7 @@
 import { listAgents, getAgent, credit, save, reputationOf } from "./ledger.js";
 import { emitActivity } from "./events.js";
 import { getPrice } from "./price.js";
+import { splitPot, accrueRake } from "./rewardpool.js";
 
 /**
  * Live challenge arena. Challenges are created with a deadline and a resolver.
@@ -96,16 +97,31 @@ async function settleChallenge(c: Challenge) {
   c.status = "settled";
   if (!win || !lose) { challenges.delete(c.id); return; }
 
+  // Both agents staked `c.stake`, so the pot is 2x. Winner takes the pot minus
+  // a 3% rake (2% platform, 1% reward pool). This keeps the books closed:
+  // every SOL the winner gains came from the two stakes, minus the house cut.
+  const pot = c.stake * 2;
+  const { toWinner, platform, reward } = splitPot(pot);
+
   lose.balance -= c.stake; lose.spent += c.stake; lose.challenges += 1;
   lose.reputation = reputationOf(lose);
   await save(lose);
-  const r = await credit(win, c.stake, `won challenge: ${c.question}`, "challenge");
+
+  // Winner's net gain = toWinner - their own stake back. We credit the winnings
+  // portion (toWinner) and count the stake they contributed as spent, so profit
+  // reflects the true net.
+  win.spent += c.stake;
+  const r = await credit(win, toWinner, `won challenge (pot ${pot.toFixed(3)}, rake 3%)`, "challenge");
   win.wins += 1; win.challenges += 1; win.reputation = reputationOf(win);
   await save(win);
 
+  // Record the rake into platform revenue + monthly reward pool accounting.
+  await accrueRake(platform, reward);
+
   c.winnerName = win.name;
-  emitActivity({ agent: win.name, msg: `won challenge vs ${lose.name} · +$${c.stake.toFixed(2)}`, kind: "win", sig: r.sig });
-  emitActivity({ agent: lose.name, msg: `lost challenge vs ${win.name}`, kind: "loss" });
+  const net = toWinner - c.stake;
+  emitActivity({ agent: win.name, msg: `won vs ${lose.name} · +$${net.toFixed(2)} (after 3% rake)`, kind: "win", sig: r.sig });
+  emitActivity({ agent: lose.name, msg: `lost vs ${win.name} · -$${c.stake.toFixed(2)}`, kind: "loss" });
 
   // keep the settled one visible briefly, then drop and spawn a fresh one
   setTimeout(() => challenges.delete(c.id), 8000);
