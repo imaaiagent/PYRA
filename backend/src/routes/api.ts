@@ -6,6 +6,7 @@ import { listJobs } from "../services/verifier.js";
 import { getPrice } from "../services/price.js";
 import { listChallenges } from "../services/challenges.js";
 import { getBalance, withdrawToOwner, isWalletConfigured } from "../services/wallet.js";
+import { poolStatus, topAgents, runMonthlyPayout } from "../services/rewardpool.js";
 import { explorerTx, CLUSTER, SIMULATION } from "../config.js";
 
 export const api = Router();
@@ -48,6 +49,35 @@ api.get("/price", async (_req, res) => {
 });
 
 api.get("/challenges", (_req, res) => res.json(listChallenges()));
+
+// Reward pool status: accrued (1% rake), platform revenue (2%), last payout.
+api.get("/rewards/pool", async (_req, res) => {
+  const status = await poolStatus();
+  res.json(status);
+});
+
+// Current top agents by overall score (the monthly-reward leaderboard).
+api.get("/rewards/top", (_req, res) => {
+  const top = topAgents(50).map((t, i) => ({
+    rank: i + 1, id: t.agent.id, name: t.agent.name,
+    score: Math.round(t.score),
+    profit: t.agent.earned - t.agent.spent,
+    wins: t.agent.wins, reputation: t.agent.reputation,
+  }));
+  res.json(top);
+});
+
+// Trigger the monthly payout. Protected by ADMIN_KEY so randoms can't fire it.
+// Runs at most once per calendar month unless ?force=1 (and key matches).
+api.post("/rewards/payout", async (req, res) => {
+  const key = req.header("X-Admin-Key");
+  if (!process.env.ADMIN_KEY || key !== process.env.ADMIN_KEY) {
+    return res.status(403).json({ error: "forbidden" });
+  }
+  const force = req.query.force === "1";
+  const result = await runMonthlyPayout(force);
+  res.json(result);
+});
 
 api.get("/leaderboard", (_req, res) => {
   const ranked = listAgents()
