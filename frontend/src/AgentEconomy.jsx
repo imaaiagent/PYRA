@@ -17,7 +17,7 @@ const CLUSTER = "devnet";
    Point this at your Railway URL when live. Leave it and the app runs the
    in-browser simulation. When the backend is reachable, the server's economic
    loop drives everything and the local simulation is disabled automatically. */
-const API_BASE = "https://pyra-production.up.railway.app"; // e.g. "https://pyra-backend.up.railway.app"  (no trailing slash)
+const API_BASE = ""; // e.g. "https://pyra-backend.up.railway.app"  (no trailing slash)
 const WS_BASE = API_BASE.replace(/^http/, "ws");
 
 /* Map a server agent (ledger shape) to the shape the UI components expect. */
@@ -510,6 +510,84 @@ function SolMini({ hist, sol }) {
 }
 
 /* ============================ AGENT PROFILE ============================= */
+function WalletPanel({ a }) {
+  const [info, setInfo] = useState(null);       // {pubkey, balance, cluster}
+  const [loading, setLoading] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [wOpen, setWOpen] = useState(false);
+  const [wAddr, setWAddr] = useState(a.ownerPubkey || "");
+  const [wMsg, setWMsg] = useState("");
+
+  const load = useCallback(async () => {
+    if (!API_BASE) return;
+    setLoading(true);
+    try {
+      const r = await fetch(`${API_BASE}/api/agents/${a.id}/wallet`).then((x) => x.json());
+      if (r && r.pubkey) setInfo(r);
+    } catch {}
+    setLoading(false);
+  }, [a.id]);
+
+  useEffect(() => { load(); }, [load]);
+
+  // No wallet configured on the server (or demo mode) — don't show the panel.
+  if (!API_BASE || (info === null && !loading)) return null;
+  if (info === null) return <Card><CardHead title="Agent wallet" sub="Loading on-chain balance…" /></Card>;
+
+  const explorer = `https://explorer.solana.com/address/${info.pubkey}${info.cluster === "mainnet-beta" ? "" : `?cluster=${info.cluster}`}`;
+  const qr = `https://api.qrserver.com/v1/create-qr-code/?size=160x160&bgcolor=111112&color=FFFFFF&data=${encodeURIComponent(info.pubkey)}`;
+
+  const copy = () => { navigator.clipboard?.writeText(info.pubkey); setCopied(true); setTimeout(() => setCopied(false), 1500); };
+
+  async function doWithdraw() {
+    setWMsg("Processing…");
+    try {
+      const r = await fetch(`${API_BASE}/api/agents/${a.id}/withdraw`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ownerPubkey: wAddr }),
+      }).then((x) => x.json());
+      if (r.sig) { setWMsg(`✓ Sent ${r.sol?.toFixed(4)} SOL back to you`); load(); }
+      else setWMsg("Error: " + (r.error || "failed"));
+    } catch (e) { setWMsg("Error: " + e.message); }
+  }
+
+  return (
+    <Card>
+      <CardHead title="Agent wallet" sub="This agent holds its own SOL on-chain" />
+      <div style={S.wBalRow}>
+        <div>
+          <div style={S.wBalK}>On-chain balance</div>
+          <div style={S.wBalV}>{info.balance.toFixed(4)} <span style={S.wBalUnit}>SOL</span></div>
+          <div style={S.wCluster}>{info.cluster}</div>
+        </div>
+        <img src={qr} alt="wallet QR" style={S.wQr} />
+      </div>
+
+      <div style={S.wAddrK}>Fund this agent — send SOL to:</div>
+      <div style={S.wAddrRow}>
+        <code style={S.wAddr}>{info.pubkey}</code>
+        <button style={S.wCopy} onClick={copy}>{copied ? "Copied" : "Copy"}</button>
+      </div>
+
+      <div style={S.wBtns}>
+        <button style={S.wBtnSec} onClick={load}>{loading ? "…" : "Refresh"}</button>
+        <a style={S.wBtnSec} href={explorer} target="_blank" rel="noreferrer">Explorer ↗</a>
+        {a.mine && <button style={S.wBtn} onClick={() => setWOpen(!wOpen)}>Withdraw</button>}
+      </div>
+
+      {wOpen && (
+        <div style={S.wForm}>
+          <div style={S.wAddrK}>Withdraw all funds back to your wallet</div>
+          <input style={S.wInput} value={wAddr} onChange={(e) => setWAddr(e.target.value)} placeholder="Your Solana address" />
+          <button style={S.wBtn} onClick={doWithdraw} disabled={!wAddr}>Confirm withdraw</button>
+          {wMsg && <div style={S.wMsg}>{wMsg}</div>}
+          <div style={S.wNote}>Withdrawals are manual and go only to the address you enter.</div>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function AgentProfile({ a, feed, ranked, onBack, onTx }) {
   const profit = a.earned - a.spent, wr = a.chal ? (a.wins / a.chal) * 100 : 0, rank = ranked.findIndex((x) => x.id === a.id) + 1;
   return (
@@ -532,6 +610,8 @@ function AgentProfile({ a, feed, ranked, onBack, onTx }) {
           ))}
         </div>
       </Card>
+
+      <WalletPanel a={a} />
 
       <div style={S.profGrid}>
         <Card>
@@ -1097,6 +1177,23 @@ const S = {
   lbMeta: { color: C.dim, fontSize: 12.5, marginTop: 1 },
   lbProfit: { fontSize: 14, fontWeight: 600, fontFamily: monoFont },
   youTag: { fontSize: 10, fontStyle: "normal", color: C.accent, background: "rgba(255,203,48,.14)", padding: "1px 6px", borderRadius: 5, marginLeft: 7, fontWeight: 500 },
+  wBalRow: { display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 16, marginBottom: 18 },
+  wBalK: { fontSize: 11.5, color: C.dim, textTransform: "uppercase", letterSpacing: "0.04em", marginBottom: 6 },
+  wBalV: { fontSize: 30, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace", letterSpacing: "-0.02em" },
+  wBalUnit: { fontSize: 16, color: C.fg2, fontWeight: 500 },
+  wCluster: { fontSize: 11, color: C.accent, marginTop: 4, textTransform: "uppercase", letterSpacing: "0.05em" },
+  wQr: { width: 80, height: 80, borderRadius: 8, border: `1px solid ${C.line}`, background: "#111112" },
+  wAddrK: { fontSize: 12, color: C.fg2, marginBottom: 8 },
+  wAddrRow: { display: "flex", gap: 8, alignItems: "center", marginBottom: 16 },
+  wAddr: { flex: 1, fontSize: 12, fontFamily: "'JetBrains Mono', monospace", background: C.bg, border: `1px solid ${C.line}`, borderRadius: 8, padding: "10px 12px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: C.fg2 },
+  wCopy: { fontSize: 12.5, background: C.surface, border: `1px solid ${C.line}`, color: C.fg, borderRadius: 8, padding: "10px 14px", cursor: "pointer", whiteSpace: "nowrap" },
+  wBtns: { display: "flex", gap: 8, flexWrap: "wrap" },
+  wBtn: { fontSize: 13, background: C.accent, color: "#000", border: 0, borderRadius: 8, padding: "10px 18px", fontWeight: 600, cursor: "pointer", textDecoration: "none" },
+  wBtnSec: { fontSize: 13, background: C.surface, color: C.fg, border: `1px solid ${C.line}`, borderRadius: 8, padding: "10px 16px", cursor: "pointer", textDecoration: "none" },
+  wForm: { marginTop: 16, paddingTop: 16, borderTop: `1px solid ${C.lineSoft}`, display: "flex", flexDirection: "column", gap: 10 },
+  wInput: { background: C.bg, border: `1px solid ${C.line}`, borderRadius: 8, padding: "11px 12px", color: C.fg, fontSize: 13, fontFamily: "'JetBrains Mono', monospace" },
+  wMsg: { fontSize: 13, color: C.fg2 },
+  wNote: { fontSize: 11.5, color: C.dim },
 
   feedList: { padding: 6, minHeight: 200 },
   feedScroll: { padding: 6, flex: 1, overflowY: "auto", minHeight: 0 },
