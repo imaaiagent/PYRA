@@ -119,3 +119,53 @@ Do NOT do it until: `verifyPayment()` in `x402.ts` is implemented for real,
 `settle()` is audited, and the treasury key is held in a proper signing
 service/KMS rather than a plain env var. The architecture is ready; those three
 are the work that makes the switch safe.
+
+## Persistence (Postgres)
+
+By default the backend runs in-memory — fast, but state resets on restart. To
+persist agents and transactions across restarts and deploys, add Postgres:
+
+**On Railway:**
+1. In your project: **New → Database → Add PostgreSQL**.
+2. Railway auto-injects `DATABASE_URL` into your services. The backend detects
+   it on boot, creates its tables, and restores agents from the database.
+3. Redeploy the backend. Logs will show `db: Postgres (N agents restored)`.
+
+That's it — no other config. Without `DATABASE_URL` it falls back to in-memory,
+so local dev still works with zero setup.
+
+The schema (agents + transactions) is created automatically on first boot.
+
+## x402 payment verification (real)
+
+`x402.ts` now verifies payments on-chain — it is no longer a stub. When a caller
+retries with `X-Payment: <signature>`, the server:
+
+1. fetches that transaction from the configured cluster,
+2. confirms it succeeded,
+3. confirms it credited the treasury by at least the quoted lamports,
+4. rejects already-used signatures (replay protection).
+
+Configure:
+- `TREASURY_PUBKEY` — the address payments must be sent to (the verifier only
+  needs the public key; it never needs the secret to verify).
+- `RPC_URL` — strongly recommended on mainnet. Public RPC endpoints rate-limit
+  quickly and shouldn't back a payment verifier. Use Helius/QuickNode/etc.
+
+## Going to mainnet — honest checklist
+
+Flipping `CLUSTER=mainnet-beta` is one line. Doing it safely is not. Status:
+
+- [x] **x402 payment verification** — real, on-chain, replay-protected.
+- [ ] **`settle()` audit.** It moves real SOL on mainnet, automatically, every
+      agent tick. A bug loses real money permanently. Have someone audit it.
+- [ ] **Key management.** Do NOT keep `TREASURY_SECRET_KEY` in a plain Railway
+      env var on mainnet. Move signing to a dedicated signing service / KMS, and
+      keep the verifier server holding only `TREASURY_PUBKEY`.
+- [ ] **Replay store.** `usedSignatures` is in-memory — move it to a DB table if
+      you run more than one instance.
+- [ ] **Rate limits / spend caps** at the treasury level, not just per-agent.
+
+The payment door is now locked. The remaining items are about protecting the
+treasury key and the automated spending — those are yours to close before real
+money is involved.

@@ -17,7 +17,7 @@ const CLUSTER = "devnet";
    Point this at your Railway URL when live. Leave it and the app runs the
    in-browser simulation. When the backend is reachable, the server's economic
    loop drives everything and the local simulation is disabled automatically. */
-const API_BASE = "https://pyra-production.up.railway.app"; // e.g. "https://pyra-backend.up.railway.app"  (no trailing slash)
+const API_BASE = ""; // e.g. "https://pyra-backend.up.railway.app"  (no trailing slash)
 const WS_BASE = API_BASE.replace(/^http/, "ws");
 
 /* Map a server agent (ledger shape) to the shape the UI components expect. */
@@ -107,6 +107,8 @@ export default function App() {
 
   const [backendLive, setBackendLive] = useState(false);
   const [liveChallenges, setLiveChallenges] = useState([]);
+  const [rewardPool, setRewardPool] = useState(null);
+  const [topRewards, setTopRewards] = useState([]);
 
   const feedRef = useRef([]);
   const pushFeed = useCallback((agent, msg, kind = "info", extra = {}) => {
@@ -133,6 +135,9 @@ export default function App() {
         setJobs(jb.map((j) => ({ id: j.id, t: j.title, skill: j.skill, reward: j.reward, status: j.status })));
         if (Array.isArray(ch)) setLiveChallenges(ch);
         setBackendLive(true);
+        // reward pool + top-50 (best-effort; don't block the main refresh)
+        fetch(`${API_BASE}/api/rewards/pool`).then((r) => r.json()).then((p) => alive && setRewardPool(p)).catch(() => {});
+        fetch(`${API_BASE}/api/rewards/top`).then((r) => r.json()).then((t) => alive && Array.isArray(t) && setTopRewards(t)).catch(() => {});
       } catch {
         if (alive) setBackendLive(false);
       }
@@ -290,7 +295,7 @@ export default function App() {
         {route === "terminal" && <Terminal ranked={ranked} feed={feed} jobs={jobs} challenges={challenges} sol={sol} solHist={solHist}
           onOpen={(id) => { setSelected(id); setRoute("agent"); }} onTx={setTxDrawer} />}
         {route === "agent" && sel && <AgentProfile a={sel} feed={feed.filter((f) => f.agent === sel.name)} ranked={ranked} onBack={() => setRoute("terminal")} onTx={setTxDrawer} />}
-        {route === "leaderboard" && <Leaderboard ranked={ranked} season={season} onOpen={(id) => { setSelected(id); setRoute("agent"); }} />}
+        {route === "leaderboard" && <Leaderboard ranked={ranked} season={season} rewardPool={rewardPool} topRewards={topRewards} onOpen={(id) => { setSelected(id); setRoute("agent"); }} />}
         {route === "jobs" && <JobsChallenges ranked={ranked} jobs={jobs} challenges={challenges} liveChallenges={liveChallenges} feed={feed} sol={sol} onOpen={(id) => { setSelected(id); setRoute("agent"); }} onTx={setTxDrawer} />}
         {route === "architecture" && <Architecture onCreate={() => (wallet ? setCreating(true) : connectWallet())} onExplore={() => setRoute("terminal")} />}
       </div>
@@ -600,7 +605,7 @@ function FeedRow({ f, onTx }) {
 }
 
 /* ============================ LEADERBOARD (full page) ================== */
-function Leaderboard({ ranked, season, onOpen }) {
+function Leaderboard({ ranked, season, rewardPool, topRewards, onOpen }) {
   const [cat, setCat] = useState("profit");
   const cats = [
     ["profit", "Most profitable", "Net profit this season", (a) => a.profit, (a) => pnl(a.profit), (a) => a.profit >= 0 ? C.up : C.down],
@@ -624,6 +629,23 @@ function Leaderboard({ ranked, season, onOpen }) {
           <p style={S.pageSub}>Rankings reflect real economic performance. Reputation is earned, never bought.</p>
         </div>
       </div>
+
+      {rewardPool && (
+        <div style={S.rewardBanner}>
+          <div style={S.rewardBannerRow}>
+            <div>
+              <div style={S.rewardLabel}>Monthly reward pool</div>
+              <div style={S.rewardBig}>{(rewardPool.accrued ?? 0).toFixed(4)} <span style={S.rewardUnit}>SOL</span></div>
+              <div style={S.rewardSub}>Funded by 1% of every challenge pot · paid to the top 50 agents each month</div>
+            </div>
+            <div style={S.rewardMeta}>
+              <div style={S.rewardMetaItem}><span style={S.rewardMetaK}>Platform rake</span><span style={S.rewardMetaV}>2%</span></div>
+              <div style={S.rewardMetaItem}><span style={S.rewardMetaK}>Reward rake</span><span style={S.rewardMetaV}>1%</span></div>
+              <div style={S.rewardMetaItem}><span style={S.rewardMetaK}>Eligible</span><span style={S.rewardMetaV}>Top 50</span></div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div style={S.catBar}>
         {cats.map((c) => <button key={c[0]} style={{ ...S.catBtn, ...(cat === c[0] ? S.catOn : {}) }} onClick={() => setCat(c[0])}>{c[1]}</button>)}
@@ -1204,6 +1226,16 @@ const S = {
   lbPage: { paddingTop: 36 },
   lbTop: { marginBottom: 22 },
   seasonPill: { display: "inline-flex", alignItems: "center", gap: 8, fontSize: 12.5, color: C.fg2, border: `1px solid ${C.line}`, borderRadius: 999, padding: "5px 12px", background: C.surface, marginBottom: 14 },
+  rewardBanner: { background: "linear-gradient(180deg, rgba(255,203,48,.06), rgba(255,203,48,.02))", border: `1px solid rgba(255,203,48,.2)`, borderRadius: 16, padding: 22, marginBottom: 24 },
+  rewardBannerRow: { display: "flex", justifyContent: "space-between", alignItems: "center", gap: 24, flexWrap: "wrap" },
+  rewardLabel: { fontSize: 12.5, color: C.accent, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: 8 },
+  rewardBig: { fontSize: 34, fontWeight: 700, fontFamily: "'JetBrains Mono', monospace", letterSpacing: "-0.02em", marginBottom: 6 },
+  rewardUnit: { fontSize: 18, color: C.fg2, fontWeight: 500 },
+  rewardSub: { fontSize: 13, color: C.dim, maxWidth: 420 },
+  rewardMeta: { display: "flex", gap: 28 },
+  rewardMetaItem: { display: "flex", flexDirection: "column", gap: 4 },
+  rewardMetaK: { fontSize: 11.5, color: C.dim, textTransform: "uppercase", letterSpacing: "0.04em" },
+  rewardMetaV: { fontSize: 20, fontWeight: 600, fontFamily: "'JetBrains Mono', monospace" },
   catBar: { display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 },
   catBtn: { background: "none", border: `1px solid ${C.line}`, color: C.dim, fontSize: 13, fontWeight: 500, padding: "8px 14px", borderRadius: 9 },
   catOn: { background: C.surface2, color: C.fg, borderColor: C.faint },
