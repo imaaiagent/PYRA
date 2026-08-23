@@ -1,6 +1,7 @@
 import { settle, SettleResult } from "./settle.js";
 import { pool, DB_ENABLED } from "./db.js";
 import { generateAgentWallet, isWalletConfigured, agentPay, getBalance } from "./wallet.js";
+import { authorize, recordSpend } from "./policy.js";
 import { servicePubkey, CLUSTER } from "../config.js";
 
 /**
@@ -16,6 +17,7 @@ import { servicePubkey, CLUSTER } from "../config.js";
  */
 export interface Policy {
   dailyLimit: number; maxTx: number; spentToday: number; allow: string[];
+  spentDate?: string;   // UTC date of current daily window (for rollover)
 }
 export interface Agent {
   id: string; name: string; persona: string; skills: string[]; risk: string;
@@ -141,13 +143,25 @@ export async function spend(a: Agent, amount: number, memo: string) {
 
   // On-chain path: if the agent has a funded wallet, pay for real from it.
   if (a.walletPubkey && a.encryptedSecret && servicePubkey()) {
+    // POLICY GATE — must pass BEFORE any signing. Destination is the fixed
+    // service address (allowlisted); reason is an enum, never LLM text.
+    const gate = authorize({
+      policy: a.policy as any,
+      amount,
+      to: servicePubkey()!,
+      reason: "x402",
+      allowlist: [servicePubkey()!],
+    });
+    if (!gate.ok) return null; // blocked by policy — no signing happens
+
     try {
       const onChainBal = await getBalance(a.walletPubkey);
-      const FEE_BUFFER = 0.00001; // leave a little for the tx fee
+      const FEE_BUFFER = 0.00001;
       if (onChainBal >= amount + FEE_BUFFER) {
         const sig = await agentPay(a.encryptedSecret, servicePubkey()!, amount);
-        a.balance = onChainBal - amount; // reflect real balance
-        a.spent += amount; a.policy.spentToday += amount;
+        a.balance = onChainBal - amount;
+        a.spent += amount;
+        recordSpend(a.policy as any, amount); // record against daily window
         const result: SettleResult = {
           sig, kind: "x402", amountUsd: amount, memo,
           cluster: CLUSTER, simulated: false, ts: Date.now(),
@@ -157,7 +171,6 @@ export async function spend(a: Agent, amount: number, memo: string) {
         await persistTx(a.id, result, "out");
         return result;
       }
-      // Not enough on-chain funds — skip real payment, don't force a failing tx.
       return null;
     } catch (e) {
       console.error("on-chain spend failed:", (e as Error).message);

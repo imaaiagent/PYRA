@@ -107,17 +107,25 @@ api.get("/agents/:id/wallet", async (req, res) => {
 });
 
 // Withdraw agent funds back to the owner. This is the ONLY path that moves money
-// OUT of an agent, and it never runs from the autonomous loop — it requires an
-// explicit request plus the owner's pubkey. (For extra safety in production,
-// gate this behind a signature from the owner proving wallet ownership.)
+// OUT of an agent. Destination is FIXED to the agent's recorded ownerPubkey —
+// it is NOT taken from the request body, so a caller cannot redirect funds to an
+// arbitrary address. (A production hardening step adds an owner signature to
+// prove control before allowing withdrawal at all; noted in the readiness report.)
 api.post("/agents/:id/withdraw", async (req, res) => {
   const a = getAgent(req.params.id);
   if (!a) return res.status(404).json({ error: "not found" });
   if (!a.walletPubkey || !a.encryptedSecret) {
     return res.status(400).json({ error: "agent has no wallet" });
   }
-  const to = req.body?.ownerPubkey || a.ownerPubkey;
-  if (!to) return res.status(400).json({ error: "ownerPubkey required" });
+  // Destination is the agent's OWN recorded owner, never the request body.
+  const to = a.ownerPubkey;
+  if (!to) return res.status(400).json({ error: "agent has no recorded owner; cannot withdraw" });
+
+  // If the caller supplied a destination, it must match the recorded owner.
+  const requested = req.body?.ownerPubkey;
+  if (requested && requested !== to) {
+    return res.status(403).json({ error: "destination must equal the agent's recorded owner" });
+  }
   try {
     const result = await withdrawToOwner(a.encryptedSecret, to);
     res.json({ ...result, explorer: explorerTx(result.sig), to });

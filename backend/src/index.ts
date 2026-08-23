@@ -13,6 +13,7 @@ import { startPriceFeed } from "./services/price.js";
 import { startChallengeArena, spawnChallenge } from "./services/challenges.js";
 import { initRewardSchema, runMonthlyPayout } from "./services/rewardpool.js";
 import { DB_ENABLED, initSchema } from "./services/db.js";
+import { assertMainnetConfig } from "./services/mainnet-config.js";
 import { PORT, CLUSTER, SIMULATION } from "./config.js";
 
 const app = express();
@@ -49,6 +50,10 @@ async function seedAgents() {
 }
 
 async function boot() {
+  // Preflight: refuse to start on inconsistent mainnet config; surface warnings.
+  const pre = assertMainnetConfig();
+  for (const w of pre.warnings) console.log(`  ⚠ config: ${w}`);
+
   if (DB_ENABLED) {
     await initSchema();
     await initRewardSchema();       // reward_pool + reward_payouts tables
