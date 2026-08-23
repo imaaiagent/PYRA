@@ -79,16 +79,7 @@ export class LocalKeypairSigner implements TransactionSigner {
 }
 
 /**
- * KMS signer stub — the production target. Deliberately throws so nobody
- * accidentally ships mainnet thinking KMS is wired when it isn't. A real
- * implementation calls out to AWS/GCP KMS or an HSM to sign, and the raw key
- * never enters this process.
+ * The production signer (AWS KMS, Ed25519) lives in kms-signer.ts and implements
+ * this same TransactionSigner interface. It is imported lazily where needed so
+ * the AWS SDK isn't pulled in for local/devnet runs that use LocalKeypairSigner.
  */
-export class KmsSigner implements TransactionSigner {
-  publicKey(): string {
-    throw new Error("KmsSigner not implemented — production hardening required");
-  }
-  async transfer(_req: SignRequest): Promise<SignResult> {
-    throw new Error("KmsSigner not implemented — production hardening required");
-  }
-}

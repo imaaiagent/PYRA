@@ -53,5 +53,11 @@ export async function initSchema() {
       ts         BIGINT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS tx_agent_idx ON transactions(agent_id, ts DESC);
+    CREATE TABLE IF NOT EXISTS used_payments (
+      signature  TEXT PRIMARY KEY,
+      purpose    TEXT NOT NULL,
+      amount_usd DOUBLE PRECISION,
+      seen_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
   `);
 }

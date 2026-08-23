@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import { Connection, PublicKey, LAMPORTS_PER_SOL } from "@solana/web3.js";
 import { CLUSTER, RPC_URL, treasuryPubkey } from "../config.js";
+import { claimSignature } from "./replay.js";
 
 /**
  * A real x402 paid endpoint WITH on-chain payment verification.
@@ -33,9 +34,6 @@ function conn() {
   return connection;
 }
 
-// Replay protection. In-memory is fine for a single instance; move to the DB
-// (a `used_payments(sig)` table) if you run multiple replicas.
-const usedSignatures = new Set<string>();
 
 export async function x402MarketData(req: Request, res: Response) {
   const payment = req.header("X-Payment");
@@ -60,7 +58,14 @@ export async function x402MarketData(req: Request, res: Response) {
     return res.status(402).json({ error: "Payment invalid", reason: check.reason });
   }
 
-  usedSignatures.add(payment);
+  // Atomically claim the signature BEFORE serving. If another concurrent
+  // request (or a replay after restart) already claimed it, claim returns false
+  // and we refuse — the resource is served at most once per payment.
+  const claimed = await claimSignature(payment, "x402:market-data", PRICE_USD);
+  if (!claimed) {
+    return res.status(402).json({ error: "Payment already used (replay)" });
+  }
+
   return res.status(200).json({
     resource: "market-data",
     paidWith: payment,
@@ -82,7 +87,8 @@ async function verifyPayment(
   treasury: PublicKey
 ): Promise<VerifyResult> {
   // 1) replay protection
-  if (usedSignatures.has(signature)) return { ok: false, reason: "signature already used" };
+  // Replay protection is enforced atomically at claim time (see claimSignature
+  // in the handler), which is race-free across concurrent requests and restarts.
 
   // 2) fetch the transaction from chain
   let tx;

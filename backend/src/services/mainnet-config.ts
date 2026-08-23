@@ -74,11 +74,22 @@ export function assertMainnetConfig(): { ok: boolean; warnings: string[] } {
   if (!validPubkey(cfg.servicePubkey)) {
     throw new Error("SERVICE_PUBKEY missing/invalid — payments have no destination");
   }
-  // KMS boundary: refuse to *silently* run mainnet on a plaintext key.
-  if (process.env.TREASURY_SECRET_KEY || process.env.REWARD_POOL_SECRET) {
+  // KMS boundary: on mainnet we FAIL CLOSED unless a KMS signer is configured,
+  // and we refuse to run mainnet on a plaintext key.
+  const kmsConfigured = !!process.env.KMS_KEY_ID && !!process.env.AWS_REGION;
+  const plaintextKeys = !!(process.env.TREASURY_SECRET_KEY || process.env.REWARD_POOL_SECRET || process.env.WALLET_ENC_KEY);
+
+  if (!kmsConfigured) {
+    throw new Error(
+      "mainnet requires KMS (KMS_KEY_ID + AWS_REGION). Refusing to run mainnet " +
+      "with a local/plaintext signer. This is the production hardening boundary."
+    );
+  }
+  if (plaintextKeys) {
     warnings.push(
-      "PLAINTEXT KEY IN ENV ON MAINNET — this is the KMS hardening boundary. " +
-      "A plaintext env var is NOT equivalent to KMS. Human review required before go-live."
+      "PLAINTEXT KEY MATERIAL present in env on mainnet (TREASURY_SECRET_KEY / " +
+      "REWARD_POOL_SECRET / WALLET_ENC_KEY). KMS is configured, but these should " +
+      "be removed so no plaintext signing path remains. Human review required."
     );
   }
   return { ok: true, warnings };
