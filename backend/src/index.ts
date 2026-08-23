@@ -11,6 +11,7 @@ import { seedJobs } from "./services/verifier.js";
 import { bus } from "./services/events.js";
 import { startPriceFeed } from "./services/price.js";
 import { startChallengeArena, spawnChallenge } from "./services/challenges.js";
+import { initRewardSchema, runMonthlyPayout } from "./services/rewardpool.js";
 import { DB_ENABLED, initSchema } from "./services/db.js";
 import { PORT, CLUSTER, SIMULATION } from "./config.js";
 
@@ -50,6 +51,7 @@ async function seedAgents() {
 async function boot() {
   if (DB_ENABLED) {
     await initSchema();
+    await initRewardSchema();       // reward_pool + reward_payouts tables
     const n = await hydrate();
     // Only seed if the database is empty — otherwise a restart would keep
     // adding duplicate agents on top of the persisted ones.
@@ -64,6 +66,12 @@ async function boot() {
   startEngine(1700);
   await spawnChallenge();       // seed one immediately so the arena isn't empty
   startChallengeArena();        // keeps ~3 live, auto-settles on deadline
+
+  // Check once a day whether it's time for the monthly reward payout.
+  // runMonthlyPayout() itself guards against running more than once a month.
+  if (process.env.REWARD_POOL_SECRET) {
+    setInterval(() => { runMonthlyPayout().catch(() => {}); }, 24 * 60 * 60 * 1000);
+  }
 }
 
 server.listen(PORT, "0.0.0.0", () => {
