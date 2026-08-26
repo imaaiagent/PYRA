@@ -66,6 +66,16 @@ async function getWallet(_agentId: string) {
   } as any);
 }
 
+// Re-open an existing wallet from its address (locator). Used by pay/withdraw
+// so we operate on the agent's real wallet, not a freshly-created one.
+async function openWallet(address: string) {
+  const wallets = await walletsClient();
+  return wallets.getWallet(address, {
+    chain: CHAIN,
+    signers: [signerConfig("operational")],
+  } as any);
+}
+
 function conn() { return new Connection(RPC_URL, "confirmed"); }
 
 export class CrossmintProvider implements WalletProvider {
@@ -74,14 +84,11 @@ export class CrossmintProvider implements WalletProvider {
   async createWallet(_agentId: string): Promise<CreatedWallet> {
     const wallet = await getWallet(_agentId);
     const address = wallet.address as string;
-    // ref = the wallet address. In Tahap 3, pay/withdraw will re-open the wallet
-    // from this address via wallets.getWallet(address, {...}) rather than
-    // creating a new one.
+    // ref = the wallet address; pay/withdraw re-open the wallet from it.
     return { address, ref: address, provider: "crossmint" };
   }
 
   async getBalance(address: string): Promise<number> {
-    // Balance is a plain chain read; reuse web3.js so it matches the rest of Pyra.
     try {
       const lamports = await conn().getBalance(new PublicKey(address));
       return lamports / LAMPORTS_PER_SOL;
@@ -89,27 +96,17 @@ export class CrossmintProvider implements WalletProvider {
   }
 
   async pay(ref: string, to: string, sol: number): Promise<string> {
-    // ref = agentId. Build a SOL transfer and hand it to the Crossmint wallet
-    // to sign+send (the smart wallet is the fromPubkey).
-    const wallet = await getWallet(ref);
-    const { SolanaWallet } = await import("@crossmint/wallets-sdk");
-    const sol_wallet = SolanaWallet.from(wallet);
-
-    const from = new PublicKey(wallet.address);
-    const tx = new Transaction().add(SystemProgram.transfer({
-      fromPubkey: from, toPubkey: new PublicKey(to),
-      lamports: Math.round(sol * LAMPORTS_PER_SOL),
-    }));
-    const { blockhash } = await conn().getLatestBlockhash("confirmed");
-    tx.recentBlockhash = blockhash;
-    tx.feePayer = from;
-
-    const res = await sol_wallet.sendTransaction({ transaction: tx as any });
-    return res.hash ?? res.transactionId ?? res.explorerLink ?? "sent";
+    // ref = wallet address. Use Crossmint's high-level send(): it builds, signs,
+    // and submits the transfer internally with the operational signer. Much more
+    // robust than hand-compiling a VersionedTransaction (which the smart wallet
+    // rejects for missing signatures).
+    const wallet = await openWallet(ref);
+    const res: any = await (wallet as any).send(to, "sol", String(sol));
+    return res?.hash ?? res?.transactionId ?? res?.explorerLink ?? "sent";
   }
 
   async withdraw(ref: string, to: string): Promise<{ sig: string; sol: number }> {
-    const bal = await this.getBalance((await getWallet(ref)).address);
+    const bal = await this.getBalance(ref);
     const FEE_BUFFER = 0.00001;
     const send = bal - FEE_BUFFER;
     if (send <= 0) throw new Error("nothing to withdraw");
