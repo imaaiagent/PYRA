@@ -24,6 +24,17 @@ export function getWalletProvider(): WalletProvider {
   return _provider;
 }
 
+// Pick a provider by explicit name — used to pay/withdraw for an agent whose
+// wallet was created under a specific provider (so a local-wallet agent always
+// uses the local provider even if the global default is now crossmint).
+const _byName: Record<string, WalletProvider> = {};
+export function getProviderByName(name?: string): WalletProvider {
+  const key = (name || process.env.WALLET_PROVIDER || "local").toLowerCase();
+  if (_byName[key]) return _byName[key];
+  _byName[key] = key === "crossmint" ? new CrossmintProvider() : new LocalWalletProvider();
+  return _byName[key];
+}
+
 export function walletProviderName(): string {
   return (process.env.WALLET_PROVIDER || "local").toLowerCase();
 }

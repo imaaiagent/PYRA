@@ -1,7 +1,7 @@
 import { settle, SettleResult } from "./settle.js";
 import { pool, DB_ENABLED } from "./db.js";
 import { generateAgentWallet, isWalletConfigured, agentPay, getBalance } from "./wallet.js";
-import { getWalletProvider } from "./wallet-factory.js";
+import { getWalletProvider, getProviderByName } from "./wallet-factory.js";
 import { authorize, recordSpend } from "./policy.js";
 import { reserveSpend, releaseSpend } from "./spendlock.js";
 import { servicePubkey, CLUSTER } from "../config.js";
@@ -175,7 +175,10 @@ export async function spend(a: Agent, amount: number, memo: string) {
         await releaseSpend(a.id, amount); // refund reservation, we didn't spend
         return null;
       }
-      const sig = await agentPay(a.encryptedSecret, servicePubkey()!, amount);
+      // Pay via the agent's OWN wallet provider (local agents use local, even
+      // if the global default is now crossmint). Picked by a.walletProvider.
+      const provider = getProviderByName(a.walletProvider);
+      const sig = await provider.pay(a.encryptedSecret, servicePubkey()!, amount);
       a.balance = onChainBal - amount;
       a.spent += amount;
       // keep in-memory mirror consistent with the DB reservation
