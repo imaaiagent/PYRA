@@ -1,17 +1,17 @@
 {
   "name": "pyra-backend",
   "version": "0.1.0",
-  "description": "Pyra \u2014 server agent engine + x402 payment endpoint (Solana devnet)",
+  "description": "Pyra — server agent engine + x402 payment endpoint (Solana devnet)",
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx test/security.test.mjs"
+    "test": "tsx test/security.test.mjs && tsx test/signer-guard.test.mjs && tsx test/payout.test.mjs && tsx test/settle.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-kms": "^3.1116.0",
-    "@electric-sql/pglite": "^0.5.6",
+    "@crossmint/wallets-sdk": "^1.12.1",
     "@solana/web3.js": "^1.98.4",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
@@ -22,12 +22,12 @@
     "ws": "^8.18.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.2.17",
     "@types/cors": "^2.8.17",
     "@types/express": "^4.17.21",
     "@types/node": "^22.5.0",
     "@types/pg": "^8.11.6",
-    "@types/ws": "^8.5.12",
-    "@electric-sql/pglite": "^0.2.0"
+    "@types/ws": "^8.5.12"
   },
   "engines": {
     "node": ">=20"

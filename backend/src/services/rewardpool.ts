@@ -101,10 +101,21 @@ export async function poolStatus() {
  * Returns a summary. Safe to call repeatedly — it checks last_payout so it only
  * runs once per calendar month.
  */
-export async function runMonthlyPayout(force = false): Promise<{ ran: boolean; reason?: string; total?: number; recipients?: number }> {
+export async function runMonthlyPayout(
+  force = false,
+  adminKey?: string
+): Promise<{ ran: boolean; reason?: string; total?: number; recipients?: number }> {
   if (!db) return { ran: false, reason: "no database" };
   const secret = process.env.REWARD_POOL_SECRET;
   if (!secret) return { ran: false, reason: "REWARD_POOL_SECRET not set" };
+
+  // Force/manual payout is a privileged action — require explicit admin auth.
+  // The scheduled (non-force) path is server-internal and does not use a key.
+  if (force) {
+    const { authorizeManualPayout } = await import("./policy.js");
+    const auth = authorizeManualPayout(adminKey);
+    if (!auth.ok) return { ran: false, reason: auth.reason };
+  }
 
   // once per month unless forced
   const { rows } = await db.query("SELECT last_payout FROM reward_pool WHERE id = 1");
@@ -114,13 +125,20 @@ export async function runMonthlyPayout(force = false): Promise<{ ran: boolean; r
     return { ran: false, reason: "already paid this month" };
   }
 
-  // how much is actually in the reward-pool wallet on-chain
+  // Pool signer via factory: production → KMS, dev → local key (guarded).
+  const { isProduction, getProductionSigner, getLocalSignerOrThrow } = await import("./signer-factory.js");
   const { Keypair } = await import("@solana/web3.js");
-  const kp = secret.trim().startsWith("[")
-    ? Keypair.fromSecretKey(Uint8Array.from(JSON.parse(secret)))
-    : null;
-  if (!kp) return { ran: false, reason: "REWARD_POOL_SECRET must be a JSON array" };
-  const poolPubkey = kp.publicKey.toBase58();
+  let poolSigner;
+  if (isProduction()) {
+    poolSigner = await getProductionSigner();
+  } else {
+    const kp = secret.trim().startsWith("[")
+      ? Keypair.fromSecretKey(Uint8Array.from(JSON.parse(secret)))
+      : null;
+    if (!kp) return { ran: false, reason: "REWARD_POOL_SECRET must be a JSON array" };
+    poolSigner = getLocalSignerOrThrow(kp.secretKey);
+  }
+  const poolPubkey = poolSigner.publicKey();
   const balance = await getBalance(poolPubkey);
   const FEE_RESERVE = 0.001; // leave room for 50 tx fees
   const distributable = balance - FEE_RESERVE;
@@ -129,7 +147,20 @@ export async function runMonthlyPayout(force = false): Promise<{ ran: boolean; r
   const winners = topAgents(50).filter((w) => w.agent.walletPubkey);
   if (!winners.length) return { ran: false, reason: "no eligible agents with wallets" };
 
-  // rank-weighted shares: weight = (N - rank + 1)
+  // Build the registered-wallet allowlist + payout rules. Destinations MUST be
+  // in this set; amounts are capped per-recipient and per-run.
+  const { authorizePayout } = await import("./policy.js");
+  const { claimSignature } = await import("./replay.js");
+  const registeredWallets = new Set(
+    topAgents(1000).map((w) => w.agent.walletPubkey!).filter(Boolean)
+  );
+  const rule = {
+    maxPerRecipient: Number(process.env.PAYOUT_MAX_PER_RECIPIENT ?? distributable),
+    maxTotal: Number(process.env.PAYOUT_MAX_TOTAL ?? distributable),
+  };
+  // Unique id for THIS payout run → per-recipient idempotency key.
+  const runId = `payout:${now.getUTCFullYear()}-${now.getUTCMonth() + 1}:${Date.now()}`;
+
   const N = winners.length;
   const totalWeight = (N * (N + 1)) / 2;
   const detail: any[] = [];
@@ -137,14 +168,33 @@ export async function runMonthlyPayout(force = false): Promise<{ ran: boolean; r
 
   for (let i = 0; i < winners.length; i++) {
     const w = winners[i];
+    const dest = w.agent.walletPubkey!;
     const weight = N - i;
     const share = distributable * (weight / totalWeight);
     if (share < 0.000005) continue; // skip dust
+
+    // AUTHORIZE: destination registered, amount within rules, run total capped.
+    const authz = authorizePayout({ to: dest, amount: share, registeredWallets, rule, runningTotal: paid });
+    if (!authz.ok) { detail.push({ agent: w.agent.name, rank: i + 1, skipped: authz.reason }); continue; }
+
+    // REPLAY: claim a per-recipient idempotency key so a retry/re-entry of this
+    // run cannot pay the same agent twice.
+    const idemKey = `${runId}:${dest}`;
+    const first = await claimSignature(idemKey, "reward-payout", share);
+    if (!first) { detail.push({ agent: w.agent.name, rank: i + 1, skipped: "already paid this run" }); continue; }
+
     try {
-      const sig = await sendFromPool(kp, w.agent.walletPubkey!, share);
-      detail.push({ agent: w.agent.name, rank: i + 1, share, sig });
+      const { LAMPORTS_PER_SOL } = await import("@solana/web3.js");
+      const res = await poolSigner.transfer({
+        from: poolPubkey, to: dest,
+        lamports: Math.round(share * LAMPORTS_PER_SOL), reason: "reward-payout",
+      });
+      detail.push({ agent: w.agent.name, rank: i + 1, share, sig: res.sig });
       paid += share;
     } catch (e) {
+      // NOTE: transfer failed after claiming the idem key. We do NOT release it,
+      // because we cannot be certain the tx didn't land; a human reconciles from
+      // the recorded detail. Fail-safe = do not risk a double-pay.
       detail.push({ agent: w.agent.name, rank: i + 1, error: (e as Error).message });
     }
   }
@@ -157,18 +207,4 @@ export async function runMonthlyPayout(force = false): Promise<{ ran: boolean; r
     [Date.now(), paid, detail.length, JSON.stringify(detail)]
   );
   return { ran: true, total: paid, recipients: detail.length };
-}
-
-// send SOL from the reward-pool keypair directly (not an agent key)
-async function sendFromPool(kp: any, toPubkey: string, sol: number): Promise<string> {
-  const { Connection, PublicKey, SystemProgram, Transaction, LAMPORTS_PER_SOL } = await import("@solana/web3.js");
-  const { RPC_URL } = await import("../config.js");
-  const conn = new Connection(RPC_URL, "confirmed");
-  const lamports = Math.round(sol * LAMPORTS_PER_SOL);
-  const tx = new Transaction().add(SystemProgram.transfer({
-    fromPubkey: kp.publicKey, toPubkey: new PublicKey(toPubkey), lamports,
-  }));
-  const sig = await conn.sendTransaction(tx, [kp]);
-  await conn.confirmTransaction(sig, "confirmed");
-  return sig;
 }

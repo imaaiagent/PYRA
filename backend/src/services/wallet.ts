@@ -88,45 +88,43 @@ export async function getBalance(pubkey: string): Promise<number> {
 }
 
 /**
- * Agent pays out from its OWN wallet (autonomous, signed by the agent key).
- * Used for x402 micro-payments, challenge stakes, etc. Returns a real tx sig.
+ * Agent pays out from its OWN wallet (autonomous). In dev/devnet this signs with
+ * the agent's local (DB-encrypted) key via the guarded factory. In PRODUCTION
+ * this FAILS CLOSED: per-agent local keys are precisely the model KMS replaces,
+ * so a local agent-key signature is forbidden on mainnet. Migrating per-agent
+ * custody to a KMS/managed-wallet backend is a documented prerequisite (report).
  */
 export async function agentPay(
   encryptedSecret: string, toPubkey: string, sol: number
 ): Promise<string> {
-  const kp = keypairFrom(encryptedSecret);
+  const { getLocalSignerOrThrow } = await import("./signer-factory.js");
+  const secret = decryptSecret(encryptedSecret);
+  const signer = getLocalSignerOrThrow(secret); // throws in production
   const lamports = Math.round(sol * LAMPORTS_PER_SOL);
-  const tx = new Transaction().add(SystemProgram.transfer({
-    fromPubkey: kp.publicKey,
-    toPubkey: new PublicKey(toPubkey),
-    lamports,
-  }));
-  const sig = await conn().sendTransaction(tx, [kp]);
-  await conn().confirmTransaction(sig, "confirmed");
-  return sig;
+  const res = await signer.transfer({
+    from: signer.publicKey(), to: toPubkey, lamports, reason: "agent-pay",
+  });
+  return res.sig;
 }
 
 /**
- * Build a withdrawal (agent -> owner). Signed by the agent key, BUT only ever
- * called from the explicit /withdraw endpoint after the owner confirms — never
- * from the autonomous loop. Sends the full balance minus a fee buffer.
+ * Withdrawal (agent -> owner). Same guard: dev/devnet uses the local agent key
+ * via the factory; production fails closed pending KMS-backed agent custody.
  */
 export async function withdrawToOwner(
   encryptedSecret: string, ownerPubkey: string
 ): Promise<{ sig: string; sol: number }> {
-  const kp = keypairFrom(encryptedSecret);
-  const bal = await conn().getBalance(kp.publicKey);
-  const FEE_BUFFER = 5000; // lamports left for rent/fees
+  const { getLocalSignerOrThrow } = await import("./signer-factory.js");
+  const secret = decryptSecret(encryptedSecret);
+  const signer = getLocalSignerOrThrow(secret); // throws in production
+  const bal = await conn().getBalance(new PublicKey(signer.publicKey()));
+  const FEE_BUFFER = 5000;
   const send = bal - FEE_BUFFER;
   if (send <= 0) throw new Error("nothing to withdraw");
-  const tx = new Transaction().add(SystemProgram.transfer({
-    fromPubkey: kp.publicKey,
-    toPubkey: new PublicKey(ownerPubkey),
-    lamports: send,
-  }));
-  const sig = await conn().sendTransaction(tx, [kp]);
-  await conn().confirmTransaction(sig, "confirmed");
-  return { sig, sol: send / LAMPORTS_PER_SOL };
+  const res = await signer.transfer({
+    from: signer.publicKey(), to: ownerPubkey, lamports: send, reason: "withdraw",
+  });
+  return { sig: res.sig, sol: send / LAMPORTS_PER_SOL };
 }
 
 export const isWalletConfigured = () => !!process.env.WALLET_ENC_KEY;

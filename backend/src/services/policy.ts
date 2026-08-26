@@ -80,3 +80,38 @@ export function recordSpend(policy: SpendPolicy, amount: number): void {
   rolloverDaily(policy);
   policy.spentToday += amount;
 }
+
+/* ---- payout authorization (reward pool → agents) ------------------------ */
+
+export interface PayoutRule {
+  maxPerRecipient: number;   // hard cap per agent per payout
+  maxTotal: number;          // hard cap for the whole payout run
+}
+
+export interface PayoutAuthzInput {
+  to: string;                        // destination pubkey
+  amount: number;                    // this recipient's share
+  registeredWallets: Set<string>;    // known agent wallet pubkeys
+  rule: PayoutRule;
+  runningTotal: number;              // total already scheduled this run
+}
+
+export function authorizePayout(input: PayoutAuthzInput): AuthorizeResult {
+  const { to, amount, registeredWallets, rule, runningTotal } = input;
+  if (!(amount > 0) || !isFinite(amount)) return { ok: false, reason: "invalid payout amount" };
+  if (!isValidPubkey(to)) return { ok: false, reason: "invalid destination pubkey" };
+  // destination MUST be a known agent wallet — never an arbitrary address
+  if (!registeredWallets.has(to)) return { ok: false, reason: "destination is not a registered agent wallet" };
+  if (amount > rule.maxPerRecipient) return { ok: false, reason: `over maxPerRecipient (${amount} > ${rule.maxPerRecipient})` };
+  if (runningTotal + amount > rule.maxTotal) return { ok: false, reason: `over maxTotal payout (${runningTotal}+${amount} > ${rule.maxTotal})` };
+  return { ok: true };
+}
+
+/** Privileged-action check for manual/force payout. Requires a matching admin
+ *  token supplied by the caller (server-side), never by an LLM or agent. */
+export function authorizeManualPayout(providedKey: string | undefined): AuthorizeResult {
+  const expected = process.env.ADMIN_KEY;
+  if (!expected) return { ok: false, reason: "ADMIN_KEY not configured — manual payout disabled" };
+  if (!providedKey || providedKey !== expected) return { ok: false, reason: "unauthorized manual payout" };
+  return { ok: true };
+}

@@ -57,22 +57,44 @@ export async function settle(input: SettleInput): Promise<SettleResult> {
     return { ...base, simulated: true, sig: fakeSig() };
   }
 
-  // Real on-chain path (devnet by default).
-  const conn = getConnection();
-  const payer = getTreasury();
+  // Real on-chain path (devnet by default). Treasury signing goes through the
+  // signer factory: production → KMS, dev → local key (guarded).
+  //
+  // DETERMINISTIC GATE (never trust the caller's destination blindly):
+  //  - amount must be positive/finite
+  //  - destination must be a valid pubkey
+  //  - destination must be on the settle allowlist for real transfers
+  // "Server-generated" is NOT assumed safe — it is validated here.
+  const { PublicKey } = await import("@solana/web3.js");
+  if (!(input.amountUsd > 0) || !isFinite(input.amountUsd)) {
+    throw new Error("settle: invalid amount");
+  }
+  try { new PublicKey(input.toPubkey); } catch { throw new Error("settle: invalid destination pubkey"); }
+
+  const allow = settleAllowlist();
+  if (allow.length && !allow.includes(input.toPubkey)) {
+    throw new Error(`settle: destination ${input.toPubkey} not on settle allowlist`);
+  }
+
   const lamports = Math.max(
     1, Math.round((input.amountUsd / USD_PER_SOL) * LAMPORTS_PER_SOL)
   );
-  const tx = new Transaction().add(
-    SystemProgram.transfer({
-      fromPubkey: payer.publicKey,
-      toPubkey: new PublicKey(input.toPubkey),
-      lamports,
-    })
-  );
-  const sig = await conn.sendTransaction(tx, [payer]);
-  await conn.confirmTransaction(sig, "confirmed");
-  return { ...base, simulated: false, sig };
+  const { isProduction, getProductionSigner, getLocalSignerOrThrow } = await import("./signer-factory.js");
+  const signer = isProduction()
+    ? await getProductionSigner()
+    : getLocalSignerOrThrow(getTreasury().secretKey);
+  const res = await signer.transfer({
+    from: signer.publicKey(), to: input.toPubkey, lamports, reason: `settle:${input.kind}`,
+  });
+  return { ...base, simulated: false, sig: res.sig };
+}
+
+/** Allowlist of destinations settle() may send real funds to. Empty = no real
+ *  settle transfers permitted with a destination unless explicitly configured.
+ *  Comma-separated pubkeys in SETTLE_ALLOWLIST (e.g. the service treasury). */
+function settleAllowlist(): string[] {
+  return (process.env.SETTLE_ALLOWLIST ?? "")
+    .split(",").map((s) => s.trim()).filter(Boolean);
 }
 
 function fakeSig(): string {

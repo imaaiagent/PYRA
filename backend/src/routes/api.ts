@@ -67,15 +67,15 @@ api.get("/rewards/top", (_req, res) => {
   res.json(top);
 });
 
-// Trigger the monthly payout. Protected by ADMIN_KEY so randoms can't fire it.
-// Runs at most once per calendar month unless ?force=1 (and key matches).
+// Trigger the monthly payout. Protected by ADMIN_KEY at the edge AND re-checked
+// inside runMonthlyPayout (defense in depth — the service never trusts the caller).
 api.post("/rewards/payout", async (req, res) => {
   const key = req.header("X-Admin-Key");
   if (!process.env.ADMIN_KEY || key !== process.env.ADMIN_KEY) {
     return res.status(403).json({ error: "forbidden" });
   }
   const force = req.query.force === "1";
-  const result = await runMonthlyPayout(force);
+  const result = await runMonthlyPayout(force, key);
   res.json(result);
 });
 
