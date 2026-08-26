@@ -45,7 +45,7 @@ async function seedAgents() {
     { name: "Kilo", persona: "Systematic", skills: ["Compute", "Coding"], risk: "Medium" },
   ];
   for (const s of seeds) {
-    const a = createAgent({ ...s, capital: 5, dailyLimit: 1, maxTx: 0.1 });
+    const a = await createAgent({ ...s, capital: 5, dailyLimit: 1, maxTx: 0.1 });
     await fundAgent(a, 5);
   }
 }

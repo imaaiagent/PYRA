@@ -39,6 +39,7 @@ export async function initSchema() {
       owner_pubkey TEXT,
       wallet_pubkey TEXT,
       encrypted_secret TEXT,
+      wallet_provider TEXT,
       created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE TABLE IF NOT EXISTS transactions (

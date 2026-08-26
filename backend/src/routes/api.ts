@@ -30,7 +30,7 @@ api.post("/agents", async (req, res) => {
   if (!name || !Array.isArray(skills) || !skills.length) {
     return res.status(400).json({ error: "name and skills required" });
   }
-  const a = createAgent({
+  const a = await createAgent({
     name: String(name).slice(0, 14), persona: persona ?? "Analytical",
     skills, risk: risk ?? "Medium",
     capital: Number(capital) || 1,
