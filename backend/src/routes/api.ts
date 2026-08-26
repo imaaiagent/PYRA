@@ -127,7 +127,8 @@ api.post("/agents/:id/withdraw", async (req, res) => {
     return res.status(403).json({ error: "destination must equal the agent's recorded owner" });
   }
   try {
-    const result = await withdrawToOwner(a.encryptedSecret, to);
+    const { getProviderByName } = await import("../services/wallet-factory.js");
+    const result = await getProviderByName(a.walletProvider).withdraw(a.encryptedSecret, to);
     res.json({ ...result, explorer: explorerTx(result.sig), to });
   } catch (e) {
     res.status(400).json({ error: (e as Error).message });
