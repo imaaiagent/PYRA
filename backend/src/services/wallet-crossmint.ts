@@ -39,25 +39,28 @@ async function walletsClient() {
   return _wallets;
 }
 
-async function serverSigner() {
+async function serverSigner(which: "recovery" | "operational") {
   const { createServerSigner } = await import("@crossmint/wallets-sdk");
-  const secret = process.env.WALLET_SIGNER_SECRET;
-  if (!secret) throw new Error("WALLET_SIGNER_SECRET not set");
-  // SDK wants an object; chain scopes the derived key to the right network.
+  const secret = which === "recovery"
+    ? process.env.RECOVERY_SIGNER_SECRET
+    : process.env.WALLET_SIGNER_SECRET;
+  if (!secret) throw new Error(`${which} signer secret not set`);
   return createServerSigner({ secret, chain: CHAIN } as any);
 }
 
-// Get an SDK wallet handle for an agent, keyed by a stable per-agent locator.
+// Get an SDK wallet handle for an agent, keyed by a stable per-agent owner id.
 async function getWallet(agentId: string) {
   const wallets = await walletsClient();
-  const signer = await serverSigner();
-  // linkedUser/locator ties the wallet to this agent stably, so getOrCreate
-  // returns the SAME wallet for the same agent every time.
-  return wallets.getOrCreateWallet({
+  const recovery = await serverSigner("recovery");
+  const operational = await serverSigner("operational");
+  // recovery is required; operational signer(s) do day-to-day signing. Same
+  // owner id → same wallet (idempotent create).
+  return wallets.createWallet({
     chain: CHAIN,
-    signer,
-    linkedUser: `agent:${agentId}`,
-  });
+    owner: `agent:${agentId}`,
+    recovery,
+    signers: [operational],
+  } as any);
 }
 
 function conn() { return new Connection(RPC_URL, "confirmed"); }
