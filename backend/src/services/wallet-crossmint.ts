@@ -52,14 +52,15 @@ function signerConfig(which: "recovery" | "operational") {
   return { type: "server" as const, secret };
 }
 
-// Get an SDK wallet handle for an agent, keyed by a stable per-agent owner id.
-async function getWallet(agentId: string) {
+// Get an SDK wallet handle for an agent. We do NOT pass an `owner` — Crossmint
+// expects a specific owner format and it's optional; Pyra stores the
+// agent↔wallet mapping in its own DB (wallet_pubkey), so we don't need it.
+// NOTE: without a stable owner, createWallet makes a NEW wallet each call, so
+// createWallet() is called once at agent creation and the address is persisted.
+async function getWallet(_agentId: string) {
   const wallets = await walletsClient();
-  // recovery is required; operational signer does day-to-day signing.
-  // Same owner id → same wallet (idempotent create).
   return wallets.createWallet({
     chain: CHAIN,
-    owner: `agent:${agentId}`,
     recovery: signerConfig("recovery"),
     signers: [signerConfig("operational")],
   } as any);
@@ -70,12 +71,13 @@ function conn() { return new Connection(RPC_URL, "confirmed"); }
 export class CrossmintProvider implements WalletProvider {
   readonly name = "crossmint" as const;
 
-  async createWallet(agentId: string): Promise<CreatedWallet> {
-    const wallet = await getWallet(agentId);
+  async createWallet(_agentId: string): Promise<CreatedWallet> {
+    const wallet = await getWallet(_agentId);
     const address = wallet.address as string;
-    // ref = agentId, because getOrCreateWallet(agent:id) re-derives the same
-    // wallet deterministically. We store agentId as the opaque ref.
-    return { address, ref: agentId, provider: "crossmint" };
+    // ref = the wallet address. In Tahap 3, pay/withdraw will re-open the wallet
+    // from this address via wallets.getWallet(address, {...}) rather than
+    // creating a new one.
+    return { address, ref: address, provider: "crossmint" };
   }
 
   async getBalance(address: string): Promise<number> {
