@@ -2,7 +2,7 @@ import type { WalletProvider, CreatedWallet } from "./wallet-provider.js";
 import {
   Connection, PublicKey, SystemProgram, Transaction, LAMPORTS_PER_SOL,
 } from "@solana/web3.js";
-import { RPC_URL, CLUSTER } from "../config.js";
+import { RPC_URL } from "../config.js";
 
 /**
  * CrossmintProvider — managed custody via Crossmint server signers.
@@ -26,7 +26,10 @@ import { RPC_URL, CLUSTER } from "../config.js";
  * call signatures on first real run (e.g. sendTransaction payload for Solana).
  */
 
-const CHAIN = CLUSTER === "mainnet-beta" ? "solana" : "solana-devnet";
+// Crossmint SDK uses a single "solana" chain name. Devnet vs mainnet is
+// determined by the API key environment (staging key = devnet, prod = mainnet),
+// NOT by the chain string. So this is always "solana".
+const CHAIN = "solana";
 
 let _wallets: any = null;
 async function walletsClient() {
