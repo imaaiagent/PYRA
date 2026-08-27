@@ -109,7 +109,10 @@ export class CrossmintProvider implements WalletProvider {
 
   async withdraw(ref: string, to: string): Promise<{ sig: string; sol: number }> {
     const bal = await this.getBalance(ref);
-    const FEE_BUFFER = 0.00001;
+    // Leave enough for tx fee AND the smart wallet's rent-exempt minimum.
+    // A Crossmint smart wallet can't drop below its rent reserve or the tx
+    // simulation fails, so we keep a safety buffer rather than draining fully.
+    const FEE_BUFFER = 0.005;
     const send = bal - FEE_BUFFER;
     if (send <= 0) throw new Error("nothing to withdraw");
     const sig = await this.pay(ref, to, send);
