@@ -7,17 +7,17 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from "react"
    borders, generous spacing, Inter, one restrained accent (soft violet) used
    sparingly for the live/primary states. Rounded, calm, lots of air.
 
-   Solana: settle() isolates every value move (swap for @solana/web3.js later).
-   CLUSTER is one switch. Agents never hold the user's key; funding is user-signed.
+   Solana: production frontend is pinned to mainnet-beta.
+   Agents never hold the user's key; funding is user-signed.
    ==========================================================================*/
 
-const CLUSTER = "devnet";
+const CLUSTER = "mainnet-beta";
 
 /* ---- Backend connection -------------------------------------------------
    Point this at your Railway URL when live. Leave it and the app runs the
    in-browser simulation. When the backend is reachable, the server's economic
    loop drives everything and the local simulation is disabled automatically. */
-const API_BASE = "https://pyra-production.up.railway.app"; // e.g. "https://pyra-backend.up.railway.app"  (no trailing slash)
+const API_BASE = ""; // e.g. "https://pyra-backend.up.railway.app"  (no trailing slash)
 const WS_BASE = API_BASE.replace(/^http/, "ws");
 
 /* Map a server agent (ledger shape) to the shape the UI components expect. */
@@ -41,7 +41,7 @@ function mapServerAgent(a) {
     })),
   };
 }
-const RPC = { "devnet": "https://api.devnet.solana.com", "mainnet-beta": "https://api.mainnet-beta.solana.com" }[CLUSTER];
+const RPC = "https://api.mainnet-beta.solana.com";
 const EXPLORER = (sig) => `https://explorer.solana.com/tx/${sig}?cluster=${CLUSTER === "mainnet-beta" ? "" : CLUSTER}`;
 
 // Minimal base58 encoder (Bitcoin/Solana alphabet). Used to encode a Phantom
@@ -585,7 +585,9 @@ function WalletPanel({ a }) {
   if (!API_BASE || (info === null && !loading)) return null;
   if (info === null) return <Card><CardHead title="Agent wallet" sub="Loading on-chain balance…" /></Card>;
 
-  const explorer = `https://explorer.solana.com/address/${info.pubkey}${info.cluster === "mainnet-beta" ? "" : `?cluster=${info.cluster}`}`;
+  // Production PYRA is mainnet-only. Never let stale/demo cluster data
+  // generate a devnet explorer link for a live agent wallet.
+  const explorer = `https://explorer.solana.com/address/${info.pubkey}`;
   const qr = `https://api.qrserver.com/v1/create-qr-code/?size=160x160&bgcolor=111112&color=FFFFFF&data=${encodeURIComponent(info.pubkey)}`;
 
   const copy = () => { navigator.clipboard?.writeText(info.pubkey); setCopied(true); setTimeout(() => setCopied(false), 1500); };
