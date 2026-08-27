@@ -97,11 +97,13 @@ export class CrossmintProvider implements WalletProvider {
 
   async pay(ref: string, to: string, sol: number): Promise<string> {
     // ref = wallet address. Use Crossmint's high-level send(): it builds, signs,
-    // and submits the transfer internally with the operational signer. Much more
-    // robust than hand-compiling a VersionedTransaction (which the smart wallet
-    // rejects for missing signatures).
+    // and submits the transfer internally with the operational signer.
     const wallet = await openWallet(ref);
-    const res: any = await (wallet as any).send(to, "sol", String(sol));
+    // SOL supports max 9 decimals (1 lamport = 1e-9 SOL). Float math can yield
+    // long decimals (e.g. 1.5049900000000001), which Crossmint rejects — so
+    // clamp to 9 decimal places.
+    const amount = (Math.floor(sol * 1e9) / 1e9).toFixed(9);
+    const res: any = await (wallet as any).send(to, "sol", amount);
     return res?.hash ?? res?.transactionId ?? res?.explorerLink ?? "sent";
   }
 
