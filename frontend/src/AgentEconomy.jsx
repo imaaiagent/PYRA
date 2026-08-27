@@ -17,7 +17,7 @@ const CLUSTER = "devnet";
    Point this at your Railway URL when live. Leave it and the app runs the
    in-browser simulation. When the backend is reachable, the server's economic
    loop drives everything and the local simulation is disabled automatically. */
-const API_BASE = "https://pyra-production.up.railway.app"; // e.g. "https://pyra-backend.up.railway.app"  (no trailing slash)
+const API_BASE = ""; // e.g. "https://pyra-backend.up.railway.app"  (no trailing slash)
 const WS_BASE = API_BASE.replace(/^http/, "ws");
 
 /* Map a server agent (ledger shape) to the shape the UI components expect. */
@@ -43,6 +43,28 @@ function mapServerAgent(a) {
 }
 const RPC = { "devnet": "https://api.devnet.solana.com", "mainnet-beta": "https://api.mainnet-beta.solana.com" }[CLUSTER];
 const EXPLORER = (sig) => `https://explorer.solana.com/tx/${sig}?cluster=${CLUSTER === "mainnet-beta" ? "" : CLUSTER}`;
+
+// Minimal base58 encoder (Bitcoin/Solana alphabet). Used to encode a Phantom
+// signMessage signature for the withdrawal API without a bs58 dependency.
+function b58encode(bytes) {
+  const A = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  const b = Array.from(bytes);
+  let zeros = 0;
+  while (zeros < b.length && b[zeros] === 0) zeros++;
+  const digits = [0];
+  for (let i = zeros; i < b.length; i++) {
+    let carry = b[i];
+    for (let j = 0; j < digits.length; j++) {
+      carry += digits[j] << 8;
+      digits[j] = carry % 58;
+      carry = (carry / 58) | 0;
+    }
+    while (carry > 0) { digits.push(carry % 58); carry = (carry / 58) | 0; }
+  }
+  let out = "1".repeat(zeros);
+  for (let i = digits.length - 1; i >= 0; i--) out += A[digits[i]];
+  return out;
+}
 
 async function settle({ kind, amount, memo }) {
   await new Promise((r) => setTimeout(r, 90));
@@ -263,7 +285,36 @@ export default function App() {
             ownerPubkey: wallet?.addr,
           }),
         });
-        const created = mapServerAgent({ ...(await res.json()), mine: true });
+        const payload = await res.json();
+        if (!res.ok) throw new Error(payload?.error || "agent creation failed");
+        if (!payload.funding?.agentPubkey) throw new Error("server did not return an agent funding address");
+        if (!wallet?.real || !window?.solana) throw new Error("connect Phantom before funding the agent");
+
+        // Creation is intentionally unfunded. The user's wallet signs the SOL
+        // transfer directly; the backend verifies this signature on-chain before
+        // crediting any internal balance.
+        const { PublicKey, SystemProgram, Transaction, Connection } = await import("@solana/web3.js");
+        const tx = new Transaction().add(SystemProgram.transfer({
+          fromPubkey: new PublicKey(wallet.addr),
+          toPubkey: new PublicKey(payload.funding.agentPubkey),
+          lamports: payload.funding.requiredLamports,
+        }));
+        // Phantom fills/signs the transaction after we fetch a recent blockhash.
+        const connection = new Connection(RPC, "confirmed");
+        const recent = await connection.getLatestBlockhash("confirmed");
+        tx.recentBlockhash = recent.blockhash;
+        tx.feePayer = new PublicKey(wallet.addr);
+        const sent = await window.solana.signAndSendTransaction(tx);
+        await connection.confirmTransaction({ signature: sent.signature, ...recent }, "confirmed");
+
+        const fundRes = await fetch(`${API_BASE}/api/agents/${payload.id}/fund`, {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ signature: sent.signature, capital: cfg.capital }),
+        });
+        const funded = await fundRes.json();
+        if (!fundRes.ok) throw new Error(funded?.error || "funding verification failed");
+
+        const created = mapServerAgent({ ...funded, mine: true });
         setAgents((p) => [created, ...p.filter((x) => x.id !== created.id)]);
         pushFeed(created.name, `is live · funded ${usd(cfg.capital)}`, "launch");
         setSelected(created.id); setRoute("agent"); setCreating(false);
@@ -542,13 +593,31 @@ function WalletPanel({ a }) {
   async function doWithdraw() {
     setWMsg("Processing…");
     try {
+      // Withdrawal now requires proof the owner controls the wallet: the owner
+      // signs a challenge message with Phantom, and the backend verifies that
+      // ed25519 signature. Knowing the agent id is no longer enough.
+      if (!window?.solana?.isPhantom) {
+        setWMsg("Connect Phantom (the owner wallet) to withdraw.");
+        return;
+      }
+      // (re)connect to make sure we sign with the owner key
+      await window.solana.connect().catch(() => {});
+      const ts = Date.now();
+      const message = `pyra-withdraw:${a.id}:${ts}`;
+      const encoded = new TextEncoder().encode(message);
+      const signed = await window.solana.signMessage(encoded, "utf8");
+      // Phantom returns { signature: Uint8Array }; encode base58 for the API
+      // (inline encoder avoids adding a bs58 dependency to the frontend).
+      const sigBytes = signed.signature ?? signed;
+      const signature = b58encode(sigBytes);
+
       const r = await fetch(`${API_BASE}/api/agents/${a.id}/withdraw`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ownerPubkey: wAddr }),
+        body: JSON.stringify({ signature, message, ts }),
       }).then((x) => x.json());
       if (r.sig) { setWMsg(`✓ Sent ${r.sol?.toFixed(4)} SOL back to you`); load(); }
       else setWMsg("Error: " + (r.error || "failed"));
-    } catch (e) { setWMsg("Error: " + e.message); }
+    } catch (e) { setWMsg("Error: " + (e.message || "signing cancelled")); }
   }
 
   return (
@@ -577,11 +646,14 @@ function WalletPanel({ a }) {
 
       {wOpen && (
         <div style={S.wForm}>
-          <div style={S.wAddrK}>Withdraw all funds back to your wallet</div>
-          <input style={S.wInput} value={wAddr} onChange={(e) => setWAddr(e.target.value)} placeholder="Your Solana address" />
-          <button style={S.wBtn} onClick={doWithdraw} disabled={!wAddr}>Confirm withdraw</button>
+          <div style={S.wAddrK}>Withdraw all funds back to the owner wallet</div>
+          <div style={S.wNote}>
+            Funds always return to this agent's recorded owner. To authorize, you'll
+            sign a message with your wallet — no address to type, and nobody else
+            can trigger a withdrawal.
+          </div>
+          <button style={S.wBtn} onClick={doWithdraw}>Sign &amp; withdraw</button>
           {wMsg && <div style={S.wMsg}>{wMsg}</div>}
-          <div style={S.wNote}>Withdrawals are manual and go only to the address you enter.</div>
         </div>
       )}
     </Card>
@@ -626,7 +698,7 @@ function AgentProfile({ a, feed, ranked, onBack, onTx }) {
             <span style={{ ...S.allow, ...S.allowNo }}>✕ Unknown merchants</span>
             <span style={{ ...S.allow, ...S.allowNo }}>✕ Over {usd(a.policy.maxTx)}</span>
           </div>
-          <div style={S.note}>The agent never holds your key. Micro-payments settle from escrow under this policy; funding and withdrawal are signed by you.</div>
+          <div style={S.note}>The agent holds its own managed wallet. Spending is bounded by the policy above and enforced on-chain; funding and withdrawals are authorized by the owner's signature.</div>
         </Card>
 
         <Card>

@@ -28,6 +28,7 @@ export async function initSchema() {
       risk         TEXT NOT NULL,
       balance      DOUBLE PRECISION NOT NULL DEFAULT 0,
       earned       DOUBLE PRECISION NOT NULL DEFAULT 0,
+      earned_backed DOUBLE PRECISION NOT NULL DEFAULT 0,
       spent        DOUBLE PRECISION NOT NULL DEFAULT 0,
       jobs         INTEGER NOT NULL DEFAULT 0,
       challenges   INTEGER NOT NULL DEFAULT 0,

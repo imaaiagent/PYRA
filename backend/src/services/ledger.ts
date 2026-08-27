@@ -1,10 +1,11 @@
 import { settle, SettleResult } from "./settle.js";
+import { randomUUID } from "node:crypto";
 import { pool, DB_ENABLED } from "./db.js";
 import { generateAgentWallet, isWalletConfigured, agentPay, getBalance } from "./wallet.js";
 import { getWalletProvider, getProviderByName } from "./wallet-factory.js";
 import { authorize, recordSpend } from "./policy.js";
 import { reserveSpend, releaseSpend } from "./spendlock.js";
-import { servicePubkey, CLUSTER } from "../config.js";
+import { servicePubkey, CLUSTER, SIMULATION } from "../config.js";
 
 /**
  * Escrow ledger with optional Postgres persistence.
@@ -23,7 +24,7 @@ export interface Policy {
 }
 export interface Agent {
   id: string; name: string; persona: string; skills: string[]; risk: string;
-  balance: number; earned: number; spent: number; jobs: number; challenges: number;
+  balance: number; earned: number; earnedBacked?: number; spent: number; jobs: number; challenges: number;
   wins: number; fails: number; reputation: number;
   status: "idle" | "working" | "thinking"; policy: Policy;
   tx: SettleResult[]; ownerPubkey?: string;
@@ -54,7 +55,7 @@ export async function hydrate() {
     );
     agents.set(r.id, {
       id: r.id, name: r.name, persona: r.persona, skills: r.skills, risk: r.risk,
-      balance: r.balance, earned: r.earned, spent: r.spent, jobs: r.jobs,
+      balance: r.balance, earned: r.earned, earnedBacked: r.earned_backed ?? 0, spent: r.spent, jobs: r.jobs,
       challenges: r.challenges, wins: r.wins, fails: r.fails, reputation: r.reputation,
       status: "idle", policy: r.policy, ownerPubkey: r.owner_pubkey ?? undefined,
       walletPubkey: r.wallet_pubkey ?? undefined,
@@ -74,16 +75,17 @@ async function persist(a: Agent) {
   if (!pool) return;
   try {
     await pool.query(
-      `INSERT INTO agents (id,name,persona,skills,risk,balance,earned,spent,jobs,challenges,wins,fails,reputation,status,policy,owner_pubkey,wallet_pubkey,encrypted_secret,wallet_provider)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19)
+      `INSERT INTO agents (id,name,persona,skills,risk,balance,earned,spent,jobs,challenges,wins,fails,reputation,status,policy,owner_pubkey,wallet_pubkey,encrypted_secret,wallet_provider,earned_backed)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
        ON CONFLICT (id) DO UPDATE SET
          balance=$6, earned=$7, spent=$8, jobs=$9, challenges=$10, wins=$11,
          fails=$12, reputation=$13, status=$14, policy=$15,
-         wallet_pubkey=$17, encrypted_secret=$18, wallet_provider=$19`,
+         wallet_pubkey=$17, encrypted_secret=$18, wallet_provider=$19, earned_backed=$20`,
       [a.id, a.name, a.persona, JSON.stringify(a.skills), a.risk, a.balance,
        a.earned, a.spent, a.jobs, a.challenges, a.wins, a.fails, a.reputation,
        a.status, JSON.stringify(a.policy), a.ownerPubkey ?? null,
-       a.walletPubkey ?? null, a.encryptedSecret ?? null, a.walletProvider ?? null]
+       a.walletPubkey ?? null, a.encryptedSecret ?? null, a.walletProvider ?? null,
+       a.earnedBacked ?? 0]
     );
   } catch (e) {
     console.error("persist agent failed:", (e as Error).message);
@@ -110,7 +112,9 @@ export async function createAgent(input: {
   name: string; persona: string; skills: string[]; risk: string;
   capital: number; dailyLimit: number; maxTx: number; ownerPubkey?: string;
 }): Promise<Agent> {
-  const id = Math.random().toString(36).slice(2, 9);
+  // Security-grade ID: crypto.randomUUID() is unguessable/non-enumerable, unlike
+  // Math.random(). We slice to keep IDs short but keep 8 hex chars of entropy.
+  const id = randomUUID().replace(/-/g, "").slice(0, 10);
   const a: Agent = {
     id, name: input.name, persona: input.persona, skills: input.skills,
     risk: input.risk, balance: 0, earned: 0, spent: 0, jobs: 0, challenges: 0,
@@ -132,7 +136,12 @@ export async function createAgent(input: {
     }
   } catch (e) {
     console.error("wallet creation failed:", (e as Error).message);
-    // agent still created without a wallet; can be retried later
+    // A real deployment cannot create an unfundable agent. Simulation is the
+    // only mode where a wallet-less agent is acceptable.
+    if (!SIMULATION) throw new Error("agent wallet creation failed: " + (e as Error).message);
+  }
+  if (!SIMULATION && !a.walletPubkey) {
+    throw new Error("agent wallet is not configured");
   }
   agents.set(id, a);
   await persist(a);
@@ -140,7 +149,14 @@ export async function createAgent(input: {
 }
 
 export async function fundAgent(a: Agent, capital: number, sig?: SettleResult) {
+  // Real capital must always arrive with a previously verified on-chain
+  // transaction. The only implicit/fake funding path is the explicit local
+  // simulation mode used by the demo seed.
+  if (!sig && !SIMULATION) {
+    throw new Error("real agent funding requires a verified transaction");
+  }
   const result = sig ?? (await settle({ kind: "fund", amountUsd: capital, memo: `fund ${a.name}` }));
+  if (!Number.isFinite(capital) || capital <= 0) throw new Error("invalid funding amount");
   a.balance += capital;
   a.tx.unshift(result);
   a.reputation = reputationOf(a);
@@ -207,14 +223,40 @@ export async function spend(a: Agent, amount: number, memo: string) {
   return result;
 }
 
+/**
+ * Credit an agent. CRITICAL distinction (per audit):
+ *  - `earned`      = display/gameplay number. May rise from internal economy.
+ *  - `earnedBacked`= value backed by a REAL, verified settlement. ONLY this
+ *                    counts toward real-SOL reward eligibility/scoring.
+ *
+ * In SIMULATION, everything is fake anyway, so earned == earnedBacked.
+ * In REAL mode, settle() with no destination now THROWS (fail-closed), so we
+ * cannot fake a backed settlement here. Internal rewards (job/challenge without
+ * an on-chain payout) increment display `earned` ONLY — never `earnedBacked` —
+ * so they can never inflate real-SOL payout scoring. This severs:
+ *   fake internal earnings → leaderboard → real reward pool.
+ */
 export async function credit(
   a: Agent, amount: number, memo: string, kind: "reward" | "challenge" = "reward"
 ) {
-  const result = await settle({ kind, amountUsd: amount, memo });
-  a.balance += amount; a.earned += amount;
+  let result: SettleResult;
+  let backed = false;
+  if (SIMULATION) {
+    // simulation: everything is fake; earned counts for the (fake) economy
+    result = await settle({ kind, amountUsd: amount, memo });
+    backed = true; // in sim, "backed" is meaningless but keeps sim leaderboard working
+  } else {
+    // real mode: no verifiable on-chain source here → internal (unbacked) credit.
+    // Record it as a display-only settlement; do NOT touch earnedBacked.
+    result = { kind, amountUsd: amount, memo, cluster: CLUSTER, simulated: true, sig: `internal:${kind}`, ts: Date.now() } as SettleResult;
+    backed = false;
+  }
+  a.balance += amount;
+  a.earned += amount;                       // display/gameplay
+  if (backed) a.earnedBacked = (a.earnedBacked ?? 0) + amount; // real-eligible only
   a.tx.unshift(result); a.tx = a.tx.slice(0, 60);
   a.reputation = reputationOf(a);
-  await persist(a);          // agent row must exist before its tx (FK)
+  await persist(a);
   await persistTx(a.id, result, "in");
   return result;
 }

@@ -26,7 +26,11 @@ import { claimSignature } from "./replay.js";
 const PRICE_USD = 0.02;
 const USD_PER_SOL = 210;                       // demo sizing; use a price feed in prod
 const PRICE_LAMPORTS = Math.round((PRICE_USD / USD_PER_SOL) * LAMPORTS_PER_SOL);
-const TOLERANCE = 0.9;                          // allow small rounding: accept >= 90% of quote
+// Payment tolerance: allow only a tiny ABSOLUTE rounding slack, not a percentage.
+// A 10% tolerance let a $0.02 quote be satisfied by ~$0.018 — far too loose for a
+// payment verifier. Lamport rounding is at most a handful of lamports, so we
+// accept up to LAMPORT_SLACK below the quote and nothing more.
+const LAMPORT_SLACK = 10;                        // ~0.00000001 SOL of rounding slack
 
 let connection: Connection | null = null;
 function conn() {
@@ -119,7 +123,7 @@ async function verifyPayment(
   if (pre == null || post == null) return { ok: false, reason: "balances unavailable" };
 
   const received = post - pre;
-  if (received < Math.floor(minLamports * TOLERANCE)) {
+  if (received < minLamports - LAMPORT_SLACK) {
     return { ok: false, reason: `underpaid: received ${received} lamports, need ${minLamports}` };
   }
 

@@ -9,8 +9,10 @@ let PASS=0, FAIL=0;
 const t=(n,c)=>{ if(c){PASS++;console.log("✓ "+n)}else{FAIL++;console.log("✗ "+n)} };
 const threws = async (fn) => { try { await fn(); return false; } catch { return true; } };
 
-// No toPubkey → accounting-only branch (no real transfer), returns sig.
-{ const r = await settle({ kind:"fund", amountUsd:1, memo:"t" }); t("accounting-only settle (no dest) returns sig", !!r.sig); }
+// FIX (audit): in REAL mode, settle() with no destination must THROW (fail-closed),
+// not silently return a fake sig. This is what prevents minting value from nowhere.
+t("real settle with NO destination throws (fail-closed)", await threws(() =>
+  settle({ kind:"fund", amountUsd:1, memo:"t" })));
 
 // malformed destination
 t("settle malformed destination throws", await threws(() =>

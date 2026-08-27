@@ -52,9 +52,18 @@ export async function settle(input: SettleInput): Promise<SettleResult> {
     cluster: CLUSTER, ts: Date.now(),
   };
 
-  // Simulation mode: no key configured. Economy runs end-to-end with fake sigs.
-  if (SIMULATION || !input.toPubkey) {
+  // Simulation mode (no treasury key configured): the whole economy runs with
+  // fake sigs. This is the ONLY mode allowed to produce a settlement without a
+  // real destination.
+  if (SIMULATION) {
     return { ...base, simulated: true, sig: fakeSig() };
+  }
+  // REAL MODE: a settlement with no destination is not a settlement — it would
+  // mint value from nowhere. Fail closed instead of returning a fake sig.
+  // (Previously `SIMULATION || !toPubkey` silently faked real-mode settlements,
+  // which let credit()/challenge inflate `earned` without any on-chain money.)
+  if (!input.toPubkey) {
+    throw new Error("real settlement requires an explicit on-chain destination");
   }
 
   // Real on-chain path (devnet by default). Treasury signing goes through the

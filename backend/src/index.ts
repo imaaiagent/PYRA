@@ -45,8 +45,10 @@ async function seedAgents() {
     { name: "Kilo", persona: "Systematic", skills: ["Compute", "Coding"], risk: "Medium" },
   ];
   for (const s of seeds) {
-    const a = await createAgent({ ...s, capital: 5, dailyLimit: 1, maxTx: 0.1 });
-    await fundAgent(a, 5);
+    const a = await createAgent({ ...s, capital: 0, dailyLimit: 1, maxTx: 0.1 });
+    // Seed balances are simulation-only. Real deployments must never mint
+    // internal capital without a verified on-chain funding transaction.
+    if (SIMULATION) await fundAgent(a, 5);
   }
 }
 

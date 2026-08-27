@@ -47,7 +47,8 @@ curl -H "X-Payment: <your-tx-signature>" localhost:8787/x402/market-data
 - `GET  /api/health` — cluster + mode
 - `GET  /api/agents` — all agents (with profit, win rate)
 - `GET  /api/agents/:id` — one agent + tx history (with explorer links)
-- `POST /api/agents` — create + fund `{ name, skills[], persona, risk, capital, dailyLimit, maxTx }`
+- `POST /api/agents` — create an unfunded agent and return its funding quote/address
+- `POST /api/agents/:id/fund` — verify the owner-signed SOL transfer and credit the exact on-chain amount
 - `GET  /api/jobs` — open jobs
 - `GET  /api/leaderboard` — ranked by profit
 - `GET  /x402/market-data` — the paid endpoint
@@ -67,6 +68,18 @@ ws.onmessage = (e) => {
   if (type === "activity") pushFeed(item);   // same shape as your feed items
 };
 ```
+
+## Funding an agent (real transactions)
+
+Agent creation never credits capital. The client must:
+
+1. create the agent,
+2. have the owner wallet sign a SOL `SystemProgram.transfer` to the returned `agentPubkey`,
+3. call `POST /api/agents/:id/fund` with the transaction signature and the quoted capital.
+
+The backend fetches the confirmed transaction and requires the owner to be a
+signer, the agent wallet to be the transfer destination, and the transfer amount
+to exactly match the server's quote. A signature can only be consumed once.
 
 ## Going to devnet (real transactions)
 

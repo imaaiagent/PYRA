@@ -10,7 +10,7 @@ import { CLUSTER } from "../config.js";
  *   - 2% -> platform (SERVICE_PUBKEY, tracked as platform revenue)
  *   - 1% -> monthly reward pool (accrues, paid out to top-50 agents monthly)
  *
- * The reward pool is held in a dedicated wallet (REWARD_POOL_SECRET). Monthly,
+ * The reward pool is held in a dedicated wallet. In production its public address is REWARD_POOL_PUBKEY and signing is KMS-backed. Monthly,
  * a payout distributes it to the top 50 agents ranked by an overall score
  * (reputation + profit + wins). This is where "job rewards" now come from —
  * real accrued rake, not money printed from nowhere.
@@ -107,7 +107,10 @@ export async function runMonthlyPayout(
 ): Promise<{ ran: boolean; reason?: string; total?: number; recipients?: number }> {
   if (!db) return { ran: false, reason: "no database" };
   const secret = process.env.REWARD_POOL_SECRET;
-  if (!secret) return { ran: false, reason: "REWARD_POOL_SECRET not set" };
+  const configuredPoolPubkey = process.env.REWARD_POOL_PUBKEY;
+  if (!secret && !configuredPoolPubkey) {
+    return { ran: false, reason: "REWARD_POOL_PUBKEY is required (REWARD_POOL_SECRET only for simulation)" };
+  }
 
   // Force/manual payout is a privileged action — require explicit admin auth.
   // The scheduled (non-force) path is server-internal and does not use a key.
@@ -128,24 +131,59 @@ export async function runMonthlyPayout(
   // Pool signer via factory: production → KMS, dev → local key (guarded).
   const { isProduction, getProductionSigner, getLocalSignerOrThrow } = await import("./signer-factory.js");
   const { Keypair } = await import("@solana/web3.js");
-  let poolSigner;
+
+  // In production, the pool identity is public configuration only. Never require
+  // a plaintext reward-pool private key when KMS is the signer of record.
+  let poolSigner: any;
+  let poolPubkey: string;
   if (isProduction()) {
+    poolPubkey = configuredPoolPubkey ?? "";
+    try { new (await import("@solana/web3.js")).PublicKey(poolPubkey); }
+    catch { return { ran: false, reason: "REWARD_POOL_PUBKEY is missing/invalid" }; }
+
     poolSigner = await getProductionSigner();
+    const signerAddr = poolSigner.publicKey();
+    if (signerAddr !== poolPubkey) {
+      return {
+        ran: false,
+        reason: `reward pool misconfig: KMS signer (${signerAddr}) != REWARD_POOL_PUBKEY (${poolPubkey}). Refusing to pay.`,
+      };
+    }
   } else {
+    if (!secret) return { ran: false, reason: "REWARD_POOL_SECRET required in simulation" };
     const kp = secret.trim().startsWith("[")
       ? Keypair.fromSecretKey(Uint8Array.from(JSON.parse(secret)))
       : null;
     if (!kp) return { ran: false, reason: "REWARD_POOL_SECRET must be a JSON array" };
+    poolPubkey = kp.publicKey.toBase58();
     poolSigner = getLocalSignerOrThrow(kp.secretKey);
   }
-  const poolPubkey = poolSigner.publicKey();
   const balance = await getBalance(poolPubkey);
   const FEE_RESERVE = 0.001; // leave room for 50 tx fees
   const distributable = balance - FEE_RESERVE;
   if (distributable <= 0) return { ran: false, reason: "reward pool wallet empty" };
 
-  const winners = topAgents(50).filter((w) => w.agent.walletPubkey);
-  if (!winners.length) return { ran: false, reason: "no eligible agents with wallets" };
+  // DEFENSE-IN-DEPTH (fake-capital): even though funding is now verified
+  // on-chain, we also require a ranked agent's wallet to actually hold SOL
+  // on-chain before it can receive a real-SOL payout. Nobody can fake real
+  // lamports in a wallet, so this backstops any internal-balance gaming.
+  // DEFENSE-IN-DEPTH + FIX (real-mode fake credit): a ranked agent only
+  // qualifies for a real-SOL payout if BOTH:
+  //   (a) its wallet actually holds SOL on-chain (nobody can fake real lamports)
+  //   (b) it has BACKED earnings (earnedBacked > 0) — value from a verified
+  //       settlement, not internal/display-only credit.
+  // Together these sever: fake internal earnings → leaderboard → real reward pool.
+  const MIN_ONCHAIN_SOL = 0.001;
+  const ranked = topAgents(50).filter((w) => w.agent.walletPubkey);
+  const winners: typeof ranked = [];
+  for (const w of ranked) {
+    try {
+      const hasBacked = (w.agent.earnedBacked ?? 0) > 0;
+      if (!hasBacked) continue; // internal-only earnings never earn real SOL
+      if ((await getBalance(w.agent.walletPubkey!)) >= MIN_ONCHAIN_SOL) winners.push(w);
+    } catch { /* skip unreadable */ }
+  }
+  if (!winners.length) return { ran: false, reason: "no eligible agents (need backed earnings + on-chain balance)" };
 
   // Build the registered-wallet allowlist + payout rules. Destinations MUST be
   // in this set; amounts are capped per-recipient and per-run.
@@ -199,8 +237,16 @@ export async function runMonthlyPayout(
     }
   }
 
+  // FIX #4: only decrement `accrued` by what was ACTUALLY paid out, never blindly
+  // zero it. If some transfers failed, their share stays accrued for the next run
+  // (or human reconciliation from reward_payouts.detail), so the books can't
+  // silently diverge from on-chain reality. GREATEST(...,0) guards float drift.
   await db.query(
-    `UPDATE reward_pool SET accrued = 0, last_payout = now() WHERE id = 1`
+    `UPDATE reward_pool
+       SET accrued = GREATEST(accrued - $1, 0),
+           last_payout = CASE WHEN $1 > 0 THEN now() ELSE last_payout END
+     WHERE id = 1`,
+    [paid]
   );
   await db.query(
     `INSERT INTO reward_payouts (ts, total, recipients, detail) VALUES ($1,$2,$3,$4)`,

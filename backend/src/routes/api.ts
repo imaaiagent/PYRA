@@ -1,6 +1,6 @@
 import { Router } from "express";
 import {
-  listAgents, getAgent, createAgent, fundAgent,
+  listAgents, getAgent, createAgent, fundAgent, reputationOf,
 } from "../services/ledger.js";
 import { listJobs } from "../services/verifier.js";
 import { getPrice } from "../services/price.js";
@@ -8,6 +8,7 @@ import { listChallenges } from "../services/challenges.js";
 import { getBalance, withdrawToOwner, isWalletConfigured } from "../services/wallet.js";
 import { poolStatus, topAgents, runMonthlyPayout } from "../services/rewardpool.js";
 import { explorerTx, CLUSTER, SIMULATION } from "../config.js";
+import { verifyAgentFunding, usdToLamports } from "../services/funding.js";
 
 export const api = Router();
 
@@ -30,16 +31,90 @@ api.post("/agents", async (req, res) => {
   if (!name || !Array.isArray(skills) || !skills.length) {
     return res.status(400).json({ error: "name and skills required" });
   }
-  const a = await createAgent({
-    name: String(name).slice(0, 14), persona: persona ?? "Analytical",
-    skills, risk: risk ?? "Medium",
-    capital: Number(capital) || 1,
-    dailyLimit: Number(dailyLimit) || 1,
-    maxTx: Number(maxTx) || 0.1,
-    ownerPubkey,
-  });
-  await fundAgent(a, Number(capital) || 1);
-  res.status(201).json(withDerived(a));
+  if (!ownerPubkey) return res.status(400).json({ error: "ownerPubkey required" });
+  try {
+    // The owner address must be a real Solana public key. Merely claiming an
+    // address in JSON is never enough to credit capital.
+    const { PublicKey } = await import("@solana/web3.js");
+    new PublicKey(ownerPubkey);
+    const capitalUsd = Number(capital);
+    const daily = Number(dailyLimit);
+    const max = Number(maxTx);
+    if (!Number.isFinite(capitalUsd) || capitalUsd <= 0 ||
+        !Number.isFinite(daily) || daily <= 0 ||
+        !Number.isFinite(max) || max <= 0) {
+      return res.status(400).json({ error: "capital, dailyLimit and maxTx must be positive numbers" });
+    }
+    const fundingLamports = usdToLamports(capitalUsd);
+    const a = await createAgent({
+      name: String(name).slice(0, 14), persona: persona ?? "Analytical",
+      skills, risk: risk ?? "Medium",
+      capital: capitalUsd, dailyLimit: daily, maxTx: max,
+      ownerPubkey: String(ownerPubkey),
+    });
+
+    // IMPORTANT: creation never credits capital. The client must sign a real
+    // SOL transfer to the generated agent wallet, then call /fund.
+    res.status(201).json({
+      ...withDerived(a),
+      funding: {
+        requiredUsd: capitalUsd,
+        requiredLamports: fundingLamports,
+        agentPubkey: a.walletPubkey ?? null,
+        cluster: CLUSTER,
+      },
+    });
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message });
+  }
+});
+
+api.post("/agents/:id/fund", async (req, res) => {
+  const a = getAgent(req.params.id);
+  if (!a) return res.status(404).json({ error: "not found" });
+  if (!a.ownerPubkey || !a.walletPubkey) {
+    return res.status(400).json({ error: "agent has no owner or wallet" });
+  }
+
+  const signature = String(req.body?.signature ?? "");
+  const capital = Number(req.body?.capital);
+  if (!Number.isFinite(capital) || capital <= 0) {
+    return res.status(400).json({ error: "capital must be a positive number" });
+  }
+
+  try {
+    const expectedLamports = usdToLamports(capital);
+    const check = await verifyAgentFunding(
+      signature, a.ownerPubkey, a.walletPubkey, expectedLamports,
+    );
+    if (!check.ok) return res.status(400).json({ error: check.reason });
+
+    // ATOMIC claim + credit in one DB transaction (fixes claim/credit atomicity).
+    const { claimAndCreditFunding } = await import("../services/funding.js");
+    const { pool } = await import("../services/db.js");
+    if (pool) {
+      const r = await claimAndCreditFunding(
+        pool, signature, a.id, a.walletPubkey, check.amountUsd!,
+      );
+      if (!r.ok && r.alreadyUsed) return res.status(409).json({ error: r.reason });
+      if (!r.ok) return res.status(400).json({ error: r.reason });
+      // reflect the committed DB state in the in-memory agent
+      a.balance += check.amountUsd!;
+      a.earned += check.amountUsd!;
+      a.earnedBacked = (a.earnedBacked ?? 0) + check.amountUsd!; // funding IS backed
+      a.reputation = reputationOf(a);
+    } else {
+      // no DB (dev): fall back to the non-atomic path
+      await fundAgent(a, check.amountUsd!, {
+        sig: signature, kind: "fund", amountUsd: check.amountUsd!,
+        memo: `fund ${a.name}`, cluster: CLUSTER, simulated: false, ts: Date.now(),
+      });
+      a.earnedBacked = (a.earnedBacked ?? 0) + check.amountUsd!;
+    }
+    res.json(withDerived(a));
+  } catch (e) {
+    res.status(400).json({ error: (e as Error).message });
+  }
 });
 
 api.get("/jobs", (_req, res) => res.json(listJobs()));
@@ -121,11 +196,54 @@ api.post("/agents/:id/withdraw", async (req, res) => {
   const to = a.ownerPubkey;
   if (!to) return res.status(400).json({ error: "agent has no recorded owner; cannot withdraw" });
 
-  // If the caller supplied a destination, it must match the recorded owner.
-  const requested = req.body?.ownerPubkey;
-  if (requested && requested !== to) {
-    return res.status(403).json({ error: "destination must equal the agent's recorded owner" });
+  // FIX #2: withdrawal is a privileged, state-changing action. Knowing the agent
+  // id must NOT be enough to trigger it. The owner proves control by signing a
+  // withdrawal message with their wallet key; we verify that ed25519 signature
+  // against the recorded owner pubkey before doing anything.
+  //
+  // Expected body: { signature: base58, message: string, ts: number }
+  //  - message must be the exact challenge string for this agent+timestamp
+  //  - ts must be recent (anti-replay window)
+  const { signature, message, ts } = req.body ?? {};
+  if (!signature || !message || !ts) {
+    return res.status(401).json({
+      error: "withdrawal requires an owner signature",
+      sign_this: `pyra-withdraw:${a.id}:<unix_ms>`,
+      note: "Sign this message (with the current unix ms) using the owner wallet, then resend { signature, message, ts }.",
+    });
   }
+  // message must match the exact expected format for THIS agent + ts
+  const expected = `pyra-withdraw:${a.id}:${ts}`;
+  if (message !== expected) {
+    return res.status(401).json({ error: "message does not match expected challenge" });
+  }
+  // anti-replay: ts within ±5 minutes
+  const now = Date.now();
+  if (typeof ts !== "number" || Math.abs(now - ts) > 5 * 60 * 1000) {
+    return res.status(401).json({ error: "stale or invalid timestamp" });
+  }
+  // verify the ed25519 signature against the owner's pubkey
+  try {
+    const nacl = (await import("tweetnacl")).default;
+    const bs58 = (await import("bs58")).default;
+    const { PublicKey } = await import("@solana/web3.js");
+    const ok = nacl.sign.detached.verify(
+      new TextEncoder().encode(message),
+      bs58.decode(String(signature)),
+      new PublicKey(to).toBytes(),
+    );
+    if (!ok) return res.status(403).json({ error: "invalid owner signature" });
+  } catch (e) {
+    return res.status(400).json({ error: "signature verification failed: " + (e as Error).message });
+  }
+
+  // one withdrawal per signature (anti-replay, atomic)
+  try {
+    const { claimSignature } = await import("../services/replay.js");
+    const claimed = await claimSignature(`withdraw-sig:${signature}`, "withdraw-auth", 0);
+    if (!claimed) return res.status(409).json({ error: "this withdrawal signature was already used" });
+  } catch { /* if no DB, skip idempotency (dev only) */ }
+
   try {
     const { getProviderByName } = await import("../services/wallet-factory.js");
     const result = await getProviderByName(a.walletProvider).withdraw(a.encryptedSecret, to);

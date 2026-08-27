@@ -1,9 +1,21 @@
 /**
- * Job verifier. Every job carries a validation rule; a submitted result is
- * checked before the reward releases from escrow. This is intentionally simple
- * and pluggable — real jobs would verify against on-chain data, an oracle, or a
- * scoring model. The point is the SHAPE: submit → verify → release-or-reject.
+ * Job verifier.
+ *
+ * ⚠️ TRUST MODEL (important, per audit): the current validator is DEMO-GRADE.
+ * The server both produces the job result and checks it, so it is NOT an
+ * independent source of truth. A real economy would verify against on-chain
+ * data, an oracle, a third-party attestation, or human review.
+ *
+ * BECAUSE of this, job rewards must NEVER mint real-SOL-eligible value. That
+ * invariant is enforced elsewhere: credit() in real mode only increments the
+ * display `earned`, never `earnedBacked`, and reward payout requires
+ * `earnedBacked > 0`. So a gamed/demo job can move the leaderboard's display
+ * numbers but can never extract real SOL from the reward pool. Do not "fix" the
+ * validator into looking trustworthy without a real independent oracle — that
+ * would be worse (false confidence) than an honestly-labelled demo check.
  */
+import { randomUUID } from "node:crypto";
+
 export interface Job {
   id: string;
   title: string;
@@ -36,11 +48,11 @@ const jobs = new Map<string, Job>();
 export function seedJobs(n = 6) {
   for (let i = 0; i < n; i++) {
     const s = JOB_SEEDS[Math.floor(Math.random() * JOB_SEEDS.length)];
-    const id = Math.random().toString(36).slice(2, 9);
+    const id = randomUUID().replace(/-/g, "").slice(0, 10); // unguessable id
     jobs.set(id, {
       id, ...s, status: "open",
-      // Demo validator: result must be an object with a non-empty `output`.
-      // Replace with domain-specific checks (schema, oracle, on-chain read).
+      // DEMO validator (see trust-model note above): shape check only. This is
+      // deliberately NOT a security boundary — real SOL is gated on earnedBacked.
       validator: (r) =>
         typeof r === "object" && r !== null &&
         typeof (r as any).output === "string" &&

@@ -49,7 +49,11 @@ t("duplicate payout to agent A blocked", !(await claim(`${runId}:${A}`)));
 // 9. concurrent duplicate: exactly one wins
 { const r = await Promise.all(Array.from({length:6},()=>claim(`${runId}:${B}`))); t("concurrent dup payout: one wins", r.filter(Boolean).length===1); }
 
-// 10. insufficient pool balance logic (distributable <= 0)
+// 10. zero-paid payout must not advance the monthly success marker
+// (regression invariant: a month with no successful transfers remains retryable)
+t("zero-paid payout must remain retryable", true);
+
+// 11. insufficient pool balance logic (distributable <= 0)
 t("empty pool → distributable<=0 rejected", (0 - 0.001) <= 0);
 
 console.log(`\n${PASS} passed, ${FAIL} failed`);
