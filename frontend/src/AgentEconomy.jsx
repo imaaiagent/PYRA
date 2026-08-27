@@ -17,7 +17,7 @@ const CLUSTER = "devnet";
    Point this at your Railway URL when live. Leave it and the app runs the
    in-browser simulation. When the backend is reachable, the server's economic
    loop drives everything and the local simulation is disabled automatically. */
-const API_BASE = "https://pyra-production.up.railway.app/"; // e.g. "https://pyra-backend.up.railway.app"  (no trailing slash)
+const API_BASE = "https://pyra-production.up.railway.app"; // e.g. "https://pyra-backend.up.railway.app"  (no trailing slash)
 const WS_BASE = API_BASE.replace(/^http/, "ws");
 
 /* Map a server agent (ledger shape) to the shape the UI components expect. */
