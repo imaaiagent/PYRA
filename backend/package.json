@@ -1,7 +1,7 @@
 {
   "name": "pyra-backend",
   "version": "0.1.0",
-  "description": "Pyra — server agent engine + x402 payment endpoint (Solana devnet)",
+  "description": "Pyra \u2014 server agent engine + x402 payment endpoint (Solana)",
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/index.ts",

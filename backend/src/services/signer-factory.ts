@@ -49,11 +49,19 @@ export async function getProductionSigner(): Promise<TransactionSigner> {
  * Only dev/test may use this.
  */
 export function getLocalSignerOrThrow(secretKey: Uint8Array): TransactionSigner {
-  if (isProduction()) {
+  const simpleMainnet =
+    CLUSTER === "mainnet-beta" && process.env.SIMPLE_MAINNET === "true";
+
+  if (isProduction() && !simpleMainnet) {
     throw new Error(
       "FAIL-CLOSED: LocalKeypairSigner is forbidden in production. " +
       "Configure KMS and route through getProductionSigner()."
     );
+  }
+  if (simpleMainnet) {
+    if (process.env.WALLET_ENC_KEY === undefined) {
+      throw new Error("SIMPLE_MAINNET requires WALLET_ENC_KEY");
+    }
   }
   return new LocalKeypairSigner(secretKey);
 }
@@ -65,6 +73,10 @@ export function getLocalSignerOrThrow(secretKey: Uint8Array): TransactionSigner 
 export function assertSignerConfig(): { mode: string; warnings: string[] } {
   const warnings: string[] = [];
   if (isProduction()) {
+    if (CLUSTER === "mainnet-beta" && process.env.SIMPLE_MAINNET === "true") {
+      warnings.push("SIMPLE_MAINNET: encrypted hot-wallet signing is enabled; keep balances small.");
+      return { mode: "mainnet/simple-hot-wallet", warnings };
+    }
     if (!kmsConfigured()) {
       throw new Error("production requires KMS (KMS_KEY_ID + AWS_REGION) — fail closed");
     }

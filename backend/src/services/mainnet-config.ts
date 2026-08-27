@@ -74,23 +74,40 @@ export function assertMainnetConfig(): { ok: boolean; warnings: string[] } {
   if (!validPubkey(cfg.servicePubkey)) {
     throw new Error("SERVICE_PUBKEY missing/invalid — payments have no destination");
   }
-  // KMS boundary: on mainnet we FAIL CLOSED unless a KMS signer is configured,
-  // and we refuse to run mainnet on a plaintext key.
+  // Mainnet has two explicit custody modes:
+  //   - KMS (recommended)
+  //   - SIMPLE_MAINNET=true: small, capped encrypted hot-wallet mode.
+  // Never silently fall back between them.
   const kmsConfigured = !!process.env.KMS_KEY_ID && !!process.env.AWS_REGION;
-  const plaintextKeys = !!(process.env.TREASURY_SECRET_KEY || process.env.REWARD_POOL_SECRET || process.env.WALLET_ENC_KEY);
+  const simple = process.env.SIMPLE_MAINNET === "true";
 
-  if (!kmsConfigured) {
+  if (!kmsConfigured && !simple) {
     throw new Error(
-      "mainnet requires KMS (KMS_KEY_ID + AWS_REGION). Refusing to run mainnet " +
-      "with a local/plaintext signer. This is the production hardening boundary."
+      "mainnet requires KMS, or explicit SIMPLE_MAINNET=true for the small-project " +
+      "encrypted hot-wallet mode."
     );
   }
-  if (plaintextKeys) {
+
+  if (simple) {
+    if (!process.env.REWARD_POOL_SECRET) {
+      throw new Error("SIMPLE_MAINNET requires REWARD_POOL_SECRET");
+    }
+    if (!process.env.WALLET_ENC_KEY) {
+      throw new Error("SIMPLE_MAINNET requires WALLET_ENC_KEY for encrypted agent keys");
+    }
+    if (process.env.PAYOUT_MAX_PER_RECIPIENT === undefined ||
+        process.env.PAYOUT_MAX_TOTAL === undefined) {
+      throw new Error("SIMPLE_MAINNET requires explicit payout caps");
+    }
     warnings.push(
-      "PLAINTEXT KEY MATERIAL present in env on mainnet (TREASURY_SECRET_KEY / " +
-      "REWARD_POOL_SECRET / WALLET_ENC_KEY). KMS is configured, but these should " +
-      "be removed so no plaintext signing path remains. Human review required."
+      "SIMPLE_MAINNET enabled: encrypted hot-wallet custody is used instead of KMS. " +
+      "Keep agent/reward-pool balances small and treat the server as a custodial hot wallet."
+    );
+  } else if (process.env.TREASURY_SECRET_KEY || process.env.REWARD_POOL_SECRET) {
+    throw new Error(
+      "mainnet KMS mode refuses plaintext signing keys (TREASURY_SECRET_KEY / REWARD_POOL_SECRET)"
     );
   }
+
   return { ok: true, warnings };
 }

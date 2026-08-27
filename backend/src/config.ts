@@ -10,9 +10,14 @@ export const CLUSTER = (process.env.CLUSTER ?? "devnet") as
 export const RPC_URL = process.env.RPC_URL || clusterApiUrl(CLUSTER);
 export const PORT = Number(process.env.PORT ?? 8787);
 
-// If no treasury key is provided, we run in SIMULATION mode: the economy works
-// end-to-end but settle() returns fake signatures instead of touching a chain.
-export const SIMULATION = !process.env.TREASURY_SECRET_KEY;
+// Simulation is explicit. Never infer it from whether a secret exists.
+export const SIMULATION = (process.env.SIMULATION ?? "true").toLowerCase() === "true";
+
+// Small-project mainnet mode: explicit opt-in to encrypted hot-wallet custody
+// instead of AWS KMS. This is intentionally conservative and should only be
+// used with small balances and strict payout limits.
+export const SIMPLE_MAINNET = CLUSTER === "mainnet-beta" &&
+  (process.env.SIMPLE_MAINNET === "true");
 
 /**
  * The treasury public key — the address x402 payments must be sent TO, and the

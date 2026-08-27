@@ -80,8 +80,10 @@ async function boot() {
 
   // Check once a day whether it's time for the monthly reward payout.
   // runMonthlyPayout() itself guards against running more than once a month.
-  if (process.env.REWARD_POOL_SECRET) {
-    setInterval(() => { runMonthlyPayout().catch(() => {}); }, 24 * 60 * 60 * 1000);
+  if (process.env.REWARD_POOL_SECRET || process.env.REWARD_POOL_PUBKEY) {
+    setInterval(() => {
+      runMonthlyPayout().catch((err) => console.error("[payout]", err));
+    }, 24 * 60 * 60 * 1000);
   }
 }
 
