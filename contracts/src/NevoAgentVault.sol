@@ -16,25 +16,25 @@ contract NevoAgentVault {
     event PolicyChanged(uint256 indexed id, address operator, uint256 dailyLimit, uint256 maxPayment);
     modifier lock() { require(entered == 0, "reentrant"); entered = 1; _; entered = 0; }
     modifier onlyOwner(uint256 id) { require(agents[id].owner == msg.sender, "owner only"); _; }
-    function register() external returns (uint256 id) {
+    function register() external lock returns (uint256 id) {
         id = ++count; agents[id].owner = msg.sender; emit Registered(id, msg.sender);
     }
-    function setPolicy(uint256 id, address operator, uint256 dailyLimit, uint256 maxPayment) external onlyOwner(id) {
+    function setPolicy(uint256 id, address operator, uint256 dailyLimit, uint256 maxPayment) external onlyOwner(id) lock {
         require(maxPayment <= dailyLimit, "invalid limit");
         Agent storage a = agents[id]; a.operator = operator; a.dailyLimit = dailyLimit; a.maxPayment = maxPayment;
         emit PolicyChanged(id, operator, dailyLimit, maxPayment);
     }
-    function deposit(uint256 id) external payable {
+    function deposit(uint256 id) external payable lock {
         require(agents[id].owner != address(0) && msg.value > 0, "invalid deposit");
         agents[id].balance += msg.value; totalLiability += msg.value; emit Deposited(id, msg.sender, msg.value);
     }
     function withdraw(uint256 id, uint256 amount) external onlyOwner(id) lock {
         Agent storage a = agents[id]; require(amount > 0 && amount <= a.balance, "invalid amount");
         a.balance -= amount; totalLiability -= amount;
-        (bool ok,) = payable(a.owner).call{value: amount}(""); require(ok, "transfer failed");
         emit Withdrawn(id, a.owner, amount);
+        (bool ok,) = payable(a.owner).call{value: amount}(""); require(ok, "transfer failed");
     }
-    function pay(uint256 from, uint256 to, uint256 amount) external {
+    function pay(uint256 from, uint256 to, uint256 amount) external lock {
         Agent storage a = agents[from]; Agent storage b = agents[to];
         require(a.owner != address(0) && b.owner != address(0) && from != to, "invalid agent");
         require(msg.sender == a.owner || msg.sender == a.operator, "unauthorized");
