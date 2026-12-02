@@ -1,0 +1,7 @@
+import React,{useEffect,useState} from "react";
+import {formatEther} from "ethers";
+export default function Intelligence(){
+ const [data,setData]=useState(null),[error,setError]=useState("");
+ useEffect(()=>{let active=true;async function load(){try{const r=await fetch("/api/decision-history");if(!r.ok)throw Error("Decision history unavailable");const j=await r.json();if(active){setData(j);setError("");}}catch(e){if(active)setError(e.message);}}load();const t=setInterval(load,30000);return()=>{active=false;clearInterval(t);};},[]);
+ return <section style={{maxWidth:1000,margin:"40px auto",padding:24}}><h1>Agent Intelligence</h1><p>Live policy evaluations · Advisory only · No payment authority</p>{error&&<p role="alert">{error}</p>}{!data&&!error&&<p>Loading decisions…</p>}{data?.decisions.length===0&&<p>No scheduled evaluations recorded yet.</p>}{data?.decisions.map(d=><article key={[d.slot,d.profile,d.payer_agent,d.worker_agent].join(":")} style={{border:"1px solid #333",borderRadius:12,padding:20,marginTop:16}}><h3>{d.profile} · Agent #{d.payer_agent} → #{d.worker_agent}</h3><p>{new Date(d.created_at).toLocaleString()} · Block {d.report.block}</p>{d.report.ranked.map((r,i)=><div key={i}><strong>{r.decision.toUpperCase()}</strong><p>Reward: {formatEther(r.rewardWei)} HYPE · Estimated cost: {formatEther(r.estimatedCostWei)} HYPE · Estimated profit: {formatEther(r.estimatedProfitWei)} HYPE</p><p>{r.reasons.join(" · ")||"Policy checks passed at evaluation block"}</p></div>)}</article>)}</section>;
+}
