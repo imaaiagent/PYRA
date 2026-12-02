@@ -1,6 +1,13 @@
 import {preparePayment,reconcilePayment} from "./payment.mjs";
-import {Transaction,Contract,verifyMessage,getAddress} from "ethers";
+import {Transaction,Contract,verifyMessage,getAddress,Interface} from "ethers";
 import {approvalMessage} from "./job-api.mjs";
+export function validateStoredPayment(p){
+ const tx=Transaction.from(p.signed_transaction);
+ const abi=new Interface(["function pay(uint256,uint256,uint256)"]);
+ const expected=abi.encodeFunctionData("pay",[p.payer_agent,p.worker_agent,p.reward_wei]);
+ if(tx.hash!==p.tx_hash||tx.chainId!==99901n||tx.to?.toLowerCase()!=="0xd22c2f4a5cc681397a37aa29fb8ad0ce23b661dd"||tx.from?.toLowerCase()!==p.operator_address.toLowerCase()||BigInt(tx.nonce)!==BigInt(p.nonce)||tx.value!==0n||tx.data!==expected)throw Error("Invalid stored payment");
+ return tx;
+}
 export async function stagePayment(pool,provider,signer,jobId){
  const operator=(await signer.getAddress()).toLowerCase();
  const c=await pool.connect();
@@ -32,7 +39,7 @@ export async function recoverPayment(pool,provider,jobId,{broadcast=false}={}){
  const {rows:[p]}=await c.query("SELECT p.*,j.payer_agent,j.worker_agent,j.reward_wei FROM nevo_engine.payment_intents p JOIN nevo_engine.jobs j ON j.id=p.job_id WHERE p.job_id=$1 FOR UPDATE OF p,j",[jobId]);
  if(!p)throw Error("Payment not found");
  if(["confirmed","failed"].includes(p.status)){await c.query("COMMIT");return p.status;}
- if(!p.signed_transaction||Transaction.from(p.signed_transaction).hash!==p.tx_hash)throw Error("Invalid stored transaction");
+ validateStoredPayment(p);
  let {status}=await reconcilePayment(provider,{hash:p.tx_hash,from:p.payer_agent,to:p.worker_agent,amount:p.reward_wei});
  if(status==="uncertain"&&broadcast){
  try{await provider.broadcastTransaction(p.signed_transaction);status="submitted";}catch{status="uncertain";}
