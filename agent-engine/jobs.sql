@@ -13,6 +13,8 @@ CREATE TABLE IF NOT EXISTS nevo_engine.jobs (
  CHECK(payer_agent <> worker_agent),
  CHECK(status NOT IN ('approved','completed') OR result IS NOT NULL)
 );
+ALTER TABLE nevo_engine.jobs ADD COLUMN IF NOT EXISTS approval_signature text;
+ALTER TABLE nevo_engine.jobs ADD COLUMN IF NOT EXISTS approved_at timestamptz;
 CREATE TABLE IF NOT EXISTS nevo_engine.payment_intents (
  job_id uuid PRIMARY KEY REFERENCES nevo_engine.jobs(id),
  chain_id integer NOT NULL CHECK(chain_id=99901),
