@@ -28,7 +28,7 @@ export async function reserveInference(pool,{agentId,requestId,slot,maxCostWei})
 }
 // An uncertain request remains reserved until a trusted reconciliation completes it.
 // Call release only when it is established that no provider charge occurred.
-export async function resolveInference(pool,{agentId,requestId,state,actualCostWei,inputTokens,outputTokens}){
+export async function resolveInference(pool,{agentId,requestId,state,actualCostWei,inputTokens,outputTokens,caseResult}){
  wei(agentId,true);requestId=uuid(requestId);
  if(!["settled","released","uncertain"].includes(state))throw Error("Invalid resolution");
  const actual=state==="settled"?wei(actualCostWei):null;
@@ -39,6 +39,13 @@ export async function resolveInference(pool,{agentId,requestId,state,actualCostW
   if(!row)throw Error("Unknown inference request");
   if(row.state===state){if(state==="settled"&&(row.actual_wei!==actualCostWei||row.input_tokens!==String(inputTokens)||row.output_tokens!==String(outputTokens)))throw Error("Settlement mismatch");return {requestId,state,changed:false};}
   if(!["reserved","uncertain"].includes(row.state))throw Error("Inference already resolved");
+  if(caseResult!==undefined){
+   if(state!=="settled"||caseResult.state!=="settled"||caseResult.requestId!==requestId||caseResult.chargedWei!==actualCostWei||caseResult.inputTokens!==inputTokens||caseResult.outputTokens!==outputTokens||caseResult.paymentAuthorized!==false)throw Error("Invalid case settlement result");
+   const serialized=JSON.stringify(caseResult);
+   if(Buffer.byteLength(serialized,"utf8")>12000)throw Error("Case result too large");
+   const updated=await client.query("UPDATE nevo_engine.runtime_activity a SET report=jsonb_set(a.report,'{investigation,inference}',$3::jsonb) FROM nevo_engine.inference_usage u WHERE u.agent_id=$1 AND u.request_id=$2 AND a.agent_id=u.agent_id AND a.slot=u.case_slot AND a.report->'investigation' IS NOT NULL",[agentId,requestId,serialized]);
+   if(updated.rowCount!==1)throw Error("Missing persisted case for settlement");
+  }
   const reserved=BigInt(row.reserved_wei);
   if(actual!==null&&actual>reserved)throw Error("Actual cost exceeds reservation");
   const refund=state==="released"?reserved:state==="settled"?reserved-actual:0n;
