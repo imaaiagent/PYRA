@@ -11,6 +11,13 @@ http.createServer(async(req,res)=>{
  const url=new URL(req.url,"http://localhost");
  if(url.pathname.startsWith("/api/")){
  if(["/api/decision-history","/api/marketplace","/api/reputation"].includes(url.pathname)&&req.method==="GET"){if(!base||!token)return send(503,{error:"Not configured"});if(Date.now()-windowStart>60000){count=0;windowStart=Date.now();}if(++count>120)return send(429,{error:"Rate limited"});const upstream=await fetch(base+url.pathname.slice(4),{headers:{Authorization:"Bearer "+token},signal:AbortSignal.timeout(10000)});return send(upstream.status,await upstream.json());}
+ if(url.pathname==="/api/signed-jobs"&&req.method==="POST"){
+ if(!base||!token)return send(503,{error:"Not configured"});
+ if(Date.now()-windowStart>60000){count=0;windowStart=Date.now();}if(++count>120)return send(429,{error:"Rate limited"});
+ let raw="";for await(const chunk of req){raw+=chunk;if(raw.length>4096)return send(413,{error:"Too large"});}
+ const upstream=await fetch(base+"/signed-jobs",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:raw,signal:AbortSignal.timeout(15000)});
+ return send(upstream.status,await upstream.json());
+ }
  const m=/^\/api\/live-jobs\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\/approve)?$/i.exec(url.pathname);
  if(!m||!((req.method==="GET"&&!m[2])||(req.method==="POST"&&m[2])))return send(404,{error:"Not found"});
  if(!base||!token)return send(503,{error:"Not configured"});
