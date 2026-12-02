@@ -1,0 +1,24 @@
+name: Elysium mainnet preflight
+on:
+  push:
+    branches: [nevocops-mainnet]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    env:
+      RPC: https://rpc.elysium.kinetiq.xyz
+    steps:
+      - name: Verify chain and latest block
+        run: |
+          set -euo pipefail
+          rpc() {
+            curl --fail --silent --show-error --max-time 20 --retry 2 -H 'Content-Type: application/json' --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":[]}" "$RPC"
+          }
+          chain=$(rpc eth_chainId | jq -er '.result')
+          test "$chain" = "0x1863d"
+          block=$(rpc eth_blockNumber | jq -er '.result')
+          [[ "$block" =~ ^0x[0-9a-fA-F]+$ ]]
+          echo "Elysium chain: $chain; latest block: $block"
