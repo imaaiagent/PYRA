@@ -32,4 +32,4 @@ jobs:
           node-version: "22"
       - run: npm install
       - run: npm test
-      - run: find . -maxdepth 1 -name '*.mjs' -exec node --check {} \\;
+      - run: for file in ./*.mjs; do node --check "$file"; done
