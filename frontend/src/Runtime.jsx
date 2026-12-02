@@ -50,6 +50,35 @@ function CaseHistory({agentId}){
   {state.loading?<p role="status">Loading case history…</p>:state.error?<p role="alert">{state.error}</p>:state.cases.length===0?<p>No investigations recorded yet.</p>:state.cases.map(item=><details key={item.slot} className="nevo-panel"><summary>{item.investigation?.caseId??"Case "+item.slot} · {item.investigation?.status??"Unknown"} · {new Date(item.created_at).toLocaleString()}</summary><Investigation record={item.investigation}/></details>)}</>}
  </section>;
 }
+function BudgetConfiguration({agentId,onSaved}){
+ const [limit,setLimit]=useState("0"),[busy,setBusy]=useState(false),[error,setError]=useState(""),[notice,setNotice]=useState("");
+ async function save(e){
+  e.preventDefault();if(busy)return;setBusy(true);setError("");setNotice("");
+  try{
+   if(!window.ethereum)throw Error("Connect MetaMask");
+   if(!/^\d+(?:\.\d{1,18})?$/.test(limit))throw Error("Enter a non-negative HYPE amount");
+   const dailyLimitWei=parseEther(limit).toString();
+   if(BigInt(dailyLimitWei)>=2n**256n)throw Error("Daily limit too large");
+   const p=new BrowserProvider(window.ethereum);await p.send("eth_requestAccounts",[]);
+   if((await p.getNetwork()).chainId!==99901n)throw Error("Switch to Elysium");
+   const input={agentId,dailyLimitWei,expiresAt:Math.floor(Date.now()/1000)+240};
+   const message=["NEVOCOPS inference spending limit","Chain: 99901","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Agent: "+agentId,"Daily limit wei: "+dailyLimitWei,"Signature expiry: "+input.expiresAt].join("\n");
+   input.signature=await(await p.getSigner()).signMessage(message);
+   const response=await fetch("/api/runtime/inference/budget",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input),signal:AbortSignal.timeout(20000)});
+   if(!response.ok)throw Error("Budget request rejected or unavailable. Verify ownership and refresh the account before retrying.");
+   const result=await response.json();
+   if(result.agentId!==agentId||result.dailyLimitWei!==dailyLimitWei||result.paymentAuthorized!==false)throw Error("Unexpected budget response. Refresh before retrying.");
+   setNotice("Daily limit saved. No funds moved.");onSaved();
+  }catch(e){setError(e.message);}finally{setBusy(false);}
+ }
+ return <form className="nevo-form" onSubmit={save}>
+  <h3>Configure daily spending limit</h3>
+  <label>Daily inference limit (HYPE)<input required inputMode="decimal" value={limit} onChange={e=>setLimit(e.target.value)} disabled={busy}/></label>
+  <p>Set zero to prevent new inference reservations. Only the registered owner can sign this configuration. Existing reservations are not cancelled.</p>
+  <button type="submit" disabled={busy}>{busy?"Awaiting signature or confirmation…":"Sign spending limit"}</button>
+  {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
+ </form>;
+}
 function InferenceAccount({agentId}){
  const [open,setOpen]=useState(false),[revision,setRevision]=useState(0),[state,setState]=useState({loading:false,data:null,error:""});
  useEffect(()=>{
@@ -69,7 +98,7 @@ function InferenceAccount({agentId}){
  },[agentId,open,revision]);
  return <section className="nevo-panel" aria-label="Inference account">
   <div className="nevo-actions"><button type="button" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>{open?"Hide inference account":"View inference account"}</button>{open&&<button type="button" disabled={state.loading} onClick={()=>setRevision(v=>v+1)}>Refresh balance</button>}</div>
-  {open&&<><h3>Inference budget</h3>{state.loading?<p role="status">Loading inference accounting…</p>:state.error?<p role="alert">{state.error}</p>:state.data&&<div className="nevo-metrics">{[["Available credit","availableWei"],["Reserved","reservedWei"],["Daily limit","dailyLimitWei"],["Used today (UTC)","usedTodayWei"],["Settled cost","settledWei"]].map(([label,key])=><article key={key}><small>{label}</small><strong>{fmt(state.data[key])}</strong></article>)}</div>}<small>Internal accounting only · Public funding and automatic inference are not enabled.</small></>}
+  {open&&<><h3>Inference budget</h3>{state.loading?<p role="status">Loading inference accounting…</p>:state.error?<p role="alert">{state.error}</p>:state.data&&<div className="nevo-metrics">{[["Available credit","availableWei"],["Reserved","reservedWei"],["Daily limit","dailyLimitWei"],["Used today (UTC)","usedTodayWei"],["Settled cost","settledWei"]].map(([label,key])=><article key={key}><small>{label}</small><strong>{fmt(state.data[key])}</strong></article>)}</div>}<BudgetConfiguration agentId={agentId} onSaved={()=>setRevision(v=>v+1)}/><small>Internal accounting only · Public funding and automatic inference are not enabled.</small></>}
  </section>;
 }
 export default function Runtime(){
