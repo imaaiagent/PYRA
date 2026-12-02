@@ -59,6 +59,12 @@ export async function runRuntimeBatch({pool,provider,vault,now=Date.now()}){
  }
  return rows.length;
 }
+// Bounded case history from persisted observations; no model calls or payments.
+export async function runtimeCaseHistory(pool,agentId){
+ uint(agentId,true);
+ const {rows}=await pool.query("SELECT slot::text,report->'investigation' AS investigation,created_at FROM nevo_engine.runtime_activity WHERE agent_id=$1 AND report->'investigation' IS NOT NULL ORDER BY slot DESC LIMIT 30",[agentId]);
+ return {agentId,cases:rows,mode:"observed_history",paymentAuthorized:false};
+}
 export async function runtimeDirectory(pool){
  const {rows}=await pool.query("SELECT p.agent_id::text,p.config,p.updated_at,a.report,a.created_at AS observed_at FROM nevo_engine.runtime_profiles p LEFT JOIN LATERAL (SELECT report,created_at FROM nevo_engine.runtime_activity WHERE agent_id=p.agent_id ORDER BY slot DESC LIMIT 1) a ON true ORDER BY p.updated_at DESC LIMIT 50");
  return {agents:rows,mode:"self_funded_advisory",paymentAuthorized:false,transactionSubsidy:false};
