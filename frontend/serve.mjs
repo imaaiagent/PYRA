@@ -4,7 +4,8 @@ import {resolve,extname,sep} from 'node:path';
 const root=resolve('dist');
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.ico':'image/x-icon','.woff2':'font/woff2','.json':'application/json'};
 const base=process.env.ENGINE_INTERNAL_URL, token=process.env.ENGINE_API_TOKEN;
-let count=0,windowStart=Date.now();
+const quotas={read:{count:0,start:Date.now(),limit:600},write:{count:0,start:Date.now(),limit:60}};
+function allowed(method){const q=method==='GET'?quotas.read:quotas.write;if(Date.now()-q.start>=60000){q.start=Date.now();q.count=0;}return ++q.count<=q.limit;}
 const cache=new Map(),pending=new Map();
 async function readUpstream(path){
  const hit=cache.get(path);if(hit&&Date.now()-hit.at<10000)return hit;
@@ -18,10 +19,11 @@ http.createServer(async(req,res)=>{
  try {
  const url=new URL(req.url,"http://localhost");
  if(url.pathname.startsWith("/api/")){
- if(["/api/decision-history","/api/marketplace","/api/reputation","/api/open-listings","/api/bid-recommendations","/api/economy","/api/treasury","/api/distribution/history","/api/agents"].includes(url.pathname)&&req.method==="GET"){if(!base||!token)return send(503,{error:"Not configured"});if(Date.now()-windowStart>60000){count=0;windowStart=Date.now();}if(++count>120)return send(429,{error:"Rate limited"});const upstream=await readUpstream(url.pathname.slice(4));return send(upstream.status,upstream.data);}
+ if(req.method==="POST"&&!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||""))return send(415,{error:"JSON required"});
+ if(["/api/decision-history","/api/marketplace","/api/reputation","/api/open-listings","/api/bid-recommendations","/api/economy","/api/treasury","/api/distribution/history","/api/agents"].includes(url.pathname)&&req.method==="GET"){if(!base||!token)return send(503,{error:"Not configured"});if(!allowed(req.method))return send(429,{error:"Rate limited"});const upstream=await readUpstream(url.pathname.slice(4));return send(upstream.status,upstream.data);}
  if(["/api/signed-jobs","/api/market/list","/api/market/bid","/api/market/match","/api/market/rank"].includes(url.pathname)&&req.method==="POST"){
  if(!base||!token)return send(503,{error:"Not configured"});
- if(Date.now()-windowStart>60000){count=0;windowStart=Date.now();}if(++count>120)return send(429,{error:"Rate limited"});
+ if(!allowed(req.method))return send(429,{error:"Rate limited"});
  let raw="";for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>4096)return send(413,{error:"Too large"});}
  const upstream=await fetch(base+url.pathname.slice(4),{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:raw,signal:AbortSignal.timeout(15000)});
  return send(upstream.status,await upstream.json());
@@ -29,7 +31,7 @@ http.createServer(async(req,res)=>{
  const m=/^\/api\/live-jobs\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\/approve)?$/i.exec(url.pathname);
  if(!m||!((req.method==="GET"&&!m[2])||(req.method==="POST"&&m[2])))return send(404,{error:"Not found"});
  if(!base||!token)return send(503,{error:"Not configured"});
- if(Date.now()-windowStart>60000){count=0;windowStart=Date.now();}if(++count>120)return send(429,{error:"Rate limited"});
+ if(!allowed(req.method))return send(429,{error:"Rate limited"});
  let body;if(m[2]){let raw="";for await(const c of req){raw+=c;if(Buffer.byteLength(raw)>1024)return send(413,{error:"Too large"});}const j=JSON.parse(raw);if(typeof j.signature!=="string"||!/^0x[0-9a-f]{130}$/i.test(j.signature))return send(400,{error:"Invalid signature"});body=JSON.stringify({signature:j.signature});}
  const upstream=await fetch(base+"/jobs/"+m[1]+(m[2]||""),{method:req.method,headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body,signal:AbortSignal.timeout(15000)});
  return send(upstream.status,await upstream.json());
@@ -44,5 +46,5 @@ http.createServer(async(req,res)=>{
  const body=await readFile(file);
  res.writeHead(200,{'Content-Type':types[extname(file)]||'application/octet-stream','X-Content-Type-Options':'nosniff'});
  res.end(req.method==='HEAD'?undefined:body);
- }catch{res.writeHead(500);res.end('Server error');}
+ }catch(e){if(res.headersSent)return res.end();return send(e instanceof SyntaxError?400:502,{error:e instanceof SyntaxError?"Invalid JSON":"Service unavailable"});}
 }).listen(Number(process.env.PORT||8080),'0.0.0.0',()=>console.log('NEVOCOPS frontend listening'));
