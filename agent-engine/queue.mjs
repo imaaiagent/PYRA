@@ -1,3 +1,4 @@
+import {runRuntimeBatch} from "./runtime.mjs";
 import {discoverOpportunities} from "./opportunity-discovery.mjs";
 import pg from "pg";
 import {scheduleOnce} from "./scheduler.mjs";
@@ -38,6 +39,7 @@ try{
  discoverySlot=Math.floor(Date.now()/300000);
  try{await discoverOpportunities({pool,provider:rpc,vault,worker:process.env.BID_DISCOVERY_WORKER,profile:process.env.BID_DISCOVERY_PROFILE||"observer",costWei:process.env.BID_DISCOVERY_COST_WEI});}catch(e){console.error("Bid discovery failed",e.code||e.name);}
  }
+ try{await runRuntimeBatch({pool,provider:rpc,vault});}catch(e){console.error("Runtime observation failed",e.code||e.name);}
  await delay(5000);
  }
 }finally{rpc.destroy();await pool.end();}
