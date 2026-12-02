@@ -27,4 +27,9 @@ CREATE TABLE IF NOT EXISTS nevo_engine.payment_intents (
  UNIQUE(chain_id,operator_address,nonce),
  CHECK(status NOT IN ('signed','submitted','confirmed','uncertain') OR (nonce IS NOT NULL AND tx_hash IS NOT NULL AND signed_transaction IS NOT NULL))
 );
+CREATE TABLE IF NOT EXISTS nevo_engine.decision_history (
+ slot bigint NOT NULL, profile text NOT NULL, payer_agent numeric(78,0) NOT NULL, worker_agent numeric(78,0) NOT NULL,
+ report jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(slot,profile,payer_agent,worker_agent)
+);
 COMMIT;
