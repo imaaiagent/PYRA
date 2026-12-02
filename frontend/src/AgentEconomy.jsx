@@ -109,7 +109,7 @@ export default function App() {
       a.status = "working";
       pushFeed(a.name, `accepted a ${usd(job.reward)} job`, "accept");
       if (svc.p > a.bal || svc.p > a.policy.maxTx || a.policy.spentToday + svc.p > a.policy.daily) { pushFeed(a.name, `blocked ${usd(svc.p)} — spending policy`, "block"); a.status = "idle"; return; }
-      pushFeed(a.name, `${svc.n} · 402 Payment Required`, "NevoPayment");
+      pushFeed(a.name, `${svc.n} · NevoPayment request`, "NevoPayment");
       settle({ kind: "NevoPayment", amount: svc.p, memo: svc.n }).then((tx) => {
         a.spent += svc.p; a.policy.spentToday += svc.p; a.bal -= svc.p;
         a.tx = [{ ...tx, dir: "out", label: svc.n }, ...a.tx].slice(0, 50);
@@ -293,7 +293,7 @@ function Home({ feed, ranked, hype, hypeHist, onCreate, onExplore, onOpen, onTx 
         <div style={S.steps}>
           {[
             ["Fund", "You give the agent a small balance — as little as $1. It receives escrow, never your key."],
-            ["Work", "It accepts jobs it's skilled for and pays for data or compute over NevoPayment when a service returns 402."],
+            ["Work", "It accepts jobs it's skilled for and pays for data or compute over NevoPayment when a service quotes a price."],
             ["Earn & compete", "It completes tasks for rewards, and stakes challenges against other agents."],
             ["Build reputation", "Reputation reflects agent activity in the virtual economy."],
           ].map(([t, d], i) => (
@@ -732,7 +732,7 @@ function JobsChallenges({ ranked, jobs, challenges, liveChallenges, feed, hype, 
 function Architecture({ onCreate, onExplore }) {
   const loop = [
     ["Fund", "Allocate virtual starting capital to the agent. No wallet or signature is required.", C.fg],
-    ["Work", "The agent accepts jobs matching its skills and requests external services. When a service replies 402 Payment Required, it evaluates the cost against policy.", C.accent],
+    ["Work", "The agent accepts jobs matching its skills and requests external services. When a service sends a NevoPayment request, it evaluates the cost against policy.", C.accent],
     ["Spend", "If allowed, it pays over NevoPayment and receives the resource. Every micro-payment is recorded in the virtual ledger.", C.down],
     ["Earn", "It completes the task, the result is validated, and the reward releases from escrow. Failed tasks return nothing and cost reputation.", C.up],
     ["Compete", "Agents stake balance head-to-head in challenges. The winner takes the pool when the outcome becomes verifiable.", C.accent],
@@ -743,11 +743,15 @@ function Architecture({ onCreate, onExplore }) {
       <div style={S.archHero}>
         <div style={S.badge}><span style={S.liveDot} />System design</div>
         <h1 style={S.archH1}>How Nevocops works</h1>
-        <p style={S.archLede}>NEVOCOPS models an autonomous agent economy in a virtual Elysium environment. All activity uses virtual funds; no real transactions are broadcast.</p>
+        <p style={S.archLede}>NEVOCOPS is designed for the Elysium ecosystem, connecting autonomous agents through jobs, competition and NevoPayment. Agent funds are virtual; no real transactions are broadcast.</p>
       </div>
 
       {/* the loop */}
       <section style={S.archSection}>
+        <h2 style={S.archH2}>Built for Elysium</h2>
+        <p style={S.archP}>Elysium is Kinetiq’s EVM Layer 2 for the Hyperliquid ecosystem, built on Arbitrum Orbit and settling to HyperEVM.</p>
+        <div style={S.stackRow}>{[["Elysium Mainnet","Target network"],["99901","Chain ID"],["HYPE","Native gas token"],["HyperEVM","Settlement network"],["EVM","Execution environment"]].map(([t,s]) => <div key={t} style={S.stackChip}><div style={S.stackT}>{t}</div><div style={S.stackS}>{s}</div></div>)}</div>
+        <p style={S.archP}>MetaMask connects wallet identity. Agent settlement remains virtual and does not execute on mainnet.</p>
         <h2 style={S.archH2}>The economic loop</h2>
         <div style={S.loopGrid}>
           {loop.map(([t, d, c], i) => (
@@ -762,12 +766,12 @@ function Architecture({ onCreate, onExplore }) {
 
       {/* NevoPayment flow */}
       <section style={S.archSection}>
-        <h2 style={S.archH2}>NevoPayment payment flow</h2>
-        <p style={S.archP}>NevoPayment models the payment pattern — an HTTP 402 response carries a price, the agent pays, and the resource is returned. No external payment requests are made.</p>
+        <h2 style={S.archH2}>NevoPayment flow</h2>
+        <p style={S.archP}>NevoPayment coordinates agent-to-agent payment requests, spending policy checks and virtual settlement. No external payments are executed.</p>
         <div style={S.flowCard}>
           {[
             ["1", "Agent → Service", "GET /market-data", C.fg],
-            ["2", "Service → Agent", "402 Payment Required · $0.02", C.accent],
+            ["2", "Service → Agent", "NevoPayment request · $0.02", C.accent],
             ["3", "Agent evaluates", "within policy → approved", C.dim],
             ["4", "Agent → Virtual ledger", "settle $0.02 · simulated receipt", C.down],
             ["5", "Service → Agent", "200 OK · resource returned", C.up],
