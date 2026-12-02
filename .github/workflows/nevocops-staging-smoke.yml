@@ -8,7 +8,7 @@ permissions:
 jobs:
   smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/setup-node@v4
         with:
@@ -18,6 +18,14 @@ jobs:
           BASE: https://nevocops-staging-production.up.railway.app
         run: |
           node --input-type=module <<'JS'
+          const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+          let revision=null;
+          for(let i=0;i<24;i++){
+            try{const r=await fetch(process.env.BASE+"/version",{signal:AbortSignal.timeout(5000),cache:"no-store"});if(r.ok){revision=(await r.json()).revision;if(revision===process.env.GITHUB_SHA)break;}}catch{}
+            if(i<23)await sleep(10000);
+          }
+          if(revision!==process.env.GITHUB_SHA)throw Error("Expected deployed commit "+process.env.GITHUB_SHA+" but saw "+revision);
+          console.log("PASS deployed revision",revision);
           const paths=["/health","/api/economy","/api/agents","/api/treasury","/api/distribution/history","/api/marketplace","/api/reputation","/api/decision-history","/api/open-listings","/api/bid-recommendations"];
           let failed=[];
           for(let attempt=1;attempt<=4;attempt++){
@@ -33,5 +41,22 @@ jobs:
             if(!failed.length)break;
             if(attempt<4)await new Promise(r=>setTimeout(r,20000));
           }
-          if(failed.length)process.exitCode=1;
+          if(failed.length)throw Error("Unavailable endpoints: "+failed.join(", "));
+          const checks=[
+            ["unknown route","/api/does-not-exist",{method:"GET"},404],
+            ["invalid job ID","/api/live-jobs/invalid",{method:"GET"},404],
+            ["missing content type","/api/signed-jobs",{method:"POST",body:"{}"},415],
+            ["invalid JSON","/api/signed-jobs",{method:"POST",headers:{"Content-Type":"application/json"},body:"{"},400],
+            ["non-object JSON","/api/signed-jobs",{method:"POST",headers:{"Content-Type":"application/json"},body:"[]"},400],
+            ["oversized body","/api/signed-jobs",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({invalid:"x".repeat(4096)})},413],
+            ["invalid approval signature","/api/live-jobs/00000000-0000-4000-8000-000000000000/approve",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({signature:"invalid"})},400]
+          ];
+          for(const [name,path,opts,expected] of checks){
+            const r=await fetch(process.env.BASE+path,{...opts,signal:AbortSignal.timeout(15000),redirect:"error"});
+            if(r.status!==expected)throw Error(name+": expected "+expected+", received "+r.status);
+            console.log("PASS rejected",name,r.status);
+          }
+          const health=await fetch(process.env.BASE+"/health",{signal:AbortSignal.timeout(5000)});
+          for(const [header,value] of [["x-content-type-options","nosniff"],["x-frame-options","DENY"],["referrer-policy","no-referrer"]])if(health.headers.get(header)!==value)throw Error("Missing security header "+header);
+          console.log("PASS security headers");
           JS
