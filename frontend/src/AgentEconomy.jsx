@@ -1,3 +1,4 @@
+import EconomyDashboard from "./EconomyDashboard.jsx";
 import Marketplace from "./Marketplace.jsx";
 import Intelligence from "./Intelligence.jsx";
 import LiveJobs from "./LiveJobs.jsx";
@@ -169,11 +170,12 @@ export default function App() {
       <StyleTag />
       <Nav route={route} setRoute={setRoute} onCreate={() => setCreating(true)} />
       <div style={S.page}>
-        <div style={{padding:"12px",textAlign:"center",borderBottom:"1px solid #333"}}> {route==="marketplace" ? "Mainnet marketplace · Assigned jobs" : route==="intelligence" ? "Mainnet data · Advisory only" : ["vault","livejobs"].includes(route) ? "Mainnet · Real HYPE" : "Simulation economy · Virtual balances and rewards"} </div>
+        <div style={{padding:"12px",textAlign:"center",borderBottom:"1px solid #333"}}> {route==="economy" ? "Mainnet · Confirmed settlement accounting" : route==="marketplace" ? "Mainnet marketplace · Open and assigned jobs" : route==="intelligence" ? "Mainnet data · Advisory only" : ["vault","livejobs"].includes(route) ? "Mainnet · Real HYPE" : "Simulation economy · Virtual balances and rewards"} </div>
         {route === "vault" && <MainnetVault />}
         {route === "livejobs" && <LiveJobs />}
         {route === "intelligence" && <Intelligence />}
         {route === "marketplace" && <Marketplace />}
+        {route === "economy" && <EconomyDashboard />}
         {route === "home" && <Home feed={feed} ranked={ranked} hype={hype} hypeHist={hypeHist}
           onCreate={() => setCreating(true)} onExplore={() => setRoute("terminal")}
           onOpen={(id) => { setSelected(id); setRoute("agent"); }} onTx={setTxDrawer} />}
@@ -227,6 +229,7 @@ function Nav({ route, setRoute, onCreate }) {
           <button style={{...S.navLink,...(route==="livejobs"?S.navLinkOn:{})}} onClick={()=>setRoute("livejobs")}>Mainnet Jobs</button>
           <button style={{...S.navLink,...(route==="intelligence"?S.navLinkOn:{})}} onClick={()=>setRoute("intelligence")}>Intelligence</button>
           <button style={{...S.navLink,...(route==="marketplace"?S.navLinkOn:{})}} onClick={()=>setRoute("marketplace")}>Marketplace</button>
+          <button style={{...S.navLink,...(route==="economy"?S.navLinkOn:{})}} onClick={()=>setRoute("economy")}>Economy</button>
           <button style={{ ...S.navLink, ...(route === "architecture" ? S.navLinkOn : {}) }} onClick={() => setRoute("architecture")}>Architecture</button>
         </nav>
         <div style={S.navRight}>
