@@ -1,3 +1,4 @@
+import {recoverStaleInference} from "./inference-recovery.mjs";
 import {runRuntimeBatch} from "./runtime.mjs";
 import {discoverOpportunities} from "./opportunity-discovery.mjs";
 import pg from "pg";
@@ -12,6 +13,7 @@ const rpc = new JsonRpcProvider("https://rpc.elysium.kinetiq.xyz");
 const advisoryEnabled=process.env.ADVISORY_SCHEDULER_ENABLED==="true";
 const vault=new Contract("0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD",["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],rpc);
 let lastSlot=-1, discoverySlot=-1;
+let recoverySlot=-1;
 let stopping=false;
 for(const signal of ["SIGINT","SIGTERM"]) process.on(signal,()=>{stopping=true;});
 async function runOne(){
@@ -30,6 +32,11 @@ async function runOne(){
 try{
  await pool.query(await readFile(new URL("./jobs.sql",import.meta.url),"utf8"));
  while(!stopping){
+  const currentRecoverySlot=Math.floor(Date.now()/60000);
+  if(currentRecoverySlot!==recoverySlot){
+   recoverySlot=currentRecoverySlot;
+   try{await recoverStaleInference(pool);}catch(e){console.error("Inference recovery failed",e.code||e.name);}
+  }
   try{await runOne();}catch(e){console.error("Job processing failed",e.code||e.name);}
   if(advisoryEnabled&&Math.floor(Date.now()/300000)!==lastSlot){
    lastSlot=Math.floor(Date.now()/300000);
