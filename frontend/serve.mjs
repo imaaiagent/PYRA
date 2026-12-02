@@ -3,8 +3,22 @@ import {readFile,stat} from 'node:fs/promises';
 import {resolve,extname,sep} from 'node:path';
 const root=resolve('dist');
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.svg':'image/svg+xml','.png':'image/png','.ico':'image/x-icon','.woff2':'font/woff2','.json':'application/json'};
+const base=process.env.ENGINE_INTERNAL_URL, token=process.env.ENGINE_API_TOKEN;
+let count=0,windowStart=Date.now();
 http.createServer(async(req,res)=>{
+ const send=(status,obj)=>{res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store"});res.end(JSON.stringify(obj));};
  try {
+ const url=new URL(req.url,"http://localhost");
+ if(url.pathname.startsWith("/api/")){
+ const m=/^\/api\/live-jobs\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\/approve)?$/i.exec(url.pathname);
+ if(!m||!((req.method==="GET"&&!m[2])||(req.method==="POST"&&m[2])))return send(404,{error:"Not found"});
+ if(!base||!token)return send(503,{error:"Not configured"});
+ if(Date.now()-windowStart>60000){count=0;windowStart=Date.now();}if(++count>120)return send(429,{error:"Rate limited"});
+ let body;if(m[2]){let raw="";for await(const c of req){raw+=c;if(raw.length>1024)return send(413,{error:"Too large"});}const j=JSON.parse(raw);if(typeof j.signature!=="string"||!/^0x[0-9a-f]{130}$/i.test(j.signature))return send(400,{error:"Invalid signature"});body=JSON.stringify({signature:j.signature});}
+ const upstream=await fetch(base+"/jobs/"+m[1]+(m[2]||""),{method:req.method,headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body,signal:AbortSignal.timeout(15000)});
+ return send(upstream.status,await upstream.json());
+ }
+
  if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405);return res.end();}
  const pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
  let file=resolve(root,'.'+pathname);
