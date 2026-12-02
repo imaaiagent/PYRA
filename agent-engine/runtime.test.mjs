@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {Wallet} from "ethers";
-import {runtimeMessage,configureRuntime,assessFunding} from "./runtime.mjs";
+import {runtimeMessage,configureRuntime,assessFunding,runRuntimeBatch} from "./runtime.mjs";
 const owner=Wallet.createRandom(),operator=Wallet.createRandom();
 const config={agentId:"1",name:"Nova",profile:"observer",capitalReserveWei:"100",gasReserveWei:"1000000",maxGasWei:"500000",minProfitWei:"20",computeEstimateWei:"10",enabled:true,expiresAt:1700000200};
 const input={config,balanceWei:1000n,gasBalanceWei:2000000n,gasPriceWei:2n,owner:owner.address,operator:operator.address};
@@ -17,3 +17,35 @@ test("owner-signed configuration accepted",async()=>{const signature=await owner
 test("wrong signer cannot configure",async()=>{const signature=await operator.signMessage(runtimeMessage(config));await assert.rejects(configureRuntime({},provider,vault,{...config,signature},1700000000),/Owner signature/);});
 test("stale config rejected",async()=>{const signature=await owner.signMessage(runtimeMessage(config));await assert.rejects(configureRuntime({query:async()=>({rowCount:0})},provider,vault,{...config,signature},1700000000),/Stale/);});
 test("gas reserve cannot be smaller than gas cap",()=>assert.throws(()=>runtimeMessage({...config,gasReserveWei:"1"}),/Gas reserve/));
+
+function batchFixture({balance=1000n,actualOwner=owner.address,rows=true}={}){
+ const saved=[];
+ const pool={query:async(sql,args)=>{
+  if(sql.includes("FROM nevo_engine.runtime_profiles"))return {rows:rows?[{agent_id:"1",owner:owner.address,config:{...config,profile:"analyst"}}]:[]};
+  if(sql.includes("FROM nevo_engine.open_listings"))return {rows:[{id:"job1",reward_wei:"400000",payer_agent:"2"},{id:"job2",reward_wei:"100",payer_agent:"3"}]};
+  if(sql.includes("INSERT INTO nevo_engine.runtime_activity")){saved.push(JSON.parse(args[2]));return {rowCount:1};}
+  throw Error("Unexpected SQL");
+ }};
+ const provider={getNetwork:async()=>({chainId:99901n}),getBlock:async()=>({number:42,hash:"0x1234"}),getFeeData:async()=>({gasPrice:2n}),getBalance:async()=>2000000n};
+ const vault={agents:async()=>({owner:actualOwner,operator:operator.address,balance})};
+ return {pool,provider,vault,saved,now:600000};
+}
+test("investigations persist evidence and profitable findings without execution",async()=>{
+ const f=batchFixture();assert.equal(await runRuntimeBatch(f),1);
+ const r=f.saved[0];assert.equal(r.investigation.caseId,"agent-1-slot-2");
+ assert.equal(r.investigation.directive,"evaluate_profitable_listings");
+ assert.deepEqual(r.investigation.evidence,{blockNumber:42,blockHash:"0x1234",listingCount:2});
+ assert.equal(r.investigation.findings.profitableListings,1);
+ assert.equal(r.investigation.executionAuthorized,false);assert.equal(r.paymentAuthorized,false);
+});
+test("blocked investigations record funding and ownership failures",async()=>{
+ const f=batchFixture({balance:99n,actualOwner:operator.address});await runRuntimeBatch(f);
+ const r=f.saved[0];assert.equal(r.investigation.status,"blocked");
+ assert.ok(r.investigation.findings.blockingReasons.includes("capital_below_reserve"));
+ assert.ok(r.investigation.findings.blockingReasons.includes("owner_changed"));
+ assert.equal(r.investigation.evidence.listingCount,0);assert.equal(r.investigation.executionAuthorized,false);
+});
+test("idle runtime skips block and fee requests",async()=>{
+ const f=batchFixture({rows:false});f.provider.getBlock=async()=>{throw Error("Unexpected RPC")};f.provider.getFeeData=f.provider.getBlock;
+ assert.equal(await runRuntimeBatch(f),0);assert.equal(f.saved.length,0);
+});
