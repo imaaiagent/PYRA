@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {Wallet} from "ethers";
-import {fundingMessage,verifyFunding,creditVerifiedFunding,inferenceBudgetMessage,configureInferenceBudget} from "./inference-funding.mjs";
+import {fundingMessage,verifyFunding,creditVerifiedFunding,inferenceBudgetMessage,configureInferenceBudget,fundingAvailability,claimPublicFunding} from "./inference-funding.mjs";
 const owner=Wallet.createRandom(),recipient=Wallet.createRandom(),other=Wallet.createRandom();
 const txHash="0x"+"11".repeat(32),blockHash="0x"+"22".repeat(32);
 async function fixture(){
@@ -111,4 +111,31 @@ test("reject modified budget, expired signature and wrong chain before database 
 });
 test("reject malformed or oversized budget values",()=>{
  for(const dailyLimitWei of ["-1","01","1.5",(2n**256n).toString()])assert.throws(()=>inferenceBudgetMessage({agentId:"1",dailyLimitWei,expiresAt:1800000120}),/Invalid daily limit/);
+});
+
+const publicEnv={INFERENCE_PUBLIC_FUNDING_ENABLED:"true",INFERENCE_FUNDING_ENABLED:"true",INFERENCE_PROVIDER_COST_READY:"true",INFERENCE_FUNDING_RECIPIENT:recipient.address,INFERENCE_FUNDING_START_BLOCK:"99"};
+test("public funding fails closed when any readiness gate is absent",()=>{
+ const disabled={enabled:false,chainId:99901,minConfirmations:12,recipient:null};
+ assert.deepEqual(fundingAvailability({}),disabled);
+ for(const key of ["INFERENCE_PUBLIC_FUNDING_ENABLED","INFERENCE_FUNDING_ENABLED","INFERENCE_PROVIDER_COST_READY"]){
+ assert.deepEqual(fundingAvailability({...publicEnv,[key]:"false"}),disabled);
+ }
+ for(const patch of [{INFERENCE_FUNDING_RECIPIENT:"invalid"},{INFERENCE_FUNDING_RECIPIENT:"0x"+"0".repeat(40)},{INFERENCE_FUNDING_START_BLOCK:"0"},{INFERENCE_FUNDING_START_BLOCK:"9007199254740992"}]){
+ assert.deepEqual(fundingAvailability({...publicEnv,...patch}),disabled);
+ }
+ assert.deepEqual(fundingAvailability(publicEnv),{enabled:true,chainId:99901,minConfirmations:12,recipient:recipient.address.toLowerCase()});
+});
+test("disabled claims and invalid signatures cannot reach RPC or database",async()=>{
+ const forbidden=new Proxy({},{get(){throw Error("Unexpected external access");}});
+ await assert.rejects(claimPublicFunding({pool:forbidden,provider:forbidden,vault:forbidden,input:{},env:{}}),/Public funding disabled/);
+ await assert.rejects(claimPublicFunding({pool:forbidden,provider:forbidden,vault:forbidden,input:{signature:"bad"},env:publicEnv}),/Invalid signature/);
+});
+test("public signed claim delegates to verified atomic credit and rejects duplicate",async()=>{
+ const f=await creditFixture();f.options.env={...publicEnv};
+ f.options.input.recipient=other.address;
+ assert.equal((await claimPublicFunding(f.options)).creditedWei,"1000");
+ assert.equal(f.calls.at(-2).sql,"COMMIT");
+ const g=await creditFixture({duplicate:true});g.options.env={...publicEnv};
+ await assert.rejects(claimPublicFunding(g.options),/already credited/);
+ assert.equal(g.calls.at(-2).sql,"ROLLBACK");
 });
