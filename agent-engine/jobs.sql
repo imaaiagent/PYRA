@@ -106,13 +106,13 @@ CREATE TABLE IF NOT EXISTS nevo_engine.inference_usage (
 CREATE INDEX IF NOT EXISTS inference_usage_daily_idx ON nevo_engine.inference_usage(agent_id,budget_day);
 CREATE TABLE IF NOT EXISTS nevo_engine.inference_funding (
  chain_id integer NOT NULL CHECK(chain_id=99901),
- tx_hash text NOT NULL CHECK(tx_hash ~ '^0x[0-9a-f]{64}),
+ tx_hash text NOT NULL CHECK(tx_hash ~ '^0x[0-9a-f]{64}$'),
  agent_id numeric(78,0) NOT NULL REFERENCES nevo_engine.inference_accounts(agent_id),
- sender text NOT NULL CHECK(sender ~ '^0x[0-9a-f]{40}),
- recipient text NOT NULL CHECK(recipient ~ '^0x[0-9a-f]{40}),
+ sender text NOT NULL CHECK(sender ~ '^0x[0-9a-f]{40}$'),
+ recipient text NOT NULL CHECK(recipient ~ '^0x[0-9a-f]{40}$'),
  amount_wei numeric(78,0) NOT NULL CHECK(amount_wei>0),
  block_number bigint NOT NULL CHECK(block_number>0),
- block_hash text NOT NULL CHECK(block_hash ~ '^0x[0-9a-f]{64}),
+ block_hash text NOT NULL CHECK(block_hash ~ '^0x[0-9a-f]{64}$'),
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(chain_id,tx_hash)
 );
