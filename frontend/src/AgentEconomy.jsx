@@ -207,7 +207,7 @@ function Nav({ route, setRoute, onCreate }) {
     <header style={S.nav}>
       <div style={S.navInner}>
         <div style={S.brand} onClick={() => setRoute("home")}>
-          <span style={S.brandName}>NEVOCOPS</span>
+          <svg aria-label="NEVOCOPS" role="img" viewBox="0 0 432 328" style={{width:32,height:26,display:"block",flexShrink:0}}><path fill="white" d="M0 328V32L40 0H392L432 56V312H416L96 88L216 248V304L192 328Z"/></svg>
           <span style={{ ...S.connTag, ...S.connDemo }} title="Elysium"><span style={S.connDot} />Elysium</span>
         </div>
         <nav style={S.navLinks}>
