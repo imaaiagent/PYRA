@@ -1,0 +1,25 @@
+import http from "node:http";
+import {JsonRpcProvider,Contract,Wallet,parseEther,formatEther,ZeroAddress} from "ethers";
+const rpc=new JsonRpcProvider("https://rpc.elysium.kinetiq.xyz");
+const vault=new Contract("0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD",["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)","function pay(uint256,uint256,uint256)"],rpc);
+const operator=process.env.OPERATOR_ADDRESS;
+async function preflight(from,to,amount){
+ if(!operator)throw Error("Operator not configured");
+ if((await rpc.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ if(from===to||from<1n||to<1n||amount<=0n)throw Error("Invalid payment");
+ const block=await rpc.getBlock("latest");
+ const [a,b]=await Promise.all([vault.agents(from,{blockTag:block.number}),vault.agents(to,{blockTag:block.number})]);
+ if(a.owner===ZeroAddress||b.owner===ZeroAddress)throw Error("Unknown agent");
+ if(a.operator.toLowerCase()!==operator.toLowerCase()||a.owner.toLowerCase()===operator.toLowerCase())throw Error("Dedicated operator not authorized");
+ const spent=a.day===BigInt(block.timestamp)/86400n?a.spent:0n;
+ if(amount>a.balance||amount>a.maxPayment||spent+amount>a.dailyLimit)throw Error("Policy exceeded");
+ await vault.pay.staticCall(from,to,amount,{from:operator,blockTag:block.number});
+ return {mode:"dry-run",eligible:true,block:block.number,amount:formatEther(amount),broadcast:false};
+}
+http.createServer(async(req,res)=>{
+ const send=(status,data)=>{res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store"});res.end(JSON.stringify(data));};
+ if(req.url==="/health")return send(200,{ok:true,mode:"dry-run"});
+ if(req.method!=="POST"||req.url!=="/preflight")return send(404,{error:"Not found"});
+ if(!process.env.ENGINE_API_TOKEN||req.headers.authorization!=="Bearer "+process.env.ENGINE_API_TOKEN)return send(401,{error:"Unauthorized"});
+ try{let body="";for await(const chunk of req){body+=chunk;if(body.length>4096)return send(413,{error:"Too large"});}const j=JSON.parse(body);return send(200,await preflight(BigInt(j.from),BigInt(j.to),parseEther(j.amount)));}catch(e){return send(400,{error:e.shortMessage||e.message});}
+}).listen(Number(process.env.PORT||8080),"0.0.0.0");
