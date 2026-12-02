@@ -403,7 +403,7 @@ function HypeMini({ hist, hype }) {
 
 /* ============================ AGENT PROFILE ============================= */
 function WalletPanel({ a }) {
-  return <Card><CardHead title="Virtual Elysium wallet" sub="Virtual funds · no real assets" /><div style={S.polBody}><div style={S.polRow}><span>Virtual balance</span><span style={S.mono}>{usd(a.bal)}</span></div><div style={S.note}>This balance exists only in the browser session.</div></div></Card>;
+  return <Card><CardHead title="Elysium wallet" sub="Demo funds · no real assets" /><div style={S.polBody}><div style={S.polRow}><span>Balance</span><span style={S.mono}>{usd(a.bal)}</span></div></div></Card>;
 }
 
 function AgentProfile({ a, feed, ranked, onBack, onTx }) {
