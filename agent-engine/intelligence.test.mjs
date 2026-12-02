@@ -1,0 +1,14 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {rankOpportunities,explainRanking} from "./intelligence.mjs";
+const operator="0x1111111111111111111111111111111111111111",owner="0x2222222222222222222222222222222222222222";
+const provider={getNetwork:async()=>({chainId:99901n}),getBlock:async()=>({number:12,timestamp:86400})};
+const vault={agents:async(n,o)=>{assert.equal(o.blockTag,12);return {owner,operator,balance:100n,dailyLimit:80n,maxPayment:70n,spent:20n,day:1n};}};
+const opportunity={payer:"1",worker:"2",taskType:"chain_snapshot",rewardWei:"50",costWei:"10",minProfitWei:"5"};
+const run=(opportunities,overrides={})=>rankOpportunities({provider,vault,operator,input:{opportunities},...overrides});
+test("rank live eligible opportunities by estimated profit",async()=>{const r=await run([{...opportunity,costWei:"20"},opportunity]);assert.equal(r.ranked[0].estimatedProfitWei,"40");assert.equal(r.ranked[0].decision,"recommend");assert.equal(r.paymentAuthorized,false);});
+test("ignore caller supplied balance and limit",async()=>{const r=await run([{...opportunity,rewardWei:"61",remainingLimitWei:"999",payerBalanceWei:"999"}]);assert.ok(r.ranked[0].reasons.includes("spending_limit"));});
+test("reject same agent and unauthorized operator",async()=>{const r=await run([{...opportunity,worker:"1"}],{operator:"0x3333333333333333333333333333333333333333"});assert.ok(r.ranked[0].reasons.includes("same_agent"));assert.ok(r.ranked[0].reasons.includes("operator_not_authorized"));});
+test("reject wrong chain",async()=>assert.rejects(run([opportunity],{provider:{getNetwork:async()=>({chainId:1n})}})));
+test("AI is optional and unavailable without configuration",async()=>assert.equal((await explainRanking({})).available,false));
+test("AI output is commentary only",async()=>{const r=await explainRanking({paymentAuthorized:false},{apiKey:"mock",model:"mock",fetcher:async()=>({ok:true,json:async()=>({choices:[{message:{content:"Example explanation"}}]})})});assert.deepEqual(r,{available:true,explanation:"Example explanation"});});
