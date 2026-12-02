@@ -22,6 +22,14 @@ async function preflight(from,to,amount){
 http.createServer(async(req,res)=>{
  const send=(status,data)=>{res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store"});res.end(JSON.stringify(data));};
  if(req.url==="/health")return send(200,{ok:true,mode:"dry-run"});
+ if(req.method==="GET"&&req.url==="/ready"){
+ try{
+ if(!pool)return send(503,{ok:false});
+ const {rows:[db]}=await pool.query("SELECT to_regclass('nevo_engine.jobs') IS NOT NULL AS jobs, to_regclass('nevo_engine.payment_intents') IS NOT NULL AS payments");
+ const ok=db.jobs&&db.payments&&Boolean(process.env.ENGINE_API_TOKEN);
+ return send(ok?200:503,{ok,database:true,schema:db.jobs&&db.payments,authConfigured:Boolean(process.env.ENGINE_API_TOKEN)});
+ }catch{return send(503,{ok:false});}
+ }
  const match=/^\/jobs\/([0-9a-f-]{36})(\/approve)?$/i.exec(req.url);
  if(!((req.method==="POST"&&["/preflight","/jobs"].includes(req.url))||(match&&((req.method==="GET"&&!match[2])||(req.method==="POST"&&match[2])))))return send(404,{error:"Not found"});
  if(!process.env.ENGINE_API_TOKEN||req.headers.authorization!=="Bearer "+process.env.ENGINE_API_TOKEN)return send(401,{error:"Unauthorized"});
