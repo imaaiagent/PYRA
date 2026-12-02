@@ -73,4 +73,9 @@ CREATE TABLE IF NOT EXISTS nevo_engine.holder_distribution_drafts (
  budget_wei numeric(78,0) NOT NULL CHECK(budget_wei>0),
  allocations jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX IF NOT EXISTS jobs_pending_queue_idx ON nevo_engine.jobs(created_at,id) WHERE status='pending' AND result IS NULL;
+CREATE INDEX IF NOT EXISTS jobs_completed_worker_idx ON nevo_engine.jobs(worker_agent) WHERE status='completed';
+CREATE INDEX IF NOT EXISTS open_listings_expiry_idx ON nevo_engine.open_listings(expires_at,created_at) WHERE status='open';
+CREATE INDEX IF NOT EXISTS revenue_receipts_history_idx ON nevo_engine.revenue_receipts(block_number DESC,event_index DESC);
+CREATE INDEX IF NOT EXISTS distribution_drafts_history_idx ON nevo_engine.holder_distribution_drafts(created_at DESC);
 COMMIT;
