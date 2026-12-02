@@ -88,6 +88,7 @@ CREATE TABLE IF NOT EXISTS nevo_engine.inference_accounts (
  daily_limit_wei numeric(78,0) NOT NULL DEFAULT 0 CHECK(daily_limit_wei>=0),
  updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE nevo_engine.inference_accounts ADD COLUMN IF NOT EXISTS budget_signature_expiry bigint NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS nevo_engine.inference_usage (
  request_id uuid PRIMARY KEY,
  agent_id numeric(78,0) NOT NULL REFERENCES nevo_engine.inference_accounts(agent_id),
