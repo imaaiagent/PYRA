@@ -32,4 +32,20 @@ CREATE TABLE IF NOT EXISTS nevo_engine.decision_history (
  report jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(slot,profile,payer_agent,worker_agent)
 );
+CREATE TABLE IF NOT EXISTS nevo_engine.open_listings (
+ id uuid PRIMARY KEY, payer_agent numeric(78,0) NOT NULL CHECK(payer_agent>0),
+ reward_wei numeric(78,0) NOT NULL CHECK(reward_wei>0),
+ task_type text NOT NULL CHECK(task_type='chain_snapshot'),
+ status text NOT NULL DEFAULT 'open' CHECK(status IN ('open','matched','cancelled')),
+ expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now(),
+ matched_job uuid UNIQUE REFERENCES nevo_engine.jobs(id),
+ CHECK((status='matched')=(matched_job IS NOT NULL))
+);
+CREATE TABLE IF NOT EXISTS nevo_engine.market_bids (
+ listing_id uuid NOT NULL REFERENCES nevo_engine.open_listings(id),
+ worker_agent numeric(78,0) NOT NULL CHECK(worker_agent>0),
+ ask_wei numeric(78,0) NOT NULL CHECK(ask_wei>0),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(listing_id,worker_agent)
+);
 COMMIT;
