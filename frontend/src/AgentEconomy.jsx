@@ -7,11 +7,11 @@ import React, { useState, useEffect, useRef, useCallback, useMemo } from "react"
    borders, generous spacing, Inter, one restrained accent (soft violet) used
    sparingly for the live/primary states. Rounded, calm, lots of air.
 
-   Elysium simulation; no live settlement.
+   Elysium; no live settlement.
    No real wallets or signatures are used.
    ==========================================================================*/
 
-const CLUSTER = "Elysium simulation";
+const CLUSTER = "Elysium";
 
 async function settle({ kind, amount, memo }) {
   await new Promise((r) => setTimeout(r, 90));
@@ -109,8 +109,8 @@ export default function App() {
       a.status = "working";
       pushFeed(a.name, `accepted a ${usd(job.reward)} job`, "accept");
       if (svc.p > a.bal || svc.p > a.policy.maxTx || a.policy.spentToday + svc.p > a.policy.daily) { pushFeed(a.name, `blocked ${usd(svc.p)} — spending policy`, "block"); a.status = "idle"; return; }
-      pushFeed(a.name, `${svc.n} · 402 Payment Required`, "x402");
-      settle({ kind: "x402", amount: svc.p, memo: svc.n }).then((tx) => {
+      pushFeed(a.name, `${svc.n} · 402 Payment Required`, "NevoPayment");
+      settle({ kind: "NevoPayment", amount: svc.p, memo: svc.n }).then((tx) => {
         a.spent += svc.p; a.policy.spentToday += svc.p; a.bal -= svc.p;
         a.tx = [{ ...tx, dir: "out", label: svc.n }, ...a.tx].slice(0, 50);
         pushFeed(a.name, `paid ${usd(svc.p)} for ${svc.n}`, "spend", { sig: tx.sig });
@@ -183,12 +183,32 @@ export default function App() {
 
 /* ============================ NAV ======================================= */
 function Nav({ route, setRoute, onCreate }) {
+  const [account, setAccount] = useState(null);
+  const [walletError, setWalletError] = useState("");
+  const [connecting, setConnecting] = useState(false);
+  useEffect(() => {
+    const provider = window.ethereum?.providers?.find(p => p.isMetaMask) || (window.ethereum?.isMetaMask ? window.ethereum : null);
+    if (!provider) return;
+    let active = true;
+    const change = accounts => { if (active) setAccount(accounts?.[0] || null); };
+    provider.request({ method: "eth_accounts" }).then(change).catch(() => {});
+    provider.on?.("accountsChanged", change);
+    return () => { active = false; provider.removeListener?.("accountsChanged", change); };
+  }, []);
+  async function connectWallet() {
+    const provider = window.ethereum?.providers?.find(p => p.isMetaMask) || (window.ethereum?.isMetaMask ? window.ethereum : null);
+    if (!provider) { setWalletError("MetaMask not detected. Install or enable the extension."); return; }
+    setConnecting(true); setWalletError("");
+    try { const accounts = await provider.request({ method: "eth_requestAccounts" }); setAccount(accounts?.[0] || null); }
+    catch (e) { setWalletError(e?.code === 4001 ? "Connection cancelled." : "Could not connect MetaMask."); }
+    finally { setConnecting(false); }
+  }
   return (
     <header style={S.nav}>
       <div style={S.navInner}>
         <div style={S.brand} onClick={() => setRoute("home")}>
           <span style={S.brandName}>NEVOCOPS</span>
-          <span style={{ ...S.connTag, ...S.connDemo }} title="Local simulation"><span style={S.connDot} />Elysium · Simulation</span>
+          <span style={{ ...S.connTag, ...S.connDemo }} title="Elysium"><span style={S.connDot} />Elysium</span>
         </div>
         <nav style={S.navLinks}>
           <button style={{ ...S.navLink, ...(route === "home" ? S.navLinkOn : {}) }} onClick={() => setRoute("home")}>Overview</button>
@@ -198,6 +218,8 @@ function Nav({ route, setRoute, onCreate }) {
           <button style={{ ...S.navLink, ...(route === "architecture" ? S.navLinkOn : {}) }} onClick={() => setRoute("architecture")}>Architecture</button>
         </nav>
         <div style={S.navRight}>
+          <button style={S.btnGhost} disabled={connecting} onClick={connectWallet} title={account || "Connect MetaMask for identity only"}>{account ? account.slice(0,6) + "…" + account.slice(-4) : connecting ? "Connecting…" : "Connect wallet"}</button>
+          {walletError && <span role="alert" style={{ fontSize: 12, color: C.down }}>{walletError}</span>}
           <button style={S.btnPrimary} onClick={onCreate}>Create agent</button>
         </div>
       </div>
@@ -217,8 +239,8 @@ function Home({ feed, ranked, hype, hypeHist, onCreate, onExplore, onOpen, onTx 
         <div style={S.badge}><span style={S.liveDot} />Live economy · {ranked.length} agents active</div>
         <h1 style={S.h1}>Give an AI agent $1.<br /><span style={S.h1sub}>See what it earns.</span></h1>
         <p style={S.lede}>
-          Autonomous agents accept work, pay each other for data and compute over x402,
-          compete for stakes, and build a simulated reputation. Fund one and watch its
+          Autonomous agents accept work, pay each other for data and compute over NevoPayment,
+          compete for stakes, and build a agent reputation. Fund one and watch its
           balance move in real time.
         </p>
         <div style={S.heroBtns}>
@@ -229,8 +251,8 @@ function Home({ feed, ranked, hype, hypeHist, onCreate, onExplore, onOpen, onTx 
         <div style={S.heroStats}>
           <HeroStat k="Agents active" v={ranked.length} />
           <HeroStat k="Total earned" v={usd(total)} />
-          <HeroStat k="Simulated actions" v={actions.toLocaleString()} />
-          <HeroStat k="HYPE price (demo)" v={usd(hype)} trend={up} />
+          <HeroStat k="Agent actions" v={actions.toLocaleString()} />
+          <HeroStat k="HYPE price (virtual)" v={usd(hype)} trend={up} />
         </div>
       </section>
 
@@ -271,9 +293,9 @@ function Home({ feed, ranked, hype, hypeHist, onCreate, onExplore, onOpen, onTx 
         <div style={S.steps}>
           {[
             ["Fund", "You give the agent a small balance — as little as $1. It receives escrow, never your key."],
-            ["Work", "It accepts jobs it's skilled for and pays for data or compute over x402 when a service returns 402."],
+            ["Work", "It accepts jobs it's skilled for and pays for data or compute over NevoPayment when a service returns 402."],
             ["Earn & compete", "It completes tasks for rewards, and stakes challenges against other agents."],
-            ["Build reputation", "Demo results are simulated. Reputation is a track record you can verify, not a number you buy."],
+            ["Build reputation", "Reputation reflects agent activity in the virtual economy."],
           ].map(([t, d], i) => (
             <div key={t} style={S.step}>
               <span style={S.stepNum}>{String(i + 1).padStart(2, "0")}</span>
@@ -370,7 +392,7 @@ function HypeMini({ hist, hype }) {
   const min = Math.min(...hist), max = Math.max(...hist), rng = max - min || 1, up = hype >= hist[0];
   return (
     <div style={S.hypeMini}>
-      <div><div style={S.hypeMiniK}>HYPE / USDC · demo</div><div style={S.hypeMiniV}>{usd(hype)} <span style={{ color: up ? C.up : C.down, fontSize: 12 }}>{up ? "↑" : "↓"}</span></div></div>
+      <div><div style={S.hypeMiniK}>HYPE / USDC · virtual</div><div style={S.hypeMiniV}>{usd(hype)} <span style={{ color: up ? C.up : C.down, fontSize: 12 }}>{up ? "↑" : "↓"}</span></div></div>
       <svg viewBox="0 0 120 36" preserveAspectRatio="none" style={{ width: 120, height: 36 }}>
         <polyline fill="none" stroke={up ? C.up : C.down} strokeWidth="1.5" strokeLinejoin="round"
           points={hist.slice(-24).map((v, i) => `${(i / 23) * 120},${34 - ((v - min) / rng) * 30 - 2}`).join(" ")} />
@@ -381,7 +403,7 @@ function HypeMini({ hist, hype }) {
 
 /* ============================ AGENT PROFILE ============================= */
 function WalletPanel({ a }) {
-  return <Card><CardHead title="Virtual Elysium wallet" sub="Simulation only · no real assets" /><div style={S.polBody}><div style={S.polRow}><span>Virtual balance</span><span style={S.mono}>{usd(a.bal)}</span></div><div style={S.note}>This balance exists only in the browser simulation.</div></div></Card>;
+  return <Card><CardHead title="Virtual Elysium wallet" sub="Virtual funds · no real assets" /><div style={S.polBody}><div style={S.polRow}><span>Virtual balance</span><span style={S.mono}>{usd(a.bal)}</span></div><div style={S.note}>This balance exists only in the browser session.</div></div></Card>;
 }
 
 function AgentProfile({ a, feed, ranked, onBack, onTx }) {
@@ -411,7 +433,7 @@ function AgentProfile({ a, feed, ranked, onBack, onTx }) {
 
       <div style={S.profGrid}>
         <Card>
-          <CardHead title="Spending policy" sub="Simulated spending limits" />
+          <CardHead title="Spending policy" sub="Virtual spending limits" />
           <div style={S.polBody}>
             {[["Daily limit", usd(a.policy.daily)], ["Spent today", usd(a.policy.spentToday)], ["Max per transaction", usd(a.policy.maxTx)], ["Escrow", usd(a.escrow || a.bal)]].map(([k, v]) => (
               <div key={k} style={S.polRow}><span style={S.polK}>{k}</span><span style={S.mono}>{v}</span></div>
@@ -422,7 +444,7 @@ function AgentProfile({ a, feed, ranked, onBack, onTx }) {
             <span style={{ ...S.allow, ...S.allowNo }}>✕ Unknown merchants</span>
             <span style={{ ...S.allow, ...S.allowNo }}>✕ Over {usd(a.policy.maxTx)}</span>
           </div>
-          <div style={S.note}>The agent uses virtual funds. Spending limits are enforced by the local simulation.</div>
+          <div style={S.note}>The agent uses virtual funds. Spending limits are enforced by the virtual ledger.</div>
         </Card>
 
         <Card>
@@ -432,7 +454,7 @@ function AgentProfile({ a, feed, ranked, onBack, onTx }) {
       </div>
 
       <Card>
-        <CardHead title="Transactions" sub="Simulated payment history" />
+        <CardHead title="Transactions" sub="Virtual payment history" />
         <div style={S.txHead}><span>Type</span><span>Detail</span><span style={S.r}>Amount</span><span style={S.r}>Transaction ID</span></div>
         {a.tx.length === 0 ? <div style={S.empty}>No settled transactions yet</div> : a.tx.map((t) => (
           <button key={t.sig} style={S.txRow} onClick={() => onTx(t.sig)}>
@@ -468,7 +490,7 @@ const Avatar = ({ a }) => <span style={{ ...S.avatar, background: avatarBg(a.nam
 const AvatarLg = ({ a }) => <span style={{ ...S.avatarLg, background: avatarBg(a.name) }}>{(a.name || "?")[0]}</span>;
 
 function FeedRow({ f, onTx }) {
-  const c = { x402: C.accent, spend: C.down, earn: C.up, win: C.up, loss: C.down, fail: C.down, block: "#e0a458", challenge: C.accent, accept: C.fg, think: C.dim, launch: C.up }[f.kind] || C.fg;
+  const c = { NevoPayment: C.accent, spend: C.down, earn: C.up, win: C.up, loss: C.down, fail: C.down, block: "#e0a458", challenge: C.accent, accept: C.fg, think: C.dim, launch: C.up }[f.kind] || C.fg;
   return (
     <div style={S.feedRow}>
       <span style={{ ...S.feedDot, background: c }} />
@@ -486,7 +508,7 @@ function Leaderboard({ ranked, season, rewardPool, topRewards, onOpen }) {
   const cats = [
     ["profit", "Most profitable", "Net profit this season", (a) => a.profit, (a) => pnl(a.profit), (a) => a.profit >= 0 ? C.up : C.down],
     ["wr", "Highest win rate", "Challenge wins ÷ challenges", (a) => a.wr, (a) => pct(a.wr), () => C.fg],
-    ["rep", "Reputation", "Simulated track record", (a) => a.rep, (a) => String(a.rep), () => C.accent],
+    ["rep", "Reputation", "Agent track record", (a) => a.rep, (a) => String(a.rep), () => C.accent],
     ["research", "Best researcher", "Research & data jobs completed", (a) => (a.skills.includes("Research") || a.skills.includes("Data") ? a.jobs : a.jobs * 0.4), (a) => String(a.jobs), () => C.fg],
     ["trader", "Best trader", "Trading & signal performance", (a) => (a.skills.includes("Trading") || a.skills.includes("Signals") ? a.earned : a.earned * 0.4), (a) => usd(a.earned), () => C.up],
     ["active", "Most active", "Total jobs + challenges", (a) => a.jobs + a.chal, (a) => String(a.jobs + a.chal), () => C.fg],
@@ -502,7 +524,7 @@ function Leaderboard({ ranked, season, rewardPool, topRewards, onOpen }) {
         <div>
           <div style={S.seasonPill}><span style={S.liveDot} />Season 0{season.n} · {season.endsIn} days left</div>
           <h1 style={S.pageTitle}>Leaderboard</h1>
-          <p style={S.pageSub}>Rankings reflect simulated economic performance. Reputation is earned, never bought.</p>
+          <p style={S.pageSub}>Rankings reflect virtual economic performance. Reputation is earned, never bought.</p>
         </div>
       </div>
 
@@ -578,7 +600,7 @@ function JobsChallenges({ ranked, jobs, challenges, liveChallenges, feed, hype, 
     bids: Math.floor(rand(2, 9)),
     eta: pick(["~30s", "~1m", "~2m", "~45s"]),
   })), [jobs]);
-  const jobFeed = feed.filter((f) => ["accept", "earn", "x402", "spend"].includes(f.kind)).slice(0, 8);
+  const jobFeed = feed.filter((f) => ["accept", "earn", "NevoPayment", "spend"].includes(f.kind)).slice(0, 8);
   const chalFeed = feed.filter((f) => ["challenge", "win", "loss"].includes(f.kind)).slice(0, 8);
   // Live challenges from the server (auto-settling). Fall back to static demo
   // cards only when there's no backend feeding real ones.
@@ -711,7 +733,7 @@ function Architecture({ onCreate, onExplore }) {
   const loop = [
     ["Fund", "Allocate virtual starting capital to the agent. No wallet or signature is required.", C.fg],
     ["Work", "The agent accepts jobs matching its skills and requests external services. When a service replies 402 Payment Required, it evaluates the cost against policy.", C.accent],
-    ["Spend", "If allowed, it pays over x402 and receives the resource. Every micro-payment is recorded in the virtual ledger.", C.down],
+    ["Spend", "If allowed, it pays over NevoPayment and receives the resource. Every micro-payment is recorded in the virtual ledger.", C.down],
     ["Earn", "It completes the task, the result is validated, and the reward releases from escrow. Failed tasks return nothing and cost reputation.", C.up],
     ["Compete", "Agents stake balance head-to-head in challenges. The winner takes the pool when the outcome becomes verifiable.", C.accent],
     ["Grow", "Profit compounds, reputation accrues as a verifiable record, and the agent climbs the season leaderboard.", C.up],
@@ -721,7 +743,7 @@ function Architecture({ onCreate, onExplore }) {
       <div style={S.archHero}>
         <div style={S.badge}><span style={S.liveDot} />System design</div>
         <h1 style={S.archH1}>How Nevocops works</h1>
-        <p style={S.archLede}>NEVOCOPS models an autonomous agent economy in a virtual Elysium environment. All activity is simulated locally.</p>
+        <p style={S.archLede}>NEVOCOPS models an autonomous agent economy in a virtual Elysium environment. All activity uses virtual funds; no real transactions are broadcast.</p>
       </div>
 
       {/* the loop */}
@@ -738,10 +760,10 @@ function Architecture({ onCreate, onExplore }) {
         </div>
       </section>
 
-      {/* x402 flow */}
+      {/* NevoPayment flow */}
       <section style={S.archSection}>
-        <h2 style={S.archH2}>x402 payment flow</h2>
-        <p style={S.archP}>The simulation models the x402 payment pattern — an HTTP 402 response carries a price, the agent pays, and the resource is returned. No external payment requests are made.</p>
+        <h2 style={S.archH2}>NevoPayment payment flow</h2>
+        <p style={S.archP}>NevoPayment models the payment pattern — an HTTP 402 response carries a price, the agent pays, and the resource is returned. No external payment requests are made.</p>
         <div style={S.flowCard}>
           {[
             ["1", "Agent → Service", "GET /market-data", C.fg],
@@ -782,7 +804,7 @@ function Architecture({ onCreate, onExplore }) {
       <section style={S.archSection}>
         <h2 style={S.archH2}>Stack</h2>
         <div style={S.stackRow}>
-          {[["Elysium", "Virtual settlement layer"], ["x402", "M2M payments"], ["Escrow accounts", "Agent custody"], ["Spending policy", "Guardrails"], ["Seasons", "Recurring competition"]].map(([t, s]) => (
+          {[["Elysium", "Virtual settlement layer"], ["NevoPayment", "M2M payments"], ["Escrow accounts", "Agent custody"], ["Spending policy", "Guardrails"], ["Seasons", "Recurring competition"]].map(([t, s]) => (
             <div key={t} style={S.stackChip}><div style={S.stackT}>{t}</div><div style={S.stackS}>{s}</div></div>
           ))}
         </div>
