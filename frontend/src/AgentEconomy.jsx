@@ -1,3 +1,4 @@
+import LiveJobs from "./LiveJobs.jsx";
 import MainnetVault from "./MainnetVault";
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 
@@ -166,8 +167,9 @@ export default function App() {
       <StyleTag />
       <Nav route={route} setRoute={setRoute} onCreate={() => setCreating(true)} />
       <div style={S.page}>
-        <div style={{padding:"12px",textAlign:"center",borderBottom:"1px solid #333"}}> {route === "vault" ? "Mainnet · Real HYPE" : "Simulation economy · Virtual balances and rewards"} </div>
+        <div style={{padding:"12px",textAlign:"center",borderBottom:"1px solid #333"}}> {["vault","livejobs"].includes(route) ? "Mainnet · Real HYPE" : "Simulation economy · Virtual balances and rewards"} </div>
         {route === "vault" && <MainnetVault />}
+        {route === "livejobs" && <LiveJobs />}
         {route === "home" && <Home feed={feed} ranked={ranked} hype={hype} hypeHist={hypeHist}
           onCreate={() => setCreating(true)} onExplore={() => setRoute("terminal")}
           onOpen={(id) => { setSelected(id); setRoute("agent"); }} onTx={setTxDrawer} />}
@@ -217,7 +219,8 @@ function Nav({ route, setRoute, onCreate }) {
           <button style={{ ...S.navLink, ...(route === "home" ? S.navLinkOn : {}) }} onClick={() => setRoute("home")}>Overview</button>
           <button style={{ ...S.navLink, ...(route === "terminal" ? S.navLinkOn : {}) }} onClick={() => setRoute("terminal")}>Explore</button>
           <button style={{ ...S.navLink, ...(route === "leaderboard" ? S.navLinkOn : {}) }} onClick={() => setRoute("leaderboard")}>Leaderboard</button>
-          <button style={{ ...S.navLink, ...(route === "jobs" ? S.navLinkOn : {}) }} onClick={() => setRoute("jobs")}>Jobs</button>
+          <button style={{ ...S.navLink, ...(route === "jobs" ? S.navLinkOn : {}) }} onClick={() => setRoute("jobs")}>Demo Jobs</button>
+          <button style={{...S.navLink,...(route==="livejobs"?S.navLinkOn:{})}} onClick={()=>setRoute("livejobs")}>Mainnet Jobs</button>
           <button style={{ ...S.navLink, ...(route === "architecture" ? S.navLinkOn : {}) }} onClick={() => setRoute("architecture")}>Architecture</button>
         </nav>
         <div style={S.navRight}>
