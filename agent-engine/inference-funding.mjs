@@ -55,3 +55,29 @@ export async function inferenceSummary(pool,agentId){
  const {rows:[usage]}=await pool.query("SELECT coalesce(sum(actual_wei) FILTER (WHERE state='settled'),0)::text AS settled_wei,coalesce(sum(reserved_wei) FILTER (WHERE state IN ('reserved','uncertain')),0)::text AS reserved_wei,coalesce(sum(CASE WHEN state='settled' THEN actual_wei ELSE reserved_wei END) FILTER (WHERE budget_day=(now() AT TIME ZONE 'UTC')::date AND state IN ('reserved','settled','uncertain')),0)::text AS used_today_wei FROM nevo_engine.inference_usage WHERE agent_id=$1",[agentId]);
  return {agentId,availableWei:account.available_wei,dailyLimitWei:account.daily_limit_wei,settledWei:usage.settled_wei,reservedWei:usage.reserved_wei,usedTodayWei:usage.used_today_wei,mode:"accounting_only",paymentAuthorized:false};
 }
+
+export function inferenceBudgetMessage({agentId,dailyLimitWei,expiresAt}){
+ uint(agentId);
+ if(typeof dailyLimitWei!=="string"||!/^(0|[1-9][0-9]{0,77})$/.test(dailyLimitWei)||BigInt(dailyLimitWei)>=2n**256n)throw Error("Invalid daily limit");
+ if(!Number.isSafeInteger(expiresAt)||expiresAt<=0)throw Error("Invalid expiry");
+ return ["NEVOCOPS inference spending limit","Chain: 99901","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Agent: "+agentId,"Daily limit wei: "+dailyLimitWei,"Signature expiry: "+expiresAt].join("\n");
+}
+export async function configureInferenceBudget({pool,provider,vault,input,now=Math.floor(Date.now()/1000)}){
+ const message=inferenceBudgetMessage(input);
+ if(input.expiresAt<=now||input.expiresAt>now+300)throw Error("Expired budget authorization");
+ if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ const owner=address(verifyMessage(message,input.signature));
+ const current=await vault.agents(input.agentId);
+ if(address(current.owner)!==owner)throw Error("Owner signature required");
+ const client=await pool.connect();
+ try{
+  await client.query("BEGIN");
+  const {rows:[profile]}=await client.query("SELECT owner FROM nevo_engine.runtime_profiles WHERE agent_id=$1 FOR UPDATE",[input.agentId]);
+  if(!profile||address(profile.owner)!==owner)throw Error("Runtime owner mismatch");
+  await client.query("INSERT INTO nevo_engine.inference_accounts(agent_id) VALUES($1) ON CONFLICT DO NOTHING",[input.agentId]);
+  const {rowCount}=await client.query("UPDATE nevo_engine.inference_accounts SET daily_limit_wei=$2,budget_signature_expiry=$3,updated_at=now() WHERE agent_id=$1 AND budget_signature_expiry<$3",[input.agentId,input.dailyLimitWei,input.expiresAt]);
+  if(rowCount!==1)throw Error("Stale budget authorization");
+  await client.query("COMMIT");
+  return {agentId:input.agentId,dailyLimitWei:input.dailyLimitWei,automaticInferenceEnabled:false,paymentAuthorized:false};
+ }catch(e){await client.query("ROLLBACK").catch(()=>{});throw e;}finally{client.release();}
+}
