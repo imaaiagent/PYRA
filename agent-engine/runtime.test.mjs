@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {Wallet} from "ethers";
-import {runtimeMessage,configureRuntime,assessFunding,runRuntimeBatch} from "./runtime.mjs";
+import {runtimeMessage,configureRuntime,assessFunding,runRuntimeBatch,runtimeCaseHistory} from "./runtime.mjs";
 const owner=Wallet.createRandom(),operator=Wallet.createRandom();
 const config={agentId:"1",name:"Nova",profile:"observer",capitalReserveWei:"100",gasReserveWei:"1000000",maxGasWei:"500000",minProfitWei:"20",computeEstimateWei:"10",enabled:true,expiresAt:1700000200};
 const input={config,balanceWei:1000n,gasBalanceWei:2000000n,gasPriceWei:2n,owner:owner.address,operator:operator.address};
@@ -48,4 +48,13 @@ test("blocked investigations record funding and ownership failures",async()=>{
 test("idle runtime skips block and fee requests",async()=>{
  const f=batchFixture({rows:false});f.provider.getBlock=async()=>{throw Error("Unexpected RPC")};f.provider.getFeeData=f.provider.getBlock;
  assert.equal(await runRuntimeBatch(f),0);assert.equal(f.saved.length,0);
+});
+
+test("case history is bounded, scoped to agent and read only",async()=>{
+ const row={slot:"2",investigation:{caseId:"agent-1-slot-2"},created_at:"2026-12-02T00:00:00Z"};
+ const pool={query:async(sql,args)=>{assert.match(sql,/^SELECT /);assert.match(sql,/agent_id=\$1/);assert.match(sql,/ORDER BY slot DESC LIMIT 30/);assert.deepEqual(args,["1"]);return {rows:[row]};}};
+ assert.deepEqual(await runtimeCaseHistory(pool,"1"),{agentId:"1",cases:[row],mode:"observed_history",paymentAuthorized:false});
+});
+test("invalid case history agent IDs rejected before database query",async()=>{
+ for(const id of ["0","-1","01","1 OR 1=1",(2n**256n).toString()])await assert.rejects(runtimeCaseHistory({query:async()=>{throw Error("Unexpected query");}},id),/Invalid integer/);
 });
