@@ -28,9 +28,10 @@ export async function analyzeFundedCase({pool,agentId,slot,investigation,env=pro
  const inputTokens=data.usage?.prompt_tokens,outputTokens=data.usage?.completion_tokens;
  if(!Number.isSafeInteger(inputTokens)||inputTokens<0||inputTokens>maxInputTokens||!Number.isSafeInteger(outputTokens)||outputTokens<0||outputTokens>maxOutputTokens)throw Error("Usage outside reservation");
  const actualCostWei=inferenceQuote({...rates,inputTokens,outputTokens}).costWei;
- await ledger.resolveInference(pool,{agentId,requestId,state:"settled",actualCostWei,inputTokens,outputTokens});
  const explanation=data.choices?.[0]?.message?.content;
- return {state:"settled",requestId,modelCalled:true,model:env.OPENAI_MODEL,inputTokens,outputTokens,chargedWei:actualCostWei,maxCostWei,basis:"configured_token_tariff",providerInvoiceVerified:false,analysis:typeof explanation==="string"?explanation.slice(0,2000):null,paymentAuthorized:false};
+ const caseResult={state:"settled",requestId,modelCalled:true,model:env.OPENAI_MODEL,inputTokens,outputTokens,chargedWei:actualCostWei,maxCostWei,basis:"configured_token_tariff",providerInvoiceVerified:false,analysis:typeof explanation==="string"?explanation.slice(0,2000):null,paymentAuthorized:false};
+ await ledger.resolveInference(pool,{agentId,requestId,state:"settled",actualCostWei,inputTokens,outputTokens,caseResult});
+ return caseResult;
  }catch{
  try{await ledger.resolveInference(pool,{agentId,requestId,state:"uncertain"});}catch{/* Keep reservation intact for reconciliation. */}
  return {state:"uncertain",requestId,modelCalled:attempted,chargedWei:null,maxCostWei,paymentAuthorized:false};
