@@ -28,13 +28,15 @@ export function assessFunding({config,balanceWei,gasBalanceWei,gasPriceWei,opera
  if(BigInt(gasBalanceWei)<BigInt(config.gasReserveWei))reasons.push("gas_wallet_below_reserve");
  if(gasEstimate===null)reasons.push("gas_quote_unavailable");
  else{if(gasEstimate>BigInt(config.maxGasWei))reasons.push("gas_cap_exceeded");if(BigInt(gasBalanceWei)<gasEstimate)reasons.push("gas_insufficient");}
- return {state:reasons.length?"paused":"observing",reasons,balanceWei:String(balanceWei),gasBalanceWei:String(gasBalanceWei),gasEstimateWei:gasEstimate?.toString()??null,gasUnitsAssumption:150000,gasQuoteOnly:true,computeEstimateWei:config.computeEstimateWei,paymentAuthorized:false,platformSubsidy:false};
+ return {state:reasons.length?"paused":"observing",reasons,balanceWei:String(balanceWei),gasBalanceWei:String(gasBalanceWei),gasEstimateWei:gasEstimate?.toString()??null,gasUnitsAssumption:150000,gasQuoteOnly:true,computeEstimateWei:config.computeEstimateWei,paymentAuthorized:false,transactionSubsidy:false};
 }
 export async function runRuntimeBatch({pool,provider,vault,now=Date.now()}){
  if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
- const block=await provider.getBlock("latest");if(!block?.hash)throw Error("Missing block");
- const fee=await provider.getFeeData();const slot=Math.floor(now/300000);
+ const slot=Math.floor(now/300000);
  const {rows}=await pool.query("SELECT p.agent_id::text,p.owner,p.config FROM nevo_engine.runtime_profiles p WHERE p.config->>'enabled'='true' AND NOT EXISTS(SELECT 1 FROM nevo_engine.runtime_activity a WHERE a.agent_id=p.agent_id AND a.slot=$1) ORDER BY p.agent_id LIMIT 10",[slot]);
+ if(!rows.length)return 0;
+ const block=await provider.getBlock("latest");if(!block?.hash)throw Error("Missing block");
+ const fee=await provider.getFeeData();
  for(const p of rows){
  const a=await vault.agents(p.agent_id,{blockTag:block.number});
  const gasBalance=a.operator===ZeroAddress?0n:await provider.getBalance(a.operator,block.number);
@@ -50,5 +52,5 @@ export async function runRuntimeBatch({pool,provider,vault,now=Date.now()}){
 }
 export async function runtimeDirectory(pool){
  const {rows}=await pool.query("SELECT p.agent_id::text,p.config,p.updated_at,a.report,a.created_at AS observed_at FROM nevo_engine.runtime_profiles p LEFT JOIN LATERAL (SELECT report,created_at FROM nevo_engine.runtime_activity WHERE agent_id=p.agent_id ORDER BY slot DESC LIMIT 1) a ON true ORDER BY p.updated_at DESC LIMIT 50");
- return {agents:rows,mode:"self_funded_advisory",paymentAuthorized:false,subsidized:false};
+ return {agents:rows,mode:"self_funded_advisory",paymentAuthorized:false,transactionSubsidy:false};
 }
