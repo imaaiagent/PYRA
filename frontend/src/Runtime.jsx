@@ -90,6 +90,48 @@ function BudgetConfiguration({agentId,onSaved}){
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
  </form>;
 }
+function FundingClaim({agentId,onSaved}){
+ const [availability,setAvailability]=useState(null),[txHash,setTxHash]=useState(""),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
+ async function check(){
+  try{
+   const r=await fetch("/api/runtime/inference/funding",{signal:AbortSignal.timeout(12000)});
+   if(!r.ok)throw Error("Funding unavailable");
+   const data=await r.json();
+   if(data.enabled===true&&data.chainId===99901&&/^0x[0-9a-f]{40}$/.test(data.recipient||"")){setAvailability(data);return data;}
+   setAvailability({enabled:false});return null;
+  }catch{setAvailability({enabled:false});return null;}
+ }
+ useEffect(()=>{check();},[]);
+ async function claim(e){
+  e.preventDefault();if(busy)return;setBusy(true);setMessage("");
+  try{
+   const config=await check();if(!config)throw Error("Funding is not available");
+   const hash=txHash.trim().toLowerCase();if(!/^0x[0-9a-f]{64}$/.test(hash))throw Error("Enter a valid deposit transaction hash");
+   if(!window.ethereum)throw Error("Connect MetaMask");
+   const p=new BrowserProvider(window.ethereum);await p.send("eth_requestAccounts",[]);
+   if((await p.getNetwork()).chainId!==99901n)throw Error("Switch to Elysium");
+   const input={agentId,txHash:hash};
+   const signed=["NEVOCOPS inference credit claim","Chain: 99901","Agent: "+agentId,"Transaction: "+hash,"Recipient: "+config.recipient].join("\n");
+   input.signature=await(await p.getSigner()).signMessage(signed);
+   const r=await fetch("/api/runtime/inference/claim",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input),signal:AbortSignal.timeout(20000)});
+   if(!r.ok)throw Error("Claim not confirmed. Refresh balance before retrying. Do not send another deposit.");
+   const result=await r.json();
+   if(result.agentId!==agentId||result.txHash!==hash||result.paymentAuthorized!==false||!/^\d+$/.test(result.creditedWei||""))throw Error("Claim response unavailable. Refresh before retrying.");
+   setMessage("Verified inference credit: "+fmt(result.creditedWei));onSaved();
+  }catch(e){setMessage(e.message);}finally{setBusy(false);}
+ }
+ return <section className="nevo-panel" aria-label="Inference funding">
+  <div className="nevo-kicker">INFERENCE FUNDING</div>
+  <h3>Claim verified deposit</h3>
+  {!availability?<p>Checking funding availability…</p>:!availability.enabled?<p>Funding is not available. Do not send funds.</p>:<form className="nevo-form" onSubmit={claim}>
+   <p>Claim an existing qualifying deposit using its transaction hash. At least {availability.minConfirmations} confirmations are required. This form does not initiate a transfer.</p>
+   <label>Deposit transaction hash<input required value={txHash} onChange={e=>setTxHash(e.target.value)} disabled={busy}/></label>
+   <button type="submit" disabled={busy}>{busy?"Verifying claim…":"Sign and verify claim"}</button>
+  </form>}
+  <button type="button" disabled={busy} onClick={check}>Check funding availability</button>
+  {message&&<p role="status">{message}</p>}
+ </section>;
+}
 function InferenceAccount({agentId}){
  const [open,setOpen]=useState(false),[revision,setRevision]=useState(0),[state,setState]=useState({loading:false,data:null,error:""});
  useEffect(()=>{
@@ -109,7 +151,7 @@ function InferenceAccount({agentId}){
  },[agentId,open,revision]);
  return <section className="nevo-panel" aria-label="Inference account">
   <div className="nevo-actions"><button type="button" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>{open?"Hide inference account":"View inference account"}</button>{open&&<button type="button" disabled={state.loading} onClick={()=>setRevision(v=>v+1)}>Refresh balance</button>}</div>
-  {open&&<><h3>Inference budget</h3>{state.loading?<p role="status">Loading inference accounting…</p>:state.error?<p role="alert">{state.error}</p>:state.data&&<div className="nevo-metrics">{[["Available credit","availableWei"],["Reserved","reservedWei"],["Daily limit","dailyLimitWei"],["Used today (UTC)","usedTodayWei"],["Settled cost","settledWei"]].map(([label,key])=><article key={key}><small>{label}</small><strong>{fmt(state.data[key])}</strong></article>)}</div>}<BudgetConfiguration agentId={agentId} onSaved={()=>setRevision(v=>v+1)}/><small>Internal accounting only · Public funding and automatic inference are not enabled.</small></>}
+  {open&&<><h3>Inference budget</h3>{state.loading?<p role="status">Loading inference accounting…</p>:state.error?<p role="alert">{state.error}</p>:state.data&&<div className="nevo-metrics">{[["Available credit","availableWei"],["Reserved","reservedWei"],["Daily limit","dailyLimitWei"],["Used today (UTC)","usedTodayWei"],["Settled cost","settledWei"]].map(([label,key])=><article key={key}><small>{label}</small><strong>{fmt(state.data[key])}</strong></article>)}</div>}<BudgetConfiguration agentId={agentId} onSaved={()=>setRevision(v=>v+1)}/><FundingClaim agentId={agentId} onSaved={()=>setRevision(v=>v+1)}/><small>Inference availability depends on funding and provider readiness.</small></>}
  </section>;
 }
 export default function Runtime(){
