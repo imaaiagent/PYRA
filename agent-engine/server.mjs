@@ -38,7 +38,7 @@ http.createServer(async(req,res)=>{
  if(req.method==="GET"&&req.url==="/ready"){
  try{
  if(!pool)return send(503,{ok:false});
- const {rows:[db]}=await pool.query("SELECT to_regclass('nevo_engine.jobs') IS NOT NULL AS jobs, to_regclass('nevo_engine.payment_intents') IS NOT NULL AS payments, to_regclass('nevo_engine.revenue_receipts') IS NOT NULL AS revenue, to_regclass('nevo_engine.holder_distribution_drafts') IS NOT NULL AS distributions, to_regclass('nevo_engine.open_listings') IS NOT NULL AS marketplace, to_regclass('nevo_engine.market_bids') IS NOT NULL AS bids, to_regclass('nevo_engine.decision_history') IS NOT NULL AS decisions, to_regclass('nevo_engine.bid_recommendations') IS NOT NULL AS recommendations");
+ const {rows:[db]}=await pool.query("SELECT to_regclass('nevo_engine.jobs') IS NOT NULL AS jobs, to_regclass('nevo_engine.payment_intents') IS NOT NULL AS payments, to_regclass('nevo_engine.revenue_receipts') IS NOT NULL AS revenue, to_regclass('nevo_engine.holder_distribution_drafts') IS NOT NULL AS distributions, to_regclass('nevo_engine.open_listings') IS NOT NULL AS marketplace, to_regclass('nevo_engine.market_bids') IS NOT NULL AS bids, to_regclass('nevo_engine.decision_history') IS NOT NULL AS decisions, to_regclass('nevo_engine.bid_recommendations') IS NOT NULL AS recommendations, to_regclass('nevo_engine.runtime_profiles') IS NOT NULL AS runtime_profiles, to_regclass('nevo_engine.runtime_activity') IS NOT NULL AS runtime_activity");
  const schema=Object.values(db).every(Boolean);const ok=schema&&Boolean(process.env.ENGINE_API_TOKEN);
  return send(ok?200:503,{ok,database:true,schema,modules:db,authConfigured:Boolean(process.env.ENGINE_API_TOKEN)});
  }catch{return send(503,{ok:false});}
