@@ -1,0 +1,7 @@
+import React,{useEffect,useState} from "react";
+import {formatEther} from "ethers";
+export default function DistributionHistory(){
+ const [data,setData]=useState(null),[error,setError]=useState("");
+ useEffect(()=>{let active=true,running=false;async function refresh(){if(running)return;running=true;try{const r=await fetch("/api/distribution/history",{signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error("Distribution history unavailable");const d=await r.json();if(active){setData(d);setError("");}}catch(e){if(active)setError(e.message);}finally{running=false;}}refresh();const t=setInterval(refresh,30000);return()=>{active=false;clearInterval(t);};},[]);
+ return <section><h3>Distribution drafts</h3><p>Preview only · No funds reserved or paid</p>{error&&<p role="alert">{error}{data?" · Last successful snapshot":""}</p>}{!data&&!error&&<p>Loading drafts…</p>}{data&&!data.drafts.length&&<p>No distribution drafts yet.</p>}{data?.drafts.map(d=><article key={d.id} style={{borderTop:"1px solid #303036",padding:"16px 0",overflowWrap:"anywhere"}}><strong>{formatEther(d.budget_wei)} HYPE proposed</strong><p>{d.holder_count} eligible addresses in draft · Block {d.snapshot_block}</p><p>Allocated: {formatEther(d.allocated_wei)} HYPE · Remainder: {formatEther(d.remainder_wei)} HYPE</p><small>{new Date(d.created_at).toLocaleString()} · Draft / unpaid</small><p>Token: {d.token_address}</p></article>)}</section>;
+}
