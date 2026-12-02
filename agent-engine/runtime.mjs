@@ -69,6 +69,15 @@ export async function runRuntimeBatch({pool,provider,vault,now=Date.now()}){
  // Memory is scoped to the current owner and configuration epoch.
  const {rows:memory}=await pool.query("SELECT a.report->'investigation' AS investigation FROM nevo_engine.runtime_activity a JOIN nevo_engine.runtime_profiles p ON p.agent_id=a.agent_id WHERE a.agent_id=$1 AND a.slot<$2 AND p.owner=$3 AND a.created_at>=p.updated_at AND a.report->'investigation' IS NOT NULL ORDER BY a.slot DESC LIMIT 10",[p.agent_id,slot,p.owner]);
  report.investigation.memory=analyzeCaseMemory(report.investigation,memory.map(x=>x.investigation));
+ // A compute estimate is not a prepaid balance or authorization.
+ report.investigation.inference={
+  state:"not_authorized",
+  reason:"prepaid_inference_accounting_required",
+  estimatedCostWei:p.config.computeEstimateWei,
+  actualCostWei:null,
+  chargedWei:"0",
+  modelCalled:false
+ };
  await pool.query("INSERT INTO nevo_engine.runtime_activity(agent_id,slot,report) VALUES($1,$2,$3::jsonb) ON CONFLICT DO NOTHING",[p.agent_id,slot,JSON.stringify(report)]);
  }
  return rows.length;
