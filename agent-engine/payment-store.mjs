@@ -1,5 +1,6 @@
 import {preparePayment,reconcilePayment} from "./payment.mjs";
-import {Transaction} from "ethers";
+import {Transaction,Contract,verifyMessage,getAddress} from "ethers";
+import {approvalMessage} from "./job-api.mjs";
 export async function stagePayment(pool,provider,signer,jobId){
  const operator=(await signer.getAddress()).toLowerCase();
  const c=await pool.connect();
@@ -7,7 +8,11 @@ export async function stagePayment(pool,provider,signer,jobId){
  await c.query("BEGIN");
  await c.query("SELECT pg_advisory_xact_lock(hashtext($1))",[operator]);
  const {rows:[job]}=await c.query("SELECT * FROM nevo_engine.jobs WHERE id=$1 AND status='approved' FOR UPDATE",[jobId]);
- if(!job)throw Error("Approved job required");
+ if(!job||!job.approval_signature||!job.approved_at)throw Error("Persisted owner approval required");
+ const vault=new Contract("0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD",["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],provider);
+ if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ const agent=await vault.agents(job.payer_agent);
+ if(getAddress(verifyMessage(approvalMessage(job),job.approval_signature))!==getAddress(agent.owner))throw Error("Invalid persisted approval");
  const {rows:[existing]}=await c.query("SELECT job_id,tx_hash,status FROM nevo_engine.payment_intents WHERE job_id=$1",[jobId]);
  if(existing){await c.query("COMMIT");return existing;}
  const {rows:[last]}=await c.query("SELECT max(nonce) AS nonce FROM nevo_engine.payment_intents WHERE chain_id=99901 AND operator_address=$1",[operator]);
