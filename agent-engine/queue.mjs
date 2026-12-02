@@ -1,11 +1,15 @@
 import pg from "pg";
-import { JsonRpcProvider } from "ethers";
+import {scheduleOnce} from "./scheduler.mjs";
+import { JsonRpcProvider,Contract } from "ethers";
 import { executeJob } from "./worker.mjs";
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 if (!process.env.DATABASE_URL) throw Error("Dedicated DATABASE_URL required");
 const pool = new pg.Pool({connectionString:process.env.DATABASE_URL, max:2, connectionTimeoutMillis:10000});
 const rpc = new JsonRpcProvider("https://rpc.elysium.kinetiq.xyz");
+const advisoryEnabled=process.env.ADVISORY_SCHEDULER_ENABLED==="true";
+const vault=new Contract("0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD",["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],rpc);
+let lastSlot=-1;
 let stopping=false;
 for(const signal of ["SIGINT","SIGTERM"]) process.on(signal,()=>{stopping=true;});
 async function runOne(){
@@ -25,6 +29,10 @@ try{
  await pool.query(await readFile(new URL("./jobs.sql",import.meta.url),"utf8"));
  while(!stopping){
   try{await runOne();}catch(e){console.error("Job processing failed",e.code||e.name);}
+  if(advisoryEnabled&&Math.floor(Date.now()/300000)!==lastSlot){
+   lastSlot=Math.floor(Date.now()/300000);
+   try{await scheduleOnce({pool,provider:rpc,vault,operator:process.env.ADVISORY_OPERATOR_ADDRESS,config:{profile:process.env.ADVISORY_PROFILE||"observer",payer:process.env.ADVISORY_PAYER,worker:process.env.ADVISORY_WORKER,rewardWei:process.env.ADVISORY_REWARD_WEI,costWei:process.env.ADVISORY_COST_WEI}});}catch(e){console.error("Advisory schedule failed",e.code||e.name);}
+  }
   await delay(5000);
  }
 }finally{rpc.destroy();await pool.end();}
