@@ -81,3 +81,19 @@ export async function configureInferenceBudget({pool,provider,vault,input,now=Ma
   return {agentId:input.agentId,dailyLimitWei:input.dailyLimitWei,automaticInferenceEnabled:false,paymentAuthorized:false};
  }catch(e){await client.query("ROLLBACK").catch(()=>{});throw e;}finally{client.release();}
 }
+
+// Public availability fails closed until operational funding and reconciliation are approved.
+export function fundingAvailability(env=process.env){
+ const disabled={enabled:false,chainId:99901,minConfirmations:12,recipient:null};
+ if(env.INFERENCE_PUBLIC_FUNDING_ENABLED!=="true"||env.INFERENCE_FUNDING_ENABLED!=="true"||env.INFERENCE_PROVIDER_COST_READY!=="true")return disabled;
+ try{
+  const recipient=address(env.INFERENCE_FUNDING_RECIPIENT);
+  if(!/^[1-9][0-9]*$/.test(env.INFERENCE_FUNDING_START_BLOCK||"")||!Number.isSafeInteger(Number(env.INFERENCE_FUNDING_START_BLOCK)))return disabled;
+  return {...disabled,enabled:true,recipient};
+ }catch{return disabled;}
+}
+export async function claimPublicFunding({pool,provider,vault,input,env=process.env}){
+ if(!fundingAvailability(env).enabled)throw Error("Public funding disabled");
+ if(!input||typeof input.signature!=="string"||!/^0x[0-9a-f]{130}$/i.test(input.signature))throw Error("Invalid signature");
+ return creditVerifiedFunding({pool,provider,vault,input,env});
+}
