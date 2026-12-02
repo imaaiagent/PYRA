@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {Wallet} from "ethers";
-import {runtimeMessage,configureRuntime,assessFunding,runRuntimeBatch,runtimeCaseHistory} from "./runtime.mjs";
+import {runtimeMessage,configureRuntime,assessFunding,runRuntimeBatch,runtimeCaseHistory,analyzeCaseMemory} from "./runtime.mjs";
 const owner=Wallet.createRandom(),operator=Wallet.createRandom();
 const config={agentId:"1",name:"Nova",profile:"observer",capitalReserveWei:"100",gasReserveWei:"1000000",maxGasWei:"500000",minProfitWei:"20",computeEstimateWei:"10",enabled:true,expiresAt:1700000200};
 const input={config,balanceWei:1000n,gasBalanceWei:2000000n,gasPriceWei:2n,owner:owner.address,operator:operator.address};
@@ -22,6 +22,7 @@ function batchFixture({balance=1000n,actualOwner=owner.address,rows=true}={}){
  const saved=[];
  const pool={query:async(sql,args)=>{
   if(sql.includes("FROM nevo_engine.runtime_profiles"))return {rows:rows?[{agent_id:"1",owner:owner.address,config:{...config,profile:"analyst"}}]:[]};
+  if(sql.includes("JOIN nevo_engine.runtime_profiles")){assert.deepEqual(args,["1",2,owner.address]);return {rows:[]};}
   if(sql.includes("FROM nevo_engine.open_listings"))return {rows:[{id:"job1",reward_wei:"400000",payer_agent:"2"},{id:"job2",reward_wei:"100",payer_agent:"3"}]};
   if(sql.includes("INSERT INTO nevo_engine.runtime_activity")){saved.push(JSON.parse(args[2]));return {rowCount:1};}
   throw Error("Unexpected SQL");
@@ -57,4 +58,19 @@ test("case history is bounded, scoped to agent and read only",async()=>{
 });
 test("invalid case history agent IDs rejected before database query",async()=>{
  for(const id of ["0","-1","01","1 OR 1=1",(2n**256n).toString()])await assert.rejects(runtimeCaseHistory({query:async()=>{throw Error("Unexpected query");}},id),/Invalid integer/);
+});
+
+test("memory identifies recurring blockers and changes in profitable listings",()=>{
+ const previous={caseId:"previous",findings:{blockingReasons:["gas_insufficient"],profitableListings:3}};
+ const current={status:"blocked",findings:{blockingReasons:["gas_insufficient","capital_below_reserve"],profitableListings:0}};
+ const result=analyzeCaseMemory(current,[previous]);
+ assert.equal(result.previousCaseId,"previous");assert.equal(result.profitableListingDelta,-3);
+ assert.deepEqual(result.recurringBlockers,["gas_insufficient"]);assert.equal(result.recommendation,"resolve_funding_or_policy");
+ assert.equal(result.modelCalled,false);assert.equal(result.paymentAuthorized,false);
+});
+test("memory starts empty and limits historical context to ten records",()=>{
+ const current={status:"reviewed",findings:{blockingReasons:[],profitableListings:1}};
+ const empty=analyzeCaseMemory(current,[]);assert.equal(empty.previousCaseId,null);assert.equal(empty.profitableListingDelta,null);
+ assert.equal(empty.recommendation,"review_eligible_listings");
+ assert.equal(analyzeCaseMemory(current,Array(15).fill(current)).priorCases,10);
 });
