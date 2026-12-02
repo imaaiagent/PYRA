@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {Wallet} from "ethers";
-import {fundingMessage,verifyFunding} from "./inference-funding.mjs";
+import {fundingMessage,verifyFunding,creditVerifiedFunding} from "./inference-funding.mjs";
 const owner=Wallet.createRandom(),recipient=Wallet.createRandom(),other=Wallet.createRandom();
 const txHash="0x"+"11".repeat(32),blockHash="0x"+"22".repeat(32);
 async function fixture(){
@@ -36,4 +36,45 @@ test("reject changed canonical block and contract recipient",async()=>{
 });
 test("reject replay of signature against a different agent",async()=>{
  const f=await fixture();await assert.rejects(verifyFunding({...f,agentId:"2"}),/Sender signature/);
+});
+
+async function creditFixture({duplicate=false,profileOwner=owner.address,failUpdate=false}={}){
+ const f=await fixture(),calls=[];
+ const client={async query(sql,args){calls.push({sql,args});
+ if(sql.startsWith("SELECT owner"))return {rows:[{owner:profileOwner}]};
+ if(sql.startsWith("INSERT INTO nevo_engine.inference_funding"))return {rowCount:duplicate?0:1};
+ if(sql.startsWith("UPDATE nevo_engine.inference_accounts")){if(failUpdate)throw Error("Database update failed");return {rows:[{available_wei:"1000",daily_limit_wei:"0"}]};}
+ return {rows:[],rowCount:1};
+ },release(){calls.push({sql:"RELEASE"});}};
+ const env={INFERENCE_FUNDING_ENABLED:"true",INFERENCE_FUNDING_RECIPIENT:recipient.address,INFERENCE_FUNDING_START_BLOCK:"99"};
+ return {calls,options:{pool:{connect:async()=>client},provider:f.provider,vault:f.vault,input:{agentId:f.agentId,txHash:f.txHash,signature:f.signature},env}};
+}
+test("credit uses configured recipient and commits receipt and account together",async()=>{
+ const f=await creditFixture();
+ f.options.input.recipient=other.address;
+ const r=await creditVerifiedFunding(f.options);
+ assert.equal(r.creditedWei,"1000");assert.equal(r.availableWei,"1000");assert.equal(r.dailyLimitWei,"0");assert.equal(r.paymentAuthorized,false);
+ const receipt=f.calls.find(x=>x.sql.startsWith("INSERT INTO nevo_engine.inference_funding"));
+ assert.equal(receipt.args[4],recipient.address.toLowerCase());
+ assert.equal(f.calls.at(-2).sql,"COMMIT");
+});
+test("duplicate deposit rolls back without adding credit",async()=>{
+ const f=await creditFixture({duplicate:true});
+ await assert.rejects(creditVerifiedFunding(f.options),/already credited/);
+ assert.ok(!f.calls.some(x=>x.sql.startsWith("UPDATE nevo_engine.inference_accounts")));
+ assert.equal(f.calls.at(-2).sql,"ROLLBACK");
+});
+test("funding disabled and preactivation deposits rejected before database access",async()=>{
+ const f=await creditFixture();f.options.env.INFERENCE_FUNDING_ENABLED="false";
+ await assert.rejects(creditVerifiedFunding(f.options),/disabled/);
+ f.options.env.INFERENCE_FUNDING_ENABLED="true";f.options.env.INFERENCE_FUNDING_START_BLOCK="101";
+ await assert.rejects(creditVerifiedFunding(f.options),/predates/);assert.equal(f.calls.length,0);
+});
+test("runtime owner mismatch and database failure both roll back",async()=>{
+ const f=await creditFixture({profileOwner:other.address});
+ await assert.rejects(creditVerifiedFunding(f.options),/Runtime owner mismatch/);
+ assert.equal(f.calls.at(-2).sql,"ROLLBACK");assert.ok(!f.calls.some(x=>x.sql.startsWith("INSERT")));
+ const g=await creditFixture({failUpdate:true});
+ await assert.rejects(creditVerifiedFunding(g.options),/Database update failed/);
+ assert.equal(g.calls.at(-2).sql,"ROLLBACK");
 });
