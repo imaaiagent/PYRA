@@ -81,4 +81,27 @@ CREATE TABLE IF NOT EXISTS nevo_engine.runtime_profiles (
 CREATE TABLE IF NOT EXISTS nevo_engine.runtime_activity (
  agent_id numeric(78,0) NOT NULL REFERENCES nevo_engine.runtime_profiles(agent_id), slot bigint NOT NULL, report jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(agent_id,slot)
 );
+-- Internal accounting only: credits must be reconciled against verified funding.
+CREATE TABLE IF NOT EXISTS nevo_engine.inference_accounts (
+ agent_id numeric(78,0) PRIMARY KEY REFERENCES nevo_engine.runtime_profiles(agent_id),
+ available_wei numeric(78,0) NOT NULL DEFAULT 0 CHECK(available_wei>=0),
+ daily_limit_wei numeric(78,0) NOT NULL DEFAULT 0 CHECK(daily_limit_wei>=0),
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS nevo_engine.inference_usage (
+ request_id uuid PRIMARY KEY,
+ agent_id numeric(78,0) NOT NULL REFERENCES nevo_engine.inference_accounts(agent_id),
+ case_slot bigint NOT NULL,
+ reserved_wei numeric(78,0) NOT NULL CHECK(reserved_wei>0),
+ actual_wei numeric(78,0) CHECK(actual_wei>=0 AND actual_wei<=reserved_wei),
+ input_tokens bigint CHECK(input_tokens>=0),
+ output_tokens bigint CHECK(output_tokens>=0),
+ state text NOT NULL DEFAULT 'reserved' CHECK(state IN ('reserved','settled','released','uncertain')),
+ budget_day date NOT NULL DEFAULT (now() AT TIME ZONE 'UTC')::date,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE(agent_id,case_slot),
+ CHECK((state='settled')=(actual_wei IS NOT NULL)),
+ CHECK(state<>'settled' OR (input_tokens IS NOT NULL AND output_tokens IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS inference_usage_daily_idx ON nevo_engine.inference_usage(agent_id,budget_day);
 COMMIT;
