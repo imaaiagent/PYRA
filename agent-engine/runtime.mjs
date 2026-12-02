@@ -1,3 +1,4 @@
+import {analyzeFundedCase} from "./brain.mjs";
 import {verifyMessage,getAddress,ZeroAddress} from "ethers";
 const VAULT="0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD";
 const uint=(v,positive=false)=>{if(typeof v!=="string"||! /^(0|[1-9][0-9]{0,77})$/.test(v)||BigInt(v)>=2n**256n||(positive&&v==="0"))throw Error("Invalid integer");return v;};
@@ -41,7 +42,7 @@ export function analyzeCaseMemory(current,previous){
   recommendation:current.status==="blocked"?"resolve_funding_or_policy":current.findings.profitableListings>0?"review_eligible_listings":"continue_observation",
   modelCalled:false,paymentAuthorized:false};
 }
-export async function runRuntimeBatch({pool,provider,vault,now=Date.now()}){
+export async function runRuntimeBatch({pool,provider,vault,now=Date.now(),env=process.env,brain=analyzeFundedCase}){
  if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
  const slot=Math.floor(now/300000);
  const {rows}=await pool.query("SELECT p.agent_id::text,p.owner,p.config FROM nevo_engine.runtime_profiles p WHERE p.config->>'enabled'='true' AND NOT EXISTS(SELECT 1 FROM nevo_engine.runtime_activity a WHERE a.agent_id=p.agent_id AND a.slot=$1) ORDER BY p.agent_id LIMIT 10",[slot]);
@@ -78,7 +79,13 @@ export async function runRuntimeBatch({pool,provider,vault,now=Date.now()}){
   chargedWei:"0",
   modelCalled:false
  };
- await pool.query("INSERT INTO nevo_engine.runtime_activity(agent_id,slot,report) VALUES($1,$2,$3::jsonb) ON CONFLICT DO NOTHING",[p.agent_id,slot,JSON.stringify(report)]);
+ // Persist the evidence first; only the worker that inserts this case may analyze it.
+ const inserted=await pool.query("INSERT INTO nevo_engine.runtime_activity(agent_id,slot,report) VALUES($1,$2,$3::jsonb) ON CONFLICT DO NOTHING",[p.agent_id,slot,JSON.stringify(report)]);
+ // Keep paid inference gated until funding and provider reconciliation are operational.
+ if(inserted.rowCount===1&&env.INFERENCE_BRAIN_ENABLED==="true"&&env.INFERENCE_FUNDING_ENABLED==="true"&&env.INFERENCE_PROVIDER_COST_READY==="true"&&report.state==="observing"&&p.config.profile==="analyst"){
+  const result=await brain({pool,agentId:p.agent_id,slot,investigation:report.investigation,env});
+  await pool.query("UPDATE nevo_engine.runtime_activity SET report=jsonb_set(report,'{investigation,inference}',$3::jsonb) WHERE agent_id=$1 AND slot=$2",[p.agent_id,slot,JSON.stringify(result)]);
+ }
  }
  return rows.length;
 }
