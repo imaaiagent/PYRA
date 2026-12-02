@@ -30,6 +30,17 @@ export function assessFunding({config,balanceWei,gasBalanceWei,gasPriceWei,opera
  else{if(gasEstimate>BigInt(config.maxGasWei))reasons.push("gas_cap_exceeded");if(BigInt(gasBalanceWei)<gasEstimate)reasons.push("gas_insufficient");}
  return {state:reasons.length?"paused":"observing",reasons,balanceWei:String(balanceWei),gasBalanceWei:String(gasBalanceWei),gasEstimateWei:gasEstimate?.toString()??null,gasUnitsAssumption:150000,gasQuoteOnly:true,computeEstimateWei:config.computeEstimateWei,paymentAuthorized:false,transactionSubsidy:false};
 }
+// Deterministic memory analysis, not a paid model or transaction executor.
+export function analyzeCaseMemory(current,previous){
+ const prior=previous.filter(x=>x&&x.findings&&Array.isArray(x.findings.blockingReasons)).slice(0,10);
+ const recurring=current.findings.blockingReasons.filter(reason=>prior.some(x=>x.findings.blockingReasons.includes(reason)));
+ const last=prior[0];
+ return {mode:"deterministic",priorCases:prior.length,previousCaseId:last?.caseId??null,
+  recurringBlockers:recurring,
+  profitableListingDelta:last&&Number.isSafeInteger(last.findings.profitableListings)?current.findings.profitableListings-last.findings.profitableListings:null,
+  recommendation:current.status==="blocked"?"resolve_funding_or_policy":current.findings.profitableListings>0?"review_eligible_listings":"continue_observation",
+  modelCalled:false,paymentAuthorized:false};
+}
 export async function runRuntimeBatch({pool,provider,vault,now=Date.now()}){
  if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
  const slot=Math.floor(now/300000);
@@ -55,6 +66,9 @@ export async function runRuntimeBatch({pool,provider,vault,now=Date.now()}){
   findings:{profitableListings:report.opportunities.filter(o=>o.profitable).length,blockingReasons:[...report.reasons]},
   executionAuthorized:false
  };
+ // Memory is scoped to the current owner and configuration epoch.
+ const {rows:memory}=await pool.query("SELECT a.report->'investigation' AS investigation FROM nevo_engine.runtime_activity a JOIN nevo_engine.runtime_profiles p ON p.agent_id=a.agent_id WHERE a.agent_id=$1 AND a.slot<$2 AND p.owner=$3 AND a.created_at>=p.updated_at AND a.report->'investigation' IS NOT NULL ORDER BY a.slot DESC LIMIT 10",[p.agent_id,slot,p.owner]);
+ report.investigation.memory=analyzeCaseMemory(report.investigation,memory.map(x=>x.investigation));
  await pool.query("INSERT INTO nevo_engine.runtime_activity(agent_id,slot,report) VALUES($1,$2,$3::jsonb) ON CONFLICT DO NOTHING",[p.agent_id,slot,JSON.stringify(report)]);
  }
  return rows.length;
