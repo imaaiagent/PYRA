@@ -46,6 +46,15 @@ export async function runRuntimeBatch({pool,provider,vault,now=Date.now()}){
  const cost=BigInt(report.gasEstimateWei??"0")+BigInt(p.config.computeEstimateWei);
  report.opportunities=listings.map(l=>({...l,estimatedNetWei:(BigInt(l.reward_wei)-cost).toString(),profitable:BigInt(l.reward_wei)-cost>=BigInt(p.config.minProfitWei),advisory:true}));
  report.block=block.number;
+ // Evidence-backed investigation record; never implies execution or payment.
+ report.investigation={
+  caseId:`agent-${p.agent_id}-slot-${slot}`,
+  directive:p.config.profile==="analyst"?"evaluate_profitable_listings":"monitor_funding_and_listings",
+  status:report.state==="observing"?"reviewed":"blocked",
+  evidence:{blockNumber:block.number,blockHash:block.hash,listingCount:listings.length},
+  findings:{profitableListings:report.opportunities.filter(o=>o.profitable).length,blockingReasons:[...report.reasons]},
+  executionAuthorized:false
+ };
  await pool.query("INSERT INTO nevo_engine.runtime_activity(agent_id,slot,report) VALUES($1,$2,$3::jsonb) ON CONFLICT DO NOTHING",[p.agent_id,slot,JSON.stringify(report)]);
  }
  return rows.length;
