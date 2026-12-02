@@ -1,0 +1,31 @@
+name: NEVOCOPS browser QA
+on:
+  workflow_dispatch:
+  push:
+    branches: [nevocops-mainnet]
+permissions:
+  contents: read
+concurrency:
+  group: nevocops-browser-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install browser QA dependencies
+        run: |
+          npm install --no-save --no-package-lock playwright@1.56.1
+          npx playwright install --with-deps chromium
+      - name: Verify deployed UI
+        run: node frontend/qa-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: browser-qa
+          path: browser-qa/
+          if-no-files-found: ignore
