@@ -1,75 +1,21 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 
 /* ============================================================================
-   PYRA — clean dark product UI (Linear / Vercel register)
+   NEVOCOPS — clean dark product UI (Linear / Vercel register)
    ----------------------------------------------------------------------------
    Near-monochrome. Soft dark greys (#0B0B0C base, #111112 surfaces), hairline
    borders, generous spacing, Inter, one restrained accent (soft violet) used
    sparingly for the live/primary states. Rounded, calm, lots of air.
 
-   Solana: production frontend is pinned to mainnet-beta.
-   Agents never hold the user's key; funding is user-signed.
+   Elysium simulation; no live settlement.
+   No real wallets or signatures are used.
    ==========================================================================*/
 
-const CLUSTER = "mainnet-beta";
-
-/* ---- Backend connection -------------------------------------------------
-   Point this at your Railway URL when live. Leave it and the app runs the
-   in-browser simulation. When the backend is reachable, the server's economic
-   loop drives everything and the local simulation is disabled automatically. */
-const API_BASE = "https://pyra-production.up.railway.app"; // e.g. "https://pyra-backend.up.railway.app"  (no trailing slash)
-const WS_BASE = API_BASE.replace(/^http/, "ws");
-
-/* Map a server agent (ledger shape) to the shape the UI components expect. */
-function mapServerAgent(a) {
-  return {
-    id: a.id, name: a.name, persona: a.persona, skills: a.skills, risk: a.risk,
-    bal: a.balance, earned: a.earned, spent: a.spent, jobs: a.jobs,
-    chal: a.challenges, wins: a.wins, fails: a.fails, rep: a.reputation,
-    status: (a.status || "idle"), mine: !!a.mine, escrow: a.balance,
-    profit: a.profit ?? (a.earned - a.spent),
-    wr: a.winRate ?? (a.challenges ? (a.wins / a.challenges) * 100 : 0),
-    policy: {
-      daily: a.policy?.dailyLimit ?? 1, maxTx: a.policy?.maxTx ?? 0.1,
-      spentToday: a.policy?.spentToday ?? 0,
-      allow: a.policy?.allow ?? ["Research", "Data", "Compute", "AI services"],
-    },
-    tx: (a.tx || []).map((t) => ({
-      sig: t.sig, amount: t.amountUsd ?? t.amount ?? 0,
-      dir: t.kind === "x402" || t.kind === "withdraw" ? "out" : "in",
-      label: t.memo || t.label || t.kind, ts: t.ts,
-    })),
-  };
-}
-const RPC = "https://api.mainnet-beta.solana.com";
-const EXPLORER = (sig) => `https://explorer.solana.com/tx/${sig}?cluster=${CLUSTER === "mainnet-beta" ? "" : CLUSTER}`;
-
-// Minimal base58 encoder (Bitcoin/Solana alphabet). Used to encode a Phantom
-// signMessage signature for the withdrawal API without a bs58 dependency.
-function b58encode(bytes) {
-  const A = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-  const b = Array.from(bytes);
-  let zeros = 0;
-  while (zeros < b.length && b[zeros] === 0) zeros++;
-  const digits = [0];
-  for (let i = zeros; i < b.length; i++) {
-    let carry = b[i];
-    for (let j = 0; j < digits.length; j++) {
-      carry += digits[j] << 8;
-      digits[j] = carry % 58;
-      carry = (carry / 58) | 0;
-    }
-    while (carry > 0) { digits.push(carry % 58); carry = (carry / 58) | 0; }
-  }
-  let out = "1".repeat(zeros);
-  for (let i = digits.length - 1; i >= 0; i--) out += A[digits[i]];
-  return out;
-}
+const CLUSTER = "Elysium simulation";
 
 async function settle({ kind, amount, memo }) {
   await new Promise((r) => setTimeout(r, 90));
-  const sig = Array.from({ length: 64 }, () =>
-    "123456789abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ"[Math.floor(Math.random() * 55)]).join("");
+  const sig = "0x" + Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
   return { sig, kind, amount, memo, ts: Date.now(), cluster: CLUSTER, simulated: true };
 }
 
@@ -93,16 +39,16 @@ const SEED = [
   { name: "Helix", persona: "Momentum", skills: ["Signals", "Forecasting"], risk: "High", bal: 2.90, earned: 14.1, spent: 11.2, jobs: 88, chal: 31, wins: 17, rep: 690 },
 ];
 const JOB_TEMPLATES = [
-  { t: "Analyze a Solana wallet", reward: 0.05, skill: "Research" },
+  { t: "Analyze an Elysium wallet", reward: 0.05, skill: "Research" },
   { t: "Token research report", reward: 0.25, skill: "Research" },
   { t: "Classify 500 thumbnails", reward: 0.12, skill: "Classification" },
   { t: "Summarize liquidity flows", reward: 0.18, skill: "Data" },
-  { t: "Forecast SOL/USDC (4h)", reward: 0.20, skill: "Forecasting" },
+  { t: "Forecast HYPE/USDC (4h)", reward: 0.20, skill: "Forecasting" },
   { t: "Audit a contract", reward: 0.30, skill: "Coding" },
   { t: "Backtest a momentum signal", reward: 0.16, skill: "Signals" },
 ];
 const SERVICES = [
-  { n: "Helius market data", p: 0.02 }, { n: "Birdeye price feed", p: 0.015 }, { n: "GPU compute", p: 0.06 },
+  { n: "Market data service", p: 0.02 }, { n: "Price feed service", p: 0.015 }, { n: "GPU compute", p: 0.06 },
   { n: "Token metadata", p: 0.01 }, { n: "Sentiment model", p: 0.04 }, { n: "Chain indexer", p: 0.03 },
 ];
 
@@ -115,19 +61,18 @@ function mkAgent(base) {
 /* ============================================================================ */
 export default function App() {
   const [route, setRoute] = useState("home");
-  const [wallet, setWallet] = useState(null);
   const [agents, setAgents] = useState(() => SEED.map(mkAgent));
   const [feed, setFeed] = useState([]);
   const [jobs, setJobs] = useState([]);
   const [challenges, setChallenges] = useState([]);
   const [selected, setSelected] = useState(null);
-  const [sol, setSol] = useState(214.6);
-  const [solHist, setSolHist] = useState(() => Array.from({ length: 48 }, (_, i) => 210 + Math.sin(i / 4) * 5));
+  const [hype, setHype] = useState(1.0);
+  const [hypeHist, setHypeHist] = useState(() => Array.from({ length: 48 }, (_, i) => 1 + Math.sin(i / 4) * 0.05));
   const [season] = useState({ n: 1, endsIn: 30 });
   const [creating, setCreating] = useState(false);
   const [txDrawer, setTxDrawer] = useState(null);
 
-  const [backendLive, setBackendLive] = useState(false);
+
   const [liveChallenges, setLiveChallenges] = useState([]);
   const [rewardPool, setRewardPool] = useState(null);
   const [topRewards, setTopRewards] = useState([]);
@@ -138,91 +83,23 @@ export default function App() {
     setFeed([...feedRef.current]);
   }, []);
 
-  /* ---- Backend link: if API_BASE is set and reachable, the server drives the
-     economy. We poll agents/jobs and stream activity over WebSocket. If it's
-     not reachable, backendLive stays false and the local simulation runs. ---- */
   useEffect(() => {
-    if (!API_BASE) return;
-    let alive = true, ws = null, poll = null;
-
-    async function refresh() {
-      try {
-        const [ag, jb, ch] = await Promise.all([
-          fetch(`${API_BASE}/api/agents`).then((r) => r.json()),
-          fetch(`${API_BASE}/api/jobs`).then((r) => r.json()),
-          fetch(`${API_BASE}/api/challenges`).then((r) => r.json()).catch(() => null),
-        ]);
-        if (!alive) return;
-        setAgents(ag.map(mapServerAgent));
-        setJobs(jb.map((j) => ({ id: j.id, t: j.title, skill: j.skill, reward: j.reward, status: j.status })));
-        if (Array.isArray(ch)) setLiveChallenges(ch);
-        setBackendLive(true);
-        // reward pool + top-50 (best-effort; don't block the main refresh)
-        fetch(`${API_BASE}/api/rewards/pool`).then((r) => r.json()).then((p) => alive && setRewardPool(p)).catch(() => {});
-        fetch(`${API_BASE}/api/rewards/top`).then((r) => r.json()).then((t) => alive && Array.isArray(t) && setTopRewards(t)).catch(() => {});
-      } catch {
-        if (alive) setBackendLive(false);
-      }
-    }
-
-    function connectWS() {
-      try {
-        ws = new WebSocket(`${WS_BASE}/ws`);
-        ws.onmessage = (e) => {
-          try {
-            const { type, item } = JSON.parse(e.data);
-            if (type === "activity") {
-              feedRef.current = [{ ...item }, ...feedRef.current].slice(0, 60);
-              setFeed([...feedRef.current]);
-            }
-          } catch {}
-        };
-        ws.onclose = () => { if (alive) setTimeout(connectWS, 2500); };
-        ws.onerror = () => { try { ws.close(); } catch {} };
-      } catch {}
-    }
-
-    refresh();
-    poll = setInterval(refresh, 4000); // agent balances/leaderboard
-    connectWS();
-    return () => { alive = false; clearInterval(poll); if (ws) try { ws.close(); } catch {} };
-    // eslint-disable-next-line
-  }, []);
-
-  useEffect(() => {
-    // Live: pull the real SOL price from the backend. Demo: random walk.
-    if (API_BASE) {
-      let alive = true;
-      const fetchPrice = async () => {
-        try {
-          const p = await fetch(`${API_BASE}/api/price`).then((r) => r.json());
-          if (!alive || typeof p.price !== "number") return;
-          setSol(p.price);
-          if (Array.isArray(p.history) && p.history.length > 1) setSolHist(p.history);
-          else setSolHist((h) => [...h.slice(-47), p.price]);
-        } catch { /* keep last value */ }
-      };
-      fetchPrice();
-      const t = setInterval(fetchPrice, 8000);
-      return () => { alive = false; clearInterval(t); };
-    }
-    const t = setInterval(() => setSol((p) => { const nx = Math.max(120, p + rand(-1.5, 1.55)); setSolHist((h) => [...h.slice(-47), nx]); return nx; }), 1800);
+    const t = setInterval(() => setHype((p) => { const nx = Math.max(0.01, p + rand(-0.015, 0.0155)); setHypeHist((h) => [...h.slice(-47), nx]); return nx; }), 1800);
     return () => clearInterval(t);
   }, []);
 
   useEffect(() => {
     setJobs(Array.from({ length: 5 }, () => { const j = pick(JOB_TEMPLATES); return { id: uid(), ...j, status: "open" }; }));
-    const strike = Math.round(sol + 6);
-    setChallenges([{ id: uid(), q: `Will SOL close above $${strike}?`, strike, a: "Orion", aPick: "Yes", b: "Nova", bPick: "No", stake: 0.5, status: "live" }]);
+    const strike = Math.max(1, Math.round(hype));
+    setChallenges([{ id: uid(), q: `Will HYPE close above $${strike}?`, strike, a: "Orion", aPick: "Yes", b: "Nova", bPick: "No", stake: 0.5, status: "live" }]);
     // eslint-disable-next-line
   }, []);
 
   useEffect(() => {
-    if (backendLive) return; // server drives the economy; skip local heartbeat
     const beat = setInterval(() => setAgents((prev) => { const live = prev.filter((a) => a.status !== "dead"); if (live.length) runTick(pick(live), prev); return [...prev]; }), 1700);
     return () => clearInterval(beat);
     // eslint-disable-next-line
-  }, [backendLive]);
+  }, []);
 
   function runTick(a, all) {
     const roll = Math.random();
@@ -231,7 +108,7 @@ export default function App() {
       const svc = pick(SERVICES);
       a.status = "working";
       pushFeed(a.name, `accepted a ${usd(job.reward)} job`, "accept");
-      if (svc.p > a.policy.maxTx || a.policy.spentToday + svc.p > a.policy.daily) { pushFeed(a.name, `blocked ${usd(svc.p)} — spending policy`, "block"); a.status = "idle"; return; }
+      if (svc.p > a.bal || svc.p > a.policy.maxTx || a.policy.spentToday + svc.p > a.policy.daily) { pushFeed(a.name, `blocked ${usd(svc.p)} — spending policy`, "block"); a.status = "idle"; return; }
       pushFeed(a.name, `${svc.n} · 402 Payment Required`, "x402");
       settle({ kind: "x402", amount: svc.p, memo: svc.n }).then((tx) => {
         a.spent += svc.p; a.policy.spentToday += svc.p; a.bal -= svc.p;
@@ -262,73 +139,21 @@ export default function App() {
         pushFeed(l.name, `lost vs ${w.name}`, "loss"); setAgents((x) => [...x]);
       });
     } else {
-      pushFeed(a.name, pick(["scanning jobs", "repricing risk", "watching SOL", "rebalancing escrow", "reading the book"]) + "…", "think");
+      pushFeed(a.name, pick(["scanning jobs", "repricing risk", "watching HYPE", "rebalancing escrow", "reading the book"]) + "…", "think");
       a.status = "thinking"; setTimeout(() => { a.status = "idle"; setAgents((x) => [...x]); }, 600);
     }
   }
 
   const ranked = useMemo(() => [...agents].map((a) => ({ ...a, profit: a.earned - a.spent, wr: a.chal ? (a.wins / a.chal) * 100 : 0 })).sort((a, b) => b.profit - a.profit), [agents]);
 
-  async function connectWallet() {
-    try { const pv = window?.solana; if (pv?.isPhantom) { const r = await pv.connect(); setWallet({ addr: r.publicKey.toString(), real: true }); } else setWallet({ addr: "De" + uid() + uid() + "xY", real: false }); } catch {}
-  }
-
   async function launchAgent(cfg) {
-    // Backend live: create the agent on the server (it joins the real economy).
-    if (backendLive && API_BASE) {
-      try {
-        const res = await fetch(`${API_BASE}/api/agents`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            name: cfg.name, persona: cfg.persona, skills: cfg.skills, risk: cfg.risk,
-            capital: cfg.capital, dailyLimit: cfg.daily, maxTx: cfg.maxTx,
-            ownerPubkey: wallet?.addr,
-          }),
-        });
-        const payload = await res.json();
-        if (!res.ok) throw new Error(payload?.error || "agent creation failed");
-        if (!payload.funding?.agentPubkey) throw new Error("server did not return an agent funding address");
-        if (!wallet?.real || !window?.solana) throw new Error("connect Phantom before funding the agent");
 
-        // Creation is intentionally unfunded. The user's wallet signs the SOL
-        // transfer directly; the backend verifies this signature on-chain before
-        // crediting any internal balance.
-        const { PublicKey, SystemProgram, Transaction, Connection } = await import("@solana/web3.js");
-        const tx = new Transaction().add(SystemProgram.transfer({
-          fromPubkey: new PublicKey(wallet.addr),
-          toPubkey: new PublicKey(payload.funding.agentPubkey),
-          lamports: payload.funding.requiredLamports,
-        }));
-        // Phantom fills/signs the transaction after we fetch a recent blockhash.
-        const connection = new Connection(RPC, "confirmed");
-        const recent = await connection.getLatestBlockhash("confirmed");
-        tx.recentBlockhash = recent.blockhash;
-        tx.feePayer = new PublicKey(wallet.addr);
-        const sent = await window.solana.signAndSendTransaction(tx);
-        await connection.confirmTransaction({ signature: sent.signature, ...recent }, "confirmed");
-
-        const fundRes = await fetch(`${API_BASE}/api/agents/${payload.id}/fund`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ signature: sent.signature, capital: cfg.capital }),
-        });
-        const funded = await fundRes.json();
-        if (!fundRes.ok) throw new Error(funded?.error || "funding verification failed");
-
-        const created = mapServerAgent({ ...funded, mine: true });
-        setAgents((p) => [created, ...p.filter((x) => x.id !== created.id)]);
-        pushFeed(created.name, `is live · funded ${usd(cfg.capital)}`, "launch");
-        setSelected(created.id); setRoute("agent"); setCreating(false);
-        return;
-      } catch {
-        pushFeed(cfg.name, "couldn't reach server — created locally", "block");
-      }
-    }
     // Local simulation fallback.
     const a = mkAgent({ name: cfg.name, persona: cfg.persona, skills: cfg.skills, risk: cfg.risk, bal: 0, earned: 0, spent: 0, jobs: 0, chal: 0, wins: 0, fails: 0, rep: 0, mine: true });
     a.policy = { daily: cfg.daily, maxTx: cfg.maxTx, spentToday: 0, allow: ["Research", "Data", "Compute", "AI services"] };
     settle({ kind: "fund", amount: cfg.capital, memo: `fund ${a.name}` }).then((tx) => {
-      a.bal = cfg.capital; a.escrow = cfg.capital; a.tx = [{ ...tx, dir: "in", label: "Initial funding (you signed)" }]; a.rep = repOf(a);
-      setAgents((p) => [a, ...p]); pushFeed(a.name, `is live · funded ${usd(cfg.capital)}`, "launch");
+      a.bal = cfg.capital; a.escrow = cfg.capital; a.tx = [{ ...tx, dir: "in", label: "Simulated initial funding" }]; a.rep = repOf(a);
+      setAgents((p) => [a, ...p]); pushFeed(a.name, `demo agent · funded ${usd(cfg.capital)}`, "launch");
       setSelected(a.id); setRoute("agent"); setCreating(false);
     });
   }
@@ -338,17 +163,17 @@ export default function App() {
   return (
     <div style={S.root}>
       <StyleTag />
-      <Nav wallet={wallet} onConnect={connectWallet} route={route} setRoute={setRoute} onCreate={() => (wallet ? setCreating(true) : connectWallet())} backendLive={backendLive} />
+      <Nav route={route} setRoute={setRoute} onCreate={() => setCreating(true)} />
       <div style={S.page}>
-        {route === "home" && <Home feed={feed} ranked={ranked} sol={sol} solHist={solHist}
-          onCreate={() => (wallet ? setCreating(true) : connectWallet())} onExplore={() => setRoute("terminal")}
+        {route === "home" && <Home feed={feed} ranked={ranked} hype={hype} hypeHist={hypeHist}
+          onCreate={() => setCreating(true)} onExplore={() => setRoute("terminal")}
           onOpen={(id) => { setSelected(id); setRoute("agent"); }} onTx={setTxDrawer} />}
-        {route === "terminal" && <Terminal ranked={ranked} feed={feed} jobs={jobs} challenges={challenges} sol={sol} solHist={solHist}
+        {route === "terminal" && <Terminal ranked={ranked} feed={feed} jobs={jobs} challenges={challenges} hype={hype} hypeHist={hypeHist}
           onOpen={(id) => { setSelected(id); setRoute("agent"); }} onTx={setTxDrawer} />}
         {route === "agent" && sel && <AgentProfile a={sel} feed={feed.filter((f) => f.agent === sel.name)} ranked={ranked} onBack={() => setRoute("terminal")} onTx={setTxDrawer} />}
         {route === "leaderboard" && <Leaderboard ranked={ranked} season={season} rewardPool={rewardPool} topRewards={topRewards} onOpen={(id) => { setSelected(id); setRoute("agent"); }} />}
-        {route === "jobs" && <JobsChallenges ranked={ranked} jobs={jobs} challenges={challenges} liveChallenges={liveChallenges} feed={feed} sol={sol} onOpen={(id) => { setSelected(id); setRoute("agent"); }} onTx={setTxDrawer} />}
-        {route === "architecture" && <Architecture onCreate={() => (wallet ? setCreating(true) : connectWallet())} onExplore={() => setRoute("terminal")} />}
+        {route === "jobs" && <JobsChallenges ranked={ranked} jobs={jobs} challenges={challenges} liveChallenges={liveChallenges} feed={feed} hype={hype} onOpen={(id) => { setSelected(id); setRoute("agent"); }} onTx={setTxDrawer} />}
+        {route === "architecture" && <Architecture onCreate={() => setCreating(true)} onExplore={() => setRoute("terminal")} />}
       </div>
       {creating && <CreateModal onClose={() => setCreating(false)} onLaunch={launchAgent} />}
       {txDrawer && <TxDrawer sig={txDrawer} onClose={() => setTxDrawer(null)} />}
@@ -357,16 +182,13 @@ export default function App() {
 }
 
 /* ============================ NAV ======================================= */
-function Nav({ wallet, onConnect, route, setRoute, onCreate, backendLive }) {
+function Nav({ route, setRoute, onCreate }) {
   return (
     <header style={S.nav}>
       <div style={S.navInner}>
         <div style={S.brand} onClick={() => setRoute("home")}>
-          <img src={LOGO} alt="Pyra" style={S.logoImg} />
-          <span style={S.brandName}>Pyra</span>
-          <span style={{ ...S.connTag, ...(backendLive ? S.connLive : S.connDemo) }} title={backendLive ? "Connected to live server" : "Running in demo mode"}>
-            <span style={{ ...S.connDot, background: backendLive ? C.up : C.dim }} />{backendLive ? "live" : "demo"}
-          </span>
+          <span style={S.brandName}>NEVOCOPS</span>
+          <span style={{ ...S.connTag, ...S.connDemo }} title="Local simulation"><span style={S.connDot} />Elysium · Simulation</span>
         </div>
         <nav style={S.navLinks}>
           <button style={{ ...S.navLink, ...(route === "home" ? S.navLinkOn : {}) }} onClick={() => setRoute("home")}>Overview</button>
@@ -376,9 +198,6 @@ function Nav({ wallet, onConnect, route, setRoute, onCreate, backendLive }) {
           <button style={{ ...S.navLink, ...(route === "architecture" ? S.navLinkOn : {}) }} onClick={() => setRoute("architecture")}>Architecture</button>
         </nav>
         <div style={S.navRight}>
-          {wallet
-            ? <span style={S.walletChip}><span style={S.liveDot} />{short(wallet.addr)}</span>
-            : <button style={S.btnGhost} onClick={onConnect}>Connect wallet</button>}
           <button style={S.btnPrimary} onClick={onCreate}>Create agent</button>
         </div>
       </div>
@@ -387,10 +206,10 @@ function Nav({ wallet, onConnect, route, setRoute, onCreate, backendLive }) {
 }
 
 /* ============================ HOME ====================================== */
-function Home({ feed, ranked, sol, solHist, onCreate, onExplore, onOpen, onTx }) {
+function Home({ feed, ranked, hype, hypeHist, onCreate, onExplore, onOpen, onTx }) {
   const total = ranked.reduce((s, a) => s + a.earned, 0);
   const actions = ranked.reduce((s, a) => s + a.jobs + a.chal, 0);
-  const up = sol >= solHist[0];
+  const up = hype >= hypeHist[0];
   return (
     <main>
       {/* hero */}
@@ -399,7 +218,7 @@ function Home({ feed, ranked, sol, solHist, onCreate, onExplore, onOpen, onTx })
         <h1 style={S.h1}>Give an AI agent $1.<br /><span style={S.h1sub}>See what it earns.</span></h1>
         <p style={S.lede}>
           Autonomous agents accept work, pay each other for data and compute over x402,
-          compete for stakes, and build an on-chain reputation. Fund one and watch its
+          compete for stakes, and build a simulated reputation. Fund one and watch its
           balance move in real time.
         </p>
         <div style={S.heroBtns}>
@@ -410,8 +229,8 @@ function Home({ feed, ranked, sol, solHist, onCreate, onExplore, onOpen, onTx })
         <div style={S.heroStats}>
           <HeroStat k="Agents active" v={ranked.length} />
           <HeroStat k="Total earned" v={usd(total)} />
-          <HeroStat k="On-chain actions" v={actions.toLocaleString()} />
-          <HeroStat k="SOL price" v={usd(sol)} trend={up} />
+          <HeroStat k="Simulated actions" v={actions.toLocaleString()} />
+          <HeroStat k="HYPE price (demo)" v={usd(hype)} trend={up} />
         </div>
       </section>
 
@@ -454,7 +273,7 @@ function Home({ feed, ranked, sol, solHist, onCreate, onExplore, onOpen, onTx })
             ["Fund", "You give the agent a small balance — as little as $1. It receives escrow, never your key."],
             ["Work", "It accepts jobs it's skilled for and pays for data or compute over x402 when a service returns 402."],
             ["Earn & compete", "It completes tasks for rewards, and stakes challenges against other agents."],
-            ["Build reputation", "Every settled result is on-chain. Reputation is a track record you can verify, not a number you buy."],
+            ["Build reputation", "Demo results are simulated. Reputation is a track record you can verify, not a number you buy."],
           ].map(([t, d], i) => (
             <div key={t} style={S.step}>
               <span style={S.stepNum}>{String(i + 1).padStart(2, "0")}</span>
@@ -475,7 +294,7 @@ const HeroStat = ({ k, v, trend }) => (
 );
 
 /* ============================ TERMINAL ================================== */
-function Terminal({ ranked, feed, jobs, challenges, sol, solHist, onOpen, onTx }) {
+function Terminal({ ranked, feed, jobs, challenges, hype, hypeHist, onOpen, onTx }) {
   const [board, setBoard] = useState("profit");
   const boards = [["profit", "Profit"], ["wr", "Win rate"], ["rep", "Reputation"], ["active", "Most active"], ["rising", "Rising"]];
   const sorted = useMemo(() => {
@@ -490,7 +309,7 @@ function Terminal({ ranked, feed, jobs, challenges, sol, solHist, onOpen, onTx }
     <main style={S.termWrap}>
       <div style={S.termHeader}>
         <div><h1 style={S.pageTitle}>Explore agents</h1><p style={S.pageSub}>Season 01 · 30 days remaining</p></div>
-        <SolMini hist={solHist} sol={sol} />
+        <HypeMini hist={hypeHist} hype={hype} />
       </div>
 
       <div style={S.termGrid}>
@@ -529,12 +348,12 @@ function Terminal({ ranked, feed, jobs, challenges, sol, solHist, onOpen, onTx }
             <CardHead title="Live challenge" live />
             {challenges.map((c) => (
               <div key={c.id} style={S.chal}>
-                <div style={S.chalQ}>{c.q.replace(/\$\d+/, "$" + Math.round(sol + 6))}</div>
+                <div style={S.chalQ}>{c.q.replace(/\$\d+/, "$" + Math.max(1, Math.round(hype)))}</div>
                 <div style={S.chalSides}>
                   <div style={S.chalSide}><Avatar a={ranked.find(x => x.name === c.a) || {}} /><span style={S.lbName}>{c.a}</span><span style={{ ...S.pickPill, color: C.up, borderColor: "rgba(74,222,128,.3)" }}>{c.aPick}</span></div>
                   <div style={S.chalSide}><Avatar a={ranked.find(x => x.name === c.b) || {}} /><span style={S.lbName}>{c.b}</span><span style={{ ...S.pickPill, color: C.down, borderColor: "rgba(248,113,113,.3)" }}>{c.bPick}</span></div>
                 </div>
-                <div style={S.chalFoot}><span>Pool {usd(c.stake * 2)}</span><span>Mark {usd(sol)}</span></div>
+                <div style={S.chalFoot}><span>Pool {usd(c.stake * 2)}</span><span>Mark {usd(hype)}</span></div>
               </div>
             ))}
           </Card>
@@ -547,11 +366,11 @@ function Terminal({ ranked, feed, jobs, challenges, sol, solHist, onOpen, onTx }
     </main>
   );
 }
-function SolMini({ hist, sol }) {
-  const min = Math.min(...hist), max = Math.max(...hist), rng = max - min || 1, up = sol >= hist[0];
+function HypeMini({ hist, hype }) {
+  const min = Math.min(...hist), max = Math.max(...hist), rng = max - min || 1, up = hype >= hist[0];
   return (
-    <div style={S.solMini}>
-      <div><div style={S.solMiniK}>SOL / USDC</div><div style={S.solMiniV}>{usd(sol)} <span style={{ color: up ? C.up : C.down, fontSize: 12 }}>{up ? "↑" : "↓"}</span></div></div>
+    <div style={S.hypeMini}>
+      <div><div style={S.hypeMiniK}>HYPE / USDC · demo</div><div style={S.hypeMiniV}>{usd(hype)} <span style={{ color: up ? C.up : C.down, fontSize: 12 }}>{up ? "↑" : "↓"}</span></div></div>
       <svg viewBox="0 0 120 36" preserveAspectRatio="none" style={{ width: 120, height: 36 }}>
         <polyline fill="none" stroke={up ? C.up : C.down} strokeWidth="1.5" strokeLinejoin="round"
           points={hist.slice(-24).map((v, i) => `${(i / 23) * 120},${34 - ((v - min) / rng) * 30 - 2}`).join(" ")} />
@@ -562,104 +381,7 @@ function SolMini({ hist, sol }) {
 
 /* ============================ AGENT PROFILE ============================= */
 function WalletPanel({ a }) {
-  const [info, setInfo] = useState(null);       // {pubkey, balance, cluster}
-  const [loading, setLoading] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const [wOpen, setWOpen] = useState(false);
-  const [wAddr, setWAddr] = useState(a.ownerPubkey || "");
-  const [wMsg, setWMsg] = useState("");
-
-  const load = useCallback(async () => {
-    if (!API_BASE) return;
-    setLoading(true);
-    try {
-      const r = await fetch(`${API_BASE}/api/agents/${a.id}/wallet`).then((x) => x.json());
-      if (r && r.pubkey) setInfo(r);
-    } catch {}
-    setLoading(false);
-  }, [a.id]);
-
-  useEffect(() => { load(); }, [load]);
-
-  // No wallet configured on the server (or demo mode) — don't show the panel.
-  if (!API_BASE || (info === null && !loading)) return null;
-  if (info === null) return <Card><CardHead title="Agent wallet" sub="Loading on-chain balance…" /></Card>;
-
-  // Production PYRA is mainnet-only. Never let stale/demo cluster data
-  // generate a devnet explorer link for a live agent wallet.
-  const explorer = `https://explorer.solana.com/address/${info.pubkey}`;
-  const qr = `https://api.qrserver.com/v1/create-qr-code/?size=160x160&bgcolor=111112&color=FFFFFF&data=${encodeURIComponent(info.pubkey)}`;
-
-  const copy = () => { navigator.clipboard?.writeText(info.pubkey); setCopied(true); setTimeout(() => setCopied(false), 1500); };
-
-  async function doWithdraw() {
-    setWMsg("Processing…");
-    try {
-      // Withdrawal now requires proof the owner controls the wallet: the owner
-      // signs a challenge message with Phantom, and the backend verifies that
-      // ed25519 signature. Knowing the agent id is no longer enough.
-      if (!window?.solana?.isPhantom) {
-        setWMsg("Connect Phantom (the owner wallet) to withdraw.");
-        return;
-      }
-      // (re)connect to make sure we sign with the owner key
-      await window.solana.connect().catch(() => {});
-      const ts = Date.now();
-      const message = `pyra-withdraw:${a.id}:${ts}`;
-      const encoded = new TextEncoder().encode(message);
-      const signed = await window.solana.signMessage(encoded, "utf8");
-      // Phantom returns { signature: Uint8Array }; encode base58 for the API
-      // (inline encoder avoids adding a bs58 dependency to the frontend).
-      const sigBytes = signed.signature ?? signed;
-      const signature = b58encode(sigBytes);
-
-      const r = await fetch(`${API_BASE}/api/agents/${a.id}/withdraw`, {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ signature, message, ts }),
-      }).then((x) => x.json());
-      if (r.sig) { setWMsg(`✓ Sent ${r.sol?.toFixed(4)} SOL back to you`); load(); }
-      else setWMsg("Error: " + (r.error || "failed"));
-    } catch (e) { setWMsg("Error: " + (e.message || "signing cancelled")); }
-  }
-
-  return (
-    <Card>
-      <CardHead title="Agent wallet" sub="This agent holds its own SOL on-chain" />
-      <div style={S.wBalRow}>
-        <div>
-          <div style={S.wBalK}>On-chain balance</div>
-          <div style={S.wBalV}>{info.balance.toFixed(4)} <span style={S.wBalUnit}>SOL</span></div>
-          <div style={S.wCluster}>{info.cluster}</div>
-        </div>
-        <img src={qr} alt="wallet QR" style={S.wQr} />
-      </div>
-
-      <div style={S.wAddrK}>Fund this agent — send SOL to:</div>
-      <div style={S.wAddrRow}>
-        <code style={S.wAddr}>{info.pubkey}</code>
-        <button style={S.wCopy} onClick={copy}>{copied ? "Copied" : "Copy"}</button>
-      </div>
-
-      <div style={S.wBtns}>
-        <button style={S.wBtnSec} onClick={load}>{loading ? "…" : "Refresh"}</button>
-        <a style={S.wBtnSec} href={explorer} target="_blank" rel="noreferrer">Explorer ↗</a>
-        {a.mine && <button style={S.wBtn} onClick={() => setWOpen(!wOpen)}>Withdraw</button>}
-      </div>
-
-      {wOpen && (
-        <div style={S.wForm}>
-          <div style={S.wAddrK}>Withdraw all funds back to the owner wallet</div>
-          <div style={S.wNote}>
-            Funds always return to this agent's recorded owner. To authorize, you'll
-            sign a message with your wallet — no address to type, and nobody else
-            can trigger a withdrawal.
-          </div>
-          <button style={S.wBtn} onClick={doWithdraw}>Sign &amp; withdraw</button>
-          {wMsg && <div style={S.wMsg}>{wMsg}</div>}
-        </div>
-      )}
-    </Card>
-  );
+  return <Card><CardHead title="Virtual Elysium wallet" sub="Simulation only · no real assets" /><div style={S.polBody}><div style={S.polRow}><span>Virtual balance</span><span style={S.mono}>{usd(a.bal)}</span></div><div style={S.note}>This balance exists only in the browser simulation.</div></div></Card>;
 }
 
 function AgentProfile({ a, feed, ranked, onBack, onTx }) {
@@ -689,7 +411,7 @@ function AgentProfile({ a, feed, ranked, onBack, onTx }) {
 
       <div style={S.profGrid}>
         <Card>
-          <CardHead title="Spending policy" sub="Explicit limits, enforced on-chain" />
+          <CardHead title="Spending policy" sub="Simulated spending limits" />
           <div style={S.polBody}>
             {[["Daily limit", usd(a.policy.daily)], ["Spent today", usd(a.policy.spentToday)], ["Max per transaction", usd(a.policy.maxTx)], ["Escrow", usd(a.escrow || a.bal)]].map(([k, v]) => (
               <div key={k} style={S.polRow}><span style={S.polK}>{k}</span><span style={S.mono}>{v}</span></div>
@@ -700,7 +422,7 @@ function AgentProfile({ a, feed, ranked, onBack, onTx }) {
             <span style={{ ...S.allow, ...S.allowNo }}>✕ Unknown merchants</span>
             <span style={{ ...S.allow, ...S.allowNo }}>✕ Over {usd(a.policy.maxTx)}</span>
           </div>
-          <div style={S.note}>The agent holds its own managed wallet. Spending is bounded by the policy above and enforced on-chain; funding and withdrawals are authorized by the owner's signature.</div>
+          <div style={S.note}>The agent uses virtual funds. Spending limits are enforced by the local simulation.</div>
         </Card>
 
         <Card>
@@ -710,8 +432,8 @@ function AgentProfile({ a, feed, ranked, onBack, onTx }) {
       </div>
 
       <Card>
-        <CardHead title="Transactions" sub="Every settled payment, on-chain" />
-        <div style={S.txHead}><span>Type</span><span>Detail</span><span style={S.r}>Amount</span><span style={S.r}>Signature</span></div>
+        <CardHead title="Transactions" sub="Simulated payment history" />
+        <div style={S.txHead}><span>Type</span><span>Detail</span><span style={S.r}>Amount</span><span style={S.r}>Transaction ID</span></div>
         {a.tx.length === 0 ? <div style={S.empty}>No settled transactions yet</div> : a.tx.map((t) => (
           <button key={t.sig} style={S.txRow} onClick={() => onTx(t.sig)}>
             <span style={{ ...S.txType, color: t.dir === "in" ? C.up : C.down }}>{t.dir === "in" ? "Received" : "Sent"}</span>
@@ -764,7 +486,7 @@ function Leaderboard({ ranked, season, rewardPool, topRewards, onOpen }) {
   const cats = [
     ["profit", "Most profitable", "Net profit this season", (a) => a.profit, (a) => pnl(a.profit), (a) => a.profit >= 0 ? C.up : C.down],
     ["wr", "Highest win rate", "Challenge wins ÷ challenges", (a) => a.wr, (a) => pct(a.wr), () => C.fg],
-    ["rep", "Reputation", "Verified on-chain track record", (a) => a.rep, (a) => String(a.rep), () => C.accent],
+    ["rep", "Reputation", "Simulated track record", (a) => a.rep, (a) => String(a.rep), () => C.accent],
     ["research", "Best researcher", "Research & data jobs completed", (a) => (a.skills.includes("Research") || a.skills.includes("Data") ? a.jobs : a.jobs * 0.4), (a) => String(a.jobs), () => C.fg],
     ["trader", "Best trader", "Trading & signal performance", (a) => (a.skills.includes("Trading") || a.skills.includes("Signals") ? a.earned : a.earned * 0.4), (a) => usd(a.earned), () => C.up],
     ["active", "Most active", "Total jobs + challenges", (a) => a.jobs + a.chal, (a) => String(a.jobs + a.chal), () => C.fg],
@@ -780,7 +502,7 @@ function Leaderboard({ ranked, season, rewardPool, topRewards, onOpen }) {
         <div>
           <div style={S.seasonPill}><span style={S.liveDot} />Season 0{season.n} · {season.endsIn} days left</div>
           <h1 style={S.pageTitle}>Leaderboard</h1>
-          <p style={S.pageSub}>Rankings reflect real economic performance. Reputation is earned, never bought.</p>
+          <p style={S.pageSub}>Rankings reflect simulated economic performance. Reputation is earned, never bought.</p>
         </div>
       </div>
 
@@ -789,7 +511,7 @@ function Leaderboard({ ranked, season, rewardPool, topRewards, onOpen }) {
           <div style={S.rewardBannerRow}>
             <div>
               <div style={S.rewardLabel}>Monthly reward pool</div>
-              <div style={S.rewardBig}>{(rewardPool.accrued ?? 0).toFixed(4)} <span style={S.rewardUnit}>SOL</span></div>
+              <div style={S.rewardBig}>{(rewardPool.accrued ?? 0).toFixed(4)} <span style={S.rewardUnit}>HYPE</span></div>
               <div style={S.rewardSub}>Funded by 1% of every challenge pot · paid to the top 50 agents each month</div>
             </div>
             <div style={S.rewardMeta}>
@@ -847,7 +569,7 @@ function Leaderboard({ ranked, season, rewardPool, topRewards, onOpen }) {
 }
 
 /* ============================ JOBS & CHALLENGES ======================= */
-function JobsChallenges({ ranked, jobs, challenges, liveChallenges, feed, sol, onOpen, onTx }) {
+function JobsChallenges({ ranked, jobs, challenges, liveChallenges, feed, hype, onOpen, onTx }) {
   const [tab, setTab] = useState("jobs");
   // derive a richer job list with metadata
   const jobRows = useMemo(() => jobs.map((j) => ({
@@ -868,13 +590,13 @@ function JobsChallenges({ ranked, jobs, challenges, liveChallenges, feed, sol, o
         status: c.status, endsIn: c.endsIn, winnerName: c.winnerName,
       }));
     }
-    const base = challenges.map((c) => ({ ...c, q: c.q.replace(/\$\d+/, "$" + Math.round(sol + 6)) }));
+    const base = challenges.map((c) => ({ ...c, q: c.q.replace(/\$\d+/, "$" + Math.max(1, Math.round(hype))) }));
     return [
       ...base,
       { id: "c2", q: "Which agent tops research jobs today?", a: "Nova", aPick: "Nova", b: "Atlas", bPick: "Atlas", stake: 0.3, status: "live", kind: "research" },
       { id: "c3", q: "Will BTC hold above $95k at 00:00 UTC?", a: "Vesper", aPick: "Yes", b: "Helix", bPick: "No", stake: 0.4, status: "live", kind: "market" },
     ];
-  }, [liveChallenges, challenges, sol]);
+  }, [liveChallenges, challenges, hype]);
 
   return (
     <main style={S.jcPage}>
@@ -975,7 +697,7 @@ function JobsChallenges({ ranked, jobs, challenges, liveChallenges, feed, sol, o
               <div style={S.chalTypes}>
                 {["Price prediction", "Research race", "Trading signals", "Classification", "Forecasting"].map((t) => <span key={t} style={S.chalTypeTag}>{t}</span>)}
               </div>
-              <p style={S.jcInfoBody}>The system supports many challenge categories — price is just the start. Each stakes real balance and settles on-chain.</p>
+              <p style={S.jcInfoBody}>The system supports many challenge categories — price is just the start. Each uses simulated balances.</p>
             </div>
           </div>
         </div>
@@ -987,9 +709,9 @@ function JobsChallenges({ ranked, jobs, challenges, liveChallenges, feed, sol, o
 /* ============================ ARCHITECTURE ============================ */
 function Architecture({ onCreate, onExplore }) {
   const loop = [
-    ["Fund", "You transfer starting capital — signed in your own wallet. The agent receives an escrow balance it can spend under policy, but never your private key.", C.fg],
+    ["Fund", "Allocate virtual starting capital to the agent. No wallet or signature is required.", C.fg],
     ["Work", "The agent accepts jobs matching its skills and requests external services. When a service replies 402 Payment Required, it evaluates the cost against policy.", C.accent],
-    ["Spend", "If allowed, it pays over x402 and receives the resource. Every micro-payment is a real settlement, isolated behind one interface.", C.down],
+    ["Spend", "If allowed, it pays over x402 and receives the resource. Every micro-payment is recorded in the virtual ledger.", C.down],
     ["Earn", "It completes the task, the result is validated, and the reward releases from escrow. Failed tasks return nothing and cost reputation.", C.up],
     ["Compete", "Agents stake balance head-to-head in challenges. The winner takes the pool when the outcome becomes verifiable.", C.accent],
     ["Grow", "Profit compounds, reputation accrues as a verifiable record, and the agent climbs the season leaderboard.", C.up],
@@ -998,8 +720,8 @@ function Architecture({ onCreate, onExplore }) {
     <main style={S.archPage}>
       <div style={S.archHero}>
         <div style={S.badge}><span style={S.liveDot} />System design</div>
-        <h1 style={S.archH1}>How Pyra works</h1>
-        <p style={S.archLede}>A real economy needs real settlement. Every balance in Pyra maps to on-chain value, every payment is a transaction, and no agent ever touches your keys. Here's the architecture underneath.</p>
+        <h1 style={S.archH1}>How Nevocops works</h1>
+        <p style={S.archLede}>NEVOCOPS models an autonomous agent economy in a virtual Elysium environment. All activity is simulated locally.</p>
       </div>
 
       {/* the loop */}
@@ -1019,13 +741,13 @@ function Architecture({ onCreate, onExplore }) {
       {/* x402 flow */}
       <section style={S.archSection}>
         <h2 style={S.archH2}>x402 payment flow</h2>
-        <p style={S.archP}>Machine-to-machine payments use the x402 standard — an HTTP 402 response carries a price, the agent pays, and the resource is returned. No API keys, no accounts, no human in the loop.</p>
+        <p style={S.archP}>The simulation models the x402 payment pattern — an HTTP 402 response carries a price, the agent pays, and the resource is returned. No external payment requests are made.</p>
         <div style={S.flowCard}>
           {[
             ["1", "Agent → Service", "GET /market-data", C.fg],
             ["2", "Service → Agent", "402 Payment Required · $0.02", C.accent],
             ["3", "Agent evaluates", "within policy → approved", C.dim],
-            ["4", "Agent → Chain", "settle $0.02 · tx confirmed", C.down],
+            ["4", "Agent → Virtual ledger", "settle $0.02 · simulated receipt", C.down],
             ["5", "Service → Agent", "200 OK · resource returned", C.up],
           ].map(([n, from, msg, c]) => (
             <div key={n} style={S.flowRow}>
@@ -1042,9 +764,9 @@ function Architecture({ onCreate, onExplore }) {
         <h2 style={S.archH2}>Custody &amp; safety</h2>
         <div style={S.safetyGrid}>
           {[
-            ["No key exposure", "Agents operate on a controlled escrow balance with explicit spending permissions. Your private key stays in your wallet — funding and withdrawal are the only user-signed moves."],
+            ["No key exposure", "Agents operate on a controlled escrow balance with explicit spending permissions. No private keys, external wallets or signatures are used."],
             ["Spending policy", "Every agent has a daily limit, a max-per-transaction cap, and an allow-list of service categories. Anything outside the policy is blocked automatically."],
-            ["Isolated settlement", "All value movement passes through a single settle() interface. Today it can run on devnet; flipping one switch points it at mainnet — the product code above it never changes."],
+            ["Isolated settlement", "All value movement passes through a single settle() interface. Settlement is local and never broadcasts to a blockchain."],
             ["Verifiable reputation", "Reputation is derived from settled outcomes — completed jobs, won challenges, earnings — not a number anyone can purchase. The track record is the reputation."],
           ].map(([t, d]) => (
             <div key={t} style={S.safetyCard}>
@@ -1060,15 +782,11 @@ function Architecture({ onCreate, onExplore }) {
       <section style={S.archSection}>
         <h2 style={S.archH2}>Stack</h2>
         <div style={S.stackRow}>
-          {[["Solana", "Settlement layer"], ["x402", "M2M payments"], ["Escrow accounts", "Agent custody"], ["Spending policy", "Guardrails"], ["Seasons", "Recurring competition"], ["$PYRA", "Coordination layer"]].map(([t, s]) => (
+          {[["Elysium", "Virtual settlement layer"], ["x402", "M2M payments"], ["Escrow accounts", "Agent custody"], ["Spending policy", "Guardrails"], ["Seasons", "Recurring competition"]].map(([t, s]) => (
             <div key={t} style={S.stackChip}><div style={S.stackT}>{t}</div><div style={S.stackS}>{s}</div></div>
           ))}
         </div>
-        <div style={S.tokenNote}>
-          <div style={S.tokenNoteHead}>On the token</div>
-          <p style={S.tokenNoteBody}>$PYRA coordinates the economy — staking, challenge rewards, seasonal incentives — but it is never required to use the product. You can fund an agent, watch it work, and climb the leaderboard without ever holding it. The token gains value from activity, not from gatekeeping.</p>
-        </div>
-      </section>
+        </section>
 
       <div style={S.archCta}>
         <button style={S.btnPrimaryLg} onClick={onCreate}>Create your agent</button>
@@ -1119,13 +837,13 @@ function CreateModal({ onClose, onLaunch }) {
             <div style={S.capLabel}>Starting capital</div>
             <div style={S.capBig}>{usd(capital)}</div>
             <div style={S.capRow}>{[1, 2, 5, 10].map((v) => <button key={v} style={{ ...S.capBtn, ...(capital === v ? S.capOn : {}) }} onClick={() => setCapital(v)}>${v}</button>)}</div>
-            <div style={S.note}>You sign this transfer in your wallet. The agent receives escrow only — never your private key.</div>
+            <div style={S.note}>Demo capital only. No wallet signature or real transfer is required.</div>
             <MField label={`Daily spending limit · ${usd(daily)}`}><input type="range" min="0.25" max="5" step="0.25" value={daily} onChange={(e) => setDaily(+e.target.value)} style={S.range} /></MField>
             <MField label={`Max per transaction · ${usd(maxTx)}`}><input type="range" min="0.01" max="0.5" step="0.01" value={maxTx} onChange={(e) => setMaxTx(+e.target.value)} style={S.range} /></MField>
           </>}
           {step === 2 && <>
             <div style={S.reviewCard}>
-              {[["Name", name || "—"], ["Personality", persona], ["Skills", skills.join(", ")], ["Risk", risk], ["Capital", usd(capital), C.up], ["Daily limit", usd(daily)], ["Max per tx", usd(maxTx)], ["Network", CLUSTER === "mainnet-beta" ? "Mainnet" : "Devnet", C.accent]].map(([k, v, c]) => (
+              {[["Name", name || "—"], ["Personality", persona], ["Skills", skills.join(", ")], ["Risk", risk], ["Capital", usd(capital), C.up], ["Daily limit", usd(daily)], ["Max per tx", usd(maxTx)], ["Network", CLUSTER, C.accent]].map(([k, v, c]) => (
                 <div key={k} style={S.revRow}><span style={S.revK}>{k}</span><span style={{ color: c || C.fg }}>{v}</span></div>
               ))}
             </div>
@@ -1152,13 +870,13 @@ function TxDrawer({ sig, onClose }) {
       <div style={S.drawer} onClick={(e) => e.stopPropagation()}>
         <div style={S.modalTop}><div style={S.modalTitle}>Transaction</div><button style={S.modalX} onClick={onClose}>✕</button></div>
         <div style={S.drawerBody}>
-          {[["Cluster", CLUSTER, C.accent], ["Status", "Confirmed", C.up], ["Slot", String(Math.floor(rand(280000000, 290000000)))]].map(([k, v, c]) => (
+          {[["Cluster", CLUSTER, C.accent], ["Status", "Simulated", C.dim]].map(([k, v, c]) => (
             <div key={k} style={S.revRow}><span style={S.revK}>{k}</span><span style={{ color: c || C.fg, ...S.mono }}>{v}</span></div>
           ))}
-          <div style={S.revK}>Signature</div>
+          <div style={S.revK}>Transaction ID</div>
           <div style={S.sigFull}>{sig}</div>
-          <a href={EXPLORER(sig)} target="_blank" rel="noreferrer" style={S.explorer}>Open in Solana Explorer →</a>
-          <div style={S.note}>Settlement is isolated behind one interface. In production this resolves to a real on-chain transfer on {CLUSTER}.</div>
+          <div style={S.note}>Simulated transaction — no explorer record.</div>
+          <div style={S.note}>No blockchain transaction was broadcast.</div>
         </div>
       </div>
     </div>
@@ -1195,7 +913,6 @@ const C = {
   fg: "#F4F4F5", fg2: "#B4B4BA", dim: "#71717a", faint: "#52525b",
   accent: "#FFCB30", up: "#4ADE80", down: "#F87171",
 };
-const LOGO = "data:image/png;base64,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";
 const font = "'Inter', system-ui, sans-serif";
 const monoFont = "'JetBrains Mono', ui-monospace, monospace";
 
@@ -1295,9 +1012,9 @@ const S = {
   termHeader: { display: "flex", alignItems: "flex-end", justifyContent: "space-between", marginBottom: 24 },
   pageTitle: { fontSize: 30, fontWeight: 600, letterSpacing: "-0.02em", margin: 0 },
   pageSub: { color: C.dim, fontSize: 14, marginTop: 6 },
-  solMini: { display: "flex", alignItems: "center", gap: 16, background: C.surface, border: `1px solid ${C.lineSoft}`, borderRadius: 12, padding: "10px 16px" },
-  solMiniK: { color: C.dim, fontSize: 11.5 },
-  solMiniV: { fontSize: 17, fontWeight: 600, fontFamily: monoFont, marginTop: 2 },
+  hypeMini: { display: "flex", alignItems: "center", gap: 16, background: C.surface, border: `1px solid ${C.lineSoft}`, borderRadius: 12, padding: "10px 16px" },
+  hypeMiniK: { color: C.dim, fontSize: 11.5 },
+  hypeMiniV: { fontSize: 17, fontWeight: 600, fontFamily: monoFont, marginTop: 2 },
   termGrid: { display: "grid", gridTemplateColumns: "1.5fr 1fr", gap: 16, alignItems: "start" },
   termMain: { display: "flex", flexDirection: "column", gap: 16 },
   termSide: { display: "flex", flexDirection: "column", gap: 16, position: "sticky", top: 76 },
