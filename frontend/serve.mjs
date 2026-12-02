@@ -13,7 +13,7 @@ async function readUpstream(path){
  const work=(async()=>{const r=await fetch(base+path,{headers:{Authorization:"Bearer "+token},signal:AbortSignal.timeout(10000),redirect:"error"});const value={status:r.status,data:await r.json(),at:Date.now()};if(r.ok)cache.set(path,value);return value;})();
  pending.set(path,work);try{return await work;}finally{pending.delete(path);}
 }
-http.createServer(async(req,res)=>{
+http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192},async(req,res)=>{
  res.setHeader("X-Content-Type-Options","nosniff");res.setHeader("X-Frame-Options","DENY");res.setHeader("Referrer-Policy","no-referrer");res.setHeader("Permissions-Policy","camera=(), microphone=(), geolocation=()");
  const send=(status,obj)=>{res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store"});res.end(JSON.stringify(obj));};
  try {
@@ -24,16 +24,16 @@ http.createServer(async(req,res)=>{
  if(["/api/signed-jobs","/api/market/list","/api/market/bid","/api/market/match","/api/market/rank"].includes(url.pathname)&&req.method==="POST"){
  if(!base||!token)return send(503,{error:"Not configured"});
  if(!allowed(req.method))return send(429,{error:"Rate limited"});
- let raw="";for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>4096)return send(413,{error:"Too large"});}
- const upstream=await fetch(base+url.pathname.slice(4),{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:raw,signal:AbortSignal.timeout(15000)});
- return send(upstream.status,await upstream.json());
+ const parts=[];let bytes=0;for await(const chunk of req){bytes+=chunk.length;if(bytes>4096)return send(413,{error:"Too large"});parts.push(chunk);}const raw=Buffer.concat(parts).toString("utf8");const parsed=JSON.parse(raw);if(!parsed||Array.isArray(parsed)||typeof parsed!=="object")return send(400,{error:"JSON object required"});
+ const upstream=await fetch(base+url.pathname.slice(4),{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:raw,signal:AbortSignal.timeout(15000),redirect:"error"});
+ const result=await upstream.json();if(upstream.ok)cache.clear();return send(upstream.status,result);
  }
  const m=/^\/api\/live-jobs\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(\/approve)?$/i.exec(url.pathname);
  if(!m||!((req.method==="GET"&&!m[2])||(req.method==="POST"&&m[2])))return send(404,{error:"Not found"});
  if(!base||!token)return send(503,{error:"Not configured"});
  if(!allowed(req.method))return send(429,{error:"Rate limited"});
- let body;if(m[2]){let raw="";for await(const c of req){raw+=c;if(Buffer.byteLength(raw)>1024)return send(413,{error:"Too large"});}const j=JSON.parse(raw);if(typeof j.signature!=="string"||!/^0x[0-9a-f]{130}$/i.test(j.signature))return send(400,{error:"Invalid signature"});body=JSON.stringify({signature:j.signature});}
- const upstream=await fetch(base+"/jobs/"+m[1]+(m[2]||""),{method:req.method,headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body,signal:AbortSignal.timeout(15000)});
+ let body;if(m[2]){const parts=[];let bytes=0;for await(const c of req){bytes+=c.length;if(bytes>1024)return send(413,{error:"Too large"});parts.push(c);}const j=JSON.parse(Buffer.concat(parts).toString("utf8"));if(!j||typeof j!=="object")return send(400,{error:"Invalid signature"});if(typeof j.signature!=="string"||!/^0x[0-9a-f]{130}$/i.test(j.signature))return send(400,{error:"Invalid signature"});body=JSON.stringify({signature:j.signature});}
+ const upstream=await fetch(base+"/jobs/"+m[1]+(m[2]||""),{method:req.method,headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body,signal:AbortSignal.timeout(15000),redirect:"error"});
  return send(upstream.status,await upstream.json());
  }
 
