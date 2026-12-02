@@ -1,0 +1,10 @@
+import { createHash } from "node:crypto";
+export async function executeJob(task, provider) {
+ if (!task || task.type !== "chain_snapshot") throw new Error("Unsupported task");
+ const network = await provider.getNetwork();
+ if (network.chainId !== 99901n) throw new Error("Wrong chain");
+ const block = await provider.getBlock("latest");
+ if (!block || !block.hash) throw new Error("Block unavailable");
+ const result = {type:"chain_snapshot",chainId:99901,blockNumber:block.number,blockHash:block.hash,timestamp:block.timestamp};
+ return {result,digest:createHash("sha256").update(JSON.stringify(result)).digest("hex"),paymentAuthorized:false};
+}
