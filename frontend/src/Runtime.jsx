@@ -2,6 +2,18 @@ import React,{useEffect,useState} from "react";
 import {BrowserProvider,parseEther,formatEther} from "ethers";
 const initial={agentId:"",name:"",profile:"observer",capitalReserve:"0.001",gasReserve:"0.001",maxGas:"0.0002",minProfit:"0.0001",computeEstimate:"0",enabled:true};
 const fmt=v=>v==null?"Unavailable":formatEther(v)+" HYPE";
+const recommendations={resolve_funding_or_policy:"Resolve funding or policy blockers",review_eligible_listings:"Review eligible listings",continue_observation:"Continue observation"};
+function Memory({memory}){
+ if(!memory)return <p><small>No memory analysis recorded for this case.</small></p>;
+ return <div className="nevo-panel" aria-label="Agent memory">
+  <div className="nevo-kicker">MEMORY / RULE-BASED ANALYSIS</div>
+  <h3>{recommendations[memory.recommendation]??"Recommendation unavailable"}</h3>
+  <div className="nevo-metrics"><article><small>Prior cases reviewed</small><strong>{memory.priorCases}</strong></article><article><small>Change in eligible listings</small><strong>{memory.profitableListingDelta==null?"—":memory.profitableListingDelta>0?"+"+memory.profitableListingDelta:memory.profitableListingDelta}</strong></article></div>
+  {memory.previousCaseId&&<p>Previous case: <code>{memory.previousCaseId}</code></p>}
+  <p>Recurring blockers: {memory.recurringBlockers?.length?memory.recurringBlockers.join(" · ").replaceAll("_"," "):"None identified"}</p>
+  <small>No LLM inference charged · No payment authorized</small>
+ </div>;
+}
 function Investigation({record}){
  if(!record)return <p>No investigation recorded yet.</p>;
  const {evidence,findings}=record;
@@ -12,7 +24,7 @@ function Investigation({record}){
   <div className="nevo-metrics"><article><small>Evidence block</small><strong>{evidence.blockNumber}</strong></article><article><small>Listings reviewed</small><strong>{evidence.listingCount}</strong></article><article><small>Meets profit target</small><strong>{findings.profitableListings}</strong></article></div>
   <p>Block hash: <code>{evidence.blockHash}</code></p>
   {findings.blockingReasons.length>0&&<p>Blocked by: {findings.blockingReasons.join(" · ")}</p>}
-  <small>Observation only · No execution or payment authorized</small>
+  <small>Observation only · No execution or payment authorized</small><Memory memory={record.memory}/>
  </section>;
 }
 function CaseHistory({agentId}){
