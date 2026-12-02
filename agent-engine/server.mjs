@@ -1,3 +1,6 @@
+import pg from "pg";
+import {createJob,approveJob,approvalMessage} from "./job-api.mjs";
+const pool=process.env.DATABASE_URL?new pg.Pool({connectionString:process.env.DATABASE_URL,max:4}):null;
 import http from "node:http";
 import {JsonRpcProvider,Contract,Wallet,parseEther,formatEther,ZeroAddress} from "ethers";
 const rpc=new JsonRpcProvider("https://rpc.elysium.kinetiq.xyz");
@@ -19,7 +22,8 @@ async function preflight(from,to,amount){
 http.createServer(async(req,res)=>{
  const send=(status,data)=>{res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store"});res.end(JSON.stringify(data));};
  if(req.url==="/health")return send(200,{ok:true,mode:"dry-run"});
- if(req.method!=="POST"||req.url!=="/preflight")return send(404,{error:"Not found"});
+ const match=/^\/jobs\/([0-9a-f-]{36})(\/approve)?$/i.exec(req.url);
+ if(!((req.method==="POST"&&["/preflight","/jobs"].includes(req.url))||(match&&((req.method==="GET"&&!match[2])||(req.method==="POST"&&match[2])))))return send(404,{error:"Not found"});
  if(!process.env.ENGINE_API_TOKEN||req.headers.authorization!=="Bearer "+process.env.ENGINE_API_TOKEN)return send(401,{error:"Unauthorized"});
- try{let body="";for await(const chunk of req){body+=chunk;if(body.length>4096)return send(413,{error:"Too large"});}const j=JSON.parse(body);return send(200,await preflight(BigInt(j.from),BigInt(j.to),parseEther(j.amount)));}catch(e){return send(400,{error:e.shortMessage||e.message});}
+ try{if(req.url!=="/preflight"&&!pool)return send(503,{error:"Database unavailable"});if(req.method==="GET"){const {rows:[job]}=await pool.query("SELECT * FROM nevo_engine.jobs WHERE id=$1",[match[1]]);if(!job)return send(404,{error:"Job not found"});return send(200,{...job,approvalMessage:job.result?.digest&&job.status==="pending"?approvalMessage(job):null});}let body="";for await(const chunk of req){body+=chunk;if(body.length>4096)return send(413,{error:"Too large"});}const j=JSON.parse(body);if(req.url==="/jobs")return send(201,await createJob(pool,j));if(match?.[2])return send(200,await approveJob(pool,vault,rpc,match[1],j.signature));return send(200,await preflight(BigInt(j.from),BigInt(j.to),parseEther(j.amount)));}catch(e){return send(400,{error:"Request rejected"});}
 }).listen(Number(process.env.PORT||8080),"0.0.0.0");
