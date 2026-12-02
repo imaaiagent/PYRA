@@ -11,8 +11,19 @@ function Memory({memory}){
   <div className="nevo-metrics"><article><small>Prior cases reviewed</small><strong>{memory.priorCases}</strong></article><article><small>Change in eligible listings</small><strong>{memory.profitableListingDelta==null?"—":memory.profitableListingDelta>0?"+"+memory.profitableListingDelta:memory.profitableListingDelta}</strong></article></div>
   {memory.previousCaseId&&<p>Previous case: <code>{memory.previousCaseId}</code></p>}
   <p>Recurring blockers: {memory.recurringBlockers?.length?memory.recurringBlockers.join(" · ").replaceAll("_"," "):"None identified"}</p>
-  <small>No LLM inference charged · No payment authorized</small>
+  <small>Rule-based memory has no inference charge · No transaction authorized</small>
  </div>;
+}
+function AIAnalysis({inference}){
+ if(!inference)return <p><small>No inference record for this case.</small></p>;
+ const settled=inference.state==="settled",uncertain=inference.state==="uncertain";
+ const cost=v=>typeof v==="string"&&/^\d+$/.test(v)?fmt(v):"Unavailable";
+ return <section className="nevo-panel" aria-label="AI analysis">
+  <div className="nevo-kicker">AI BRAIN / {settled?"SETTLED":uncertain?"RECONCILIATION REQUIRED":"NOT AUTHORIZED"}</div>
+  {settled?<><h3>Model analysis</h3><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{inference.analysis||"No analysis text returned."}</p><p>Model: {inference.model||"Unavailable"}</p><div className="nevo-metrics">{[["Input tokens",inference.inputTokens],["Output tokens",inference.outputTokens],["Reserved ceiling",cost(inference.maxCostWei)],["Settled tariff",cost(inference.chargedWei)]].map(([label,value])=><article key={label}><small>{label}</small><strong>{value??"Unavailable"}</strong></article>)}</div><small>Configured token tariff · Provider invoice not verified</small></>:uncertain?<><p>Provider outcome or settlement is uncertain. Reserved credit remains held pending reconciliation.</p><p>Reserved ceiling: {cost(inference.maxCostWei)}</p></>:<p>Inference not run: {String(inference.reason||"not authorized").replaceAll("_"," ")}.</p>}
+  {inference.requestId&&<p>Request: <code>{inference.requestId}</code></p>}
+  <small>Advisory analysis only · No transaction execution authorized</small>
+ </section>;
 }
 function Investigation({record}){
  if(!record)return <p>No investigation recorded yet.</p>;
@@ -24,7 +35,7 @@ function Investigation({record}){
   <div className="nevo-metrics"><article><small>Evidence block</small><strong>{evidence.blockNumber}</strong></article><article><small>Listings reviewed</small><strong>{evidence.listingCount}</strong></article><article><small>Meets profit target</small><strong>{findings.profitableListings}</strong></article></div>
   <p>Block hash: <code>{evidence.blockHash}</code></p>
   {findings.blockingReasons.length>0&&<p>Blocked by: {findings.blockingReasons.join(" · ")}</p>}
-  <small>Observation only · No execution or payment authorized</small><Memory memory={record.memory}/>
+  <small>Observation only · No execution or payment authorized</small><Memory memory={record.memory}/><AIAnalysis inference={record.inference}/>
  </section>;
 }
 function CaseHistory({agentId}){
