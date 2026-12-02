@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {Wallet} from "ethers";
-import {fundingMessage,verifyFunding,creditVerifiedFunding} from "./inference-funding.mjs";
+import {fundingMessage,verifyFunding,creditVerifiedFunding,inferenceBudgetMessage,configureInferenceBudget} from "./inference-funding.mjs";
 const owner=Wallet.createRandom(),recipient=Wallet.createRandom(),other=Wallet.createRandom();
 const txHash="0x"+"11".repeat(32),blockHash="0x"+"22".repeat(32);
 async function fixture(){
@@ -77,4 +77,38 @@ test("runtime owner mismatch and database failure both roll back",async()=>{
  const g=await creditFixture({failUpdate:true});
  await assert.rejects(creditVerifiedFunding(g.options),/Database update failed/);
  assert.equal(g.calls.at(-2).sql,"ROLLBACK");
+});
+
+async function budgetFixture({stale=false,profileOwner=owner.address,limit="1000"}={}){
+ const f=await fixture(),calls=[],now=1800000000;
+ const input={agentId:"1",dailyLimitWei:limit,expiresAt:now+120};
+ input.signature=await owner.signMessage(inferenceBudgetMessage(input));
+ const client={async query(sql,args){calls.push({sql,args});
+ if(sql.startsWith("SELECT owner"))return {rows:[{owner:profileOwner}]};
+ if(sql.startsWith("UPDATE nevo_engine.inference_accounts"))return {rowCount:stale?0:1};
+ return {rows:[],rowCount:1};
+ },release(){calls.push({sql:"RELEASE"});}};
+ return {calls,options:{pool:{connect:async()=>client},provider:f.provider,vault:f.vault,input,now}};
+}
+test("owner-signed budget sets daily limit including zero without moving funds",async()=>{
+ for(const limit of ["1000","0"]){
+ const f=await budgetFixture({limit});const r=await configureInferenceBudget(f.options);
+ assert.equal(r.dailyLimitWei,limit);assert.equal(r.paymentAuthorized,false);assert.equal(r.automaticInferenceEnabled,false);
+ const update=f.calls.find(x=>x.sql.startsWith("UPDATE nevo_engine.inference_accounts"));
+ assert.deepEqual(update.args,["1",limit,f.options.input.expiresAt]);assert.ok(update.sql.includes("budget_signature_expiry"));
+ assert.ok(!update.sql.includes("available_wei"));assert.equal(f.calls.at(-2).sql,"COMMIT");
+ }
+});
+test("stale signed budget and profile mismatch roll back",async()=>{
+ const f=await budgetFixture({stale:true});await assert.rejects(configureInferenceBudget(f.options),/Stale budget/);assert.equal(f.calls.at(-2).sql,"ROLLBACK");
+ const g=await budgetFixture({profileOwner:other.address});await assert.rejects(configureInferenceBudget(g.options),/Runtime owner mismatch/);assert.equal(g.calls.at(-2).sql,"ROLLBACK");
+});
+test("reject modified budget, expired signature and wrong chain before database access",async()=>{
+ const f=await budgetFixture();f.options.input.dailyLimitWei="1001";await assert.rejects(configureInferenceBudget(f.options),/Owner signature/);
+ f.options.input.dailyLimitWei="1000";await assert.rejects(configureInferenceBudget({...f.options,now:f.options.input.expiresAt}),/Expired/);
+ f.options.provider.getNetwork=async()=>({chainId:1n});await assert.rejects(configureInferenceBudget(f.options),/Wrong chain/);
+ assert.equal(f.calls.length,0);
+});
+test("reject malformed or oversized budget values",()=>{
+ for(const dailyLimitWei of ["-1","01","1.5",(2n**256n).toString()])assert.throws(()=>inferenceBudgetMessage({agentId:"1",dailyLimitWei,expiresAt:1800000120}),/Invalid daily limit/);
 });
