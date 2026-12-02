@@ -1,0 +1,54 @@
+import {verifyMessage,getAddress,ZeroAddress} from "ethers";
+const VAULT="0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD";
+const uint=(v,positive=false)=>{if(typeof v!=="string"||! /^(0|[1-9][0-9]{0,77})$/.test(v)||BigInt(v)>=2n**256n||(positive&&v==="0"))throw Error("Invalid integer");return v;};
+export function runtimeMessage(b){
+ uint(b.agentId,true);uint(b.capitalReserveWei);uint(b.gasReserveWei,true);uint(b.maxGasWei,true);uint(b.minProfitWei);uint(b.computeEstimateWei);
+ if(typeof b.name!=="string"||! /^[A-Za-z0-9 _-]{1,32}$/.test(b.name)||!["observer","analyst"].includes(b.profile)||typeof b.enabled!=="boolean"||!Number.isSafeInteger(b.expiresAt))throw Error("Invalid profile");
+ if(BigInt(b.gasReserveWei)<BigInt(b.maxGasWei))throw Error("Gas reserve below per-tx cap");
+ return ["NEVOCOPS self-funded runtime (advisory only; no payment approval)","Chain: 99901","Vault: "+VAULT,"Agent: "+b.agentId,"Name: "+b.name,"Profile: "+b.profile,"Capital reserve wei: "+b.capitalReserveWei,"Gas reserve wei: "+b.gasReserveWei,"Max gas wei: "+b.maxGasWei,"Minimum profit wei: "+b.minProfitWei,"Compute estimate wei: "+b.computeEstimateWei,"Enabled: "+b.enabled,"Signature expiry: "+b.expiresAt].join("\n");
+}
+export async function configureRuntime(pool,provider,vault,b,now=Math.floor(Date.now()/1000)){
+ const message=runtimeMessage(b);
+ if(b.expiresAt<=now||b.expiresAt>now+300)throw Error("Expired configuration");
+ if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ const owner=getAddress(verifyMessage(message,b.signature));
+ const a=await vault.agents(b.agentId);
+ if(a.owner===ZeroAddress||getAddress(a.owner)!==owner)throw Error("Owner signature required");
+ const config={name:b.name,profile:b.profile,capitalReserveWei:b.capitalReserveWei,gasReserveWei:b.gasReserveWei,maxGasWei:b.maxGasWei,minProfitWei:b.minProfitWei,computeEstimateWei:b.computeEstimateWei,enabled:b.enabled};
+ const {rowCount}=await pool.query("INSERT INTO nevo_engine.runtime_profiles(agent_id,owner,config,signature_expiry) VALUES($1,$2,$3::jsonb,$4) ON CONFLICT(agent_id) DO UPDATE SET owner=excluded.owner,config=excluded.config,signature_expiry=excluded.signature_expiry,updated_at=now() WHERE runtime_profiles.signature_expiry<excluded.signature_expiry",[b.agentId,owner,JSON.stringify(config),b.expiresAt]);
+ if(rowCount!==1)throw Error("Stale configuration");
+ return {agentId:b.agentId,...config,paymentAuthorized:false};
+}
+export function assessFunding({config,balanceWei,gasBalanceWei,gasPriceWei,operator,owner}){
+ const gasEstimate=gasPriceWei==null?null:BigInt(gasPriceWei)*150000n;
+ const reasons=[];
+ if(!config.enabled)reasons.push("paused_by_owner");
+ if(BigInt(balanceWei)<BigInt(config.capitalReserveWei))reasons.push("capital_below_reserve");
+ if(!operator||operator===ZeroAddress||operator.toLowerCase()===owner.toLowerCase())reasons.push("dedicated_operator_required");
+ if(BigInt(gasBalanceWei)<BigInt(config.gasReserveWei))reasons.push("gas_wallet_below_reserve");
+ if(gasEstimate===null)reasons.push("gas_quote_unavailable");
+ else{if(gasEstimate>BigInt(config.maxGasWei))reasons.push("gas_cap_exceeded");if(BigInt(gasBalanceWei)<gasEstimate)reasons.push("gas_insufficient");}
+ return {state:reasons.length?"paused":"observing",reasons,balanceWei:String(balanceWei),gasBalanceWei:String(gasBalanceWei),gasEstimateWei:gasEstimate?.toString()??null,gasUnitsAssumption:150000,gasQuoteOnly:true,computeEstimateWei:config.computeEstimateWei,paymentAuthorized:false,platformSubsidy:false};
+}
+export async function runRuntimeBatch({pool,provider,vault,now=Date.now()}){
+ if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ const block=await provider.getBlock("latest");if(!block?.hash)throw Error("Missing block");
+ const fee=await provider.getFeeData();const slot=Math.floor(now/300000);
+ const {rows}=await pool.query("SELECT p.agent_id::text,p.owner,p.config FROM nevo_engine.runtime_profiles p WHERE p.config->>'enabled'='true' AND NOT EXISTS(SELECT 1 FROM nevo_engine.runtime_activity a WHERE a.agent_id=p.agent_id AND a.slot=$1) ORDER BY p.agent_id LIMIT 10",[slot]);
+ for(const p of rows){
+ const a=await vault.agents(p.agent_id,{blockTag:block.number});
+ const gasBalance=a.operator===ZeroAddress?0n:await provider.getBalance(a.operator,block.number);
+ const report=assessFunding({config:p.config,balanceWei:a.balance,gasBalanceWei:gasBalance,gasPriceWei:fee.maxFeePerGas??fee.gasPrice,operator:a.operator,owner:a.owner});
+ if(a.owner.toLowerCase()!==p.owner.toLowerCase()){report.state="paused";report.reasons.push("owner_changed");}
+ const {rows:listings}=report.state==="observing"?await pool.query("SELECT id,reward_wei::text,payer_agent::text FROM nevo_engine.open_listings WHERE status='open' AND expires_at>now() AND payer_agent<>$1 ORDER BY created_at DESC LIMIT 10",[p.agent_id]):{rows:[]};
+ const cost=BigInt(report.gasEstimateWei??"0")+BigInt(p.config.computeEstimateWei);
+ report.opportunities=listings.map(l=>({...l,estimatedNetWei:(BigInt(l.reward_wei)-cost).toString(),profitable:BigInt(l.reward_wei)-cost>=BigInt(p.config.minProfitWei),advisory:true}));
+ report.block=block.number;
+ await pool.query("INSERT INTO nevo_engine.runtime_activity(agent_id,slot,report) VALUES($1,$2,$3::jsonb) ON CONFLICT DO NOTHING",[p.agent_id,slot,JSON.stringify(report)]);
+ }
+ return rows.length;
+}
+export async function runtimeDirectory(pool){
+ const {rows}=await pool.query("SELECT p.agent_id::text,p.config,p.updated_at,a.report,a.created_at AS observed_at FROM nevo_engine.runtime_profiles p LEFT JOIN LATERAL (SELECT report,created_at FROM nevo_engine.runtime_activity WHERE agent_id=p.agent_id ORDER BY slot DESC LIMIT 1) a ON true ORDER BY p.updated_at DESC LIMIT 50");
+ return {agents:rows,mode:"self_funded_advisory",paymentAuthorized:false,subsidized:false};
+}
