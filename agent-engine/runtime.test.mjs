@@ -18,13 +18,14 @@ test("wrong signer cannot configure",async()=>{const signature=await operator.si
 test("stale config rejected",async()=>{const signature=await owner.signMessage(runtimeMessage(config));await assert.rejects(configureRuntime({query:async()=>({rowCount:0})},provider,vault,{...config,signature},1700000000),/Stale/);});
 test("gas reserve cannot be smaller than gas cap",()=>assert.throws(()=>runtimeMessage({...config,gasReserveWei:"1"}),/Gas reserve/));
 
-function batchFixture({balance=1000n,actualOwner=owner.address,rows=true}={}){
+function batchFixture({balance=1000n,actualOwner=owner.address,rows=true,inserted=true}={}){
  const saved=[];
  const pool={query:async(sql,args)=>{
   if(sql.includes("FROM nevo_engine.runtime_profiles"))return {rows:rows?[{agent_id:"1",owner:owner.address,config:{...config,profile:"analyst"}}]:[]};
   if(sql.includes("JOIN nevo_engine.runtime_profiles")){assert.deepEqual(args,["1",2,owner.address]);return {rows:[]};}
   if(sql.includes("FROM nevo_engine.open_listings"))return {rows:[{id:"job1",reward_wei:"400000",payer_agent:"2"},{id:"job2",reward_wei:"100",payer_agent:"3"}]};
-  if(sql.includes("INSERT INTO nevo_engine.runtime_activity")){saved.push(JSON.parse(args[2]));return {rowCount:1};}
+  if(sql.includes("INSERT INTO nevo_engine.runtime_activity")){if(inserted)saved.push(JSON.parse(args[2]));return {rowCount:inserted?1:0};}
+  if(sql.startsWith("UPDATE nevo_engine.runtime_activity SET report=jsonb_set")){assert.equal(args[0],"1");assert.equal(args[1],2);saved[0].investigation.inference=JSON.parse(args[2]);return {rowCount:1};}
   throw Error("Unexpected SQL");
  }};
  const provider={getNetwork:async()=>({chainId:99901n}),getBlock:async()=>({number:42,hash:"0x1234"}),getFeeData:async()=>({gasPrice:2n}),getBalance:async()=>2000000n};
@@ -73,4 +74,21 @@ test("memory starts empty and limits historical context to ten records",()=>{
  const empty=analyzeCaseMemory(current,[]);assert.equal(empty.previousCaseId,null);assert.equal(empty.profitableListingDelta,null);
  assert.equal(empty.recommendation,"review_eligible_listings");
  assert.equal(analyzeCaseMemory(current,Array(15).fill(current)).priorCases,10);
+});
+
+const brainEnv={INFERENCE_BRAIN_ENABLED:"true",INFERENCE_FUNDING_ENABLED:"true",INFERENCE_PROVIDER_COST_READY:"true"};
+test("runtime persists evidence before invoking eligible AI brain and stores analysis",async()=>{
+ const f=batchFixture();let calls=0;
+ await runRuntimeBatch({...f,env:brainEnv,brain:async(args)=>{
+  calls++;assert.equal(f.saved.length,1);assert.equal(args.agentId,"1");assert.equal(args.slot,2);
+  assert.equal(args.investigation.status,"reviewed");
+  return {state:"settled",analysis:"Mock analysis",chargedWei:"50",modelCalled:true,paymentAuthorized:false};
+ }});
+ assert.equal(calls,1);assert.equal(f.saved[0].investigation.inference.analysis,"Mock analysis");
+ assert.equal(f.saved[0].investigation.inference.chargedWei,"50");assert.equal(f.saved[0].paymentAuthorized,false);
+});
+test("disabled, blocked and duplicate runtime cases do not invoke AI brain",async()=>{
+ for(const [options,env] of [[{},{}],[{balance:99n},brainEnv],[{inserted:false},brainEnv]]){
+  const f=batchFixture(options);await runRuntimeBatch({...f,env,brain:async()=>{throw Error("Unexpected brain invocation");}});
+ }
 });
