@@ -1,3 +1,4 @@
+import MainnetVault from "./MainnetVault";
 import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
 
 /* ============================================================================
@@ -165,6 +166,8 @@ export default function App() {
       <StyleTag />
       <Nav route={route} setRoute={setRoute} onCreate={() => setCreating(true)} />
       <div style={S.page}>
+        <div style={{padding:"12px",textAlign:"center",borderBottom:"1px solid #333"}}> {route === "vault" ? "Mainnet · Real HYPE" : "Simulation economy · Virtual balances and rewards"} </div>
+        {route === "vault" && <MainnetVault />}
         {route === "home" && <Home feed={feed} ranked={ranked} hype={hype} hypeHist={hypeHist}
           onCreate={() => setCreating(true)} onExplore={() => setRoute("terminal")}
           onOpen={(id) => { setSelected(id); setRoute("agent"); }} onTx={setTxDrawer} />}
@@ -220,7 +223,7 @@ function Nav({ route, setRoute, onCreate }) {
         <div style={S.navRight}>
           <button style={S.btnGhost} disabled={connecting} onClick={connectWallet} title={account || "Connect MetaMask for identity only"}>{account ? account.slice(0,6) + "…" + account.slice(-4) : connecting ? "Connecting…" : "Connect wallet"}</button>
           {walletError && <span role="alert" style={{ fontSize: 12, color: C.down }}>{walletError}</span>}
-          <button style={S.btnPrimary} onClick={onCreate}>Create agent</button>
+          <button style={S.btnPrimary} onClick={()=>setRoute("vault")}>Mainnet Vault</button>
         </div>
       </div>
     </header>
