@@ -1,3 +1,4 @@
+import {discoverOpportunities} from "./opportunity-discovery.mjs";
 import pg from "pg";
 import {scheduleOnce} from "./scheduler.mjs";
 import { JsonRpcProvider,Contract } from "ethers";
@@ -9,7 +10,7 @@ const pool = new pg.Pool({connectionString:process.env.DATABASE_URL, max:2, conn
 const rpc = new JsonRpcProvider("https://rpc.elysium.kinetiq.xyz");
 const advisoryEnabled=process.env.ADVISORY_SCHEDULER_ENABLED==="true";
 const vault=new Contract("0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD",["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],rpc);
-let lastSlot=-1;
+let lastSlot=-1, discoverySlot=-1;
 let stopping=false;
 for(const signal of ["SIGINT","SIGTERM"]) process.on(signal,()=>{stopping=true;});
 async function runOne(){
@@ -33,6 +34,10 @@ try{
    lastSlot=Math.floor(Date.now()/300000);
    try{await scheduleOnce({pool,provider:rpc,vault,operator:process.env.ADVISORY_OPERATOR_ADDRESS,config:{profile:process.env.ADVISORY_PROFILE||"observer",payer:process.env.ADVISORY_PAYER,worker:process.env.ADVISORY_WORKER,rewardWei:process.env.ADVISORY_REWARD_WEI,costWei:process.env.ADVISORY_COST_WEI}});}catch(e){console.error("Advisory schedule failed",e.code||e.name);}
   }
-  await delay(5000);
+  if(process.env.BID_DISCOVERY_ENABLED==="true"&&Math.floor(Date.now()/300000)!==discoverySlot){
+ discoverySlot=Math.floor(Date.now()/300000);
+ try{await discoverOpportunities({pool,provider:rpc,vault,worker:process.env.BID_DISCOVERY_WORKER,profile:process.env.BID_DISCOVERY_PROFILE||"observer",costWei:process.env.BID_DISCOVERY_COST_WEI});}catch(e){console.error("Bid discovery failed",e.code||e.name);}
+ }
+ await delay(5000);
  }
 }finally{rpc.destroy();await pool.end();}
