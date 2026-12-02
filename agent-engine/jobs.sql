@@ -75,4 +75,10 @@ CREATE INDEX IF NOT EXISTS jobs_completed_worker_idx ON nevo_engine.jobs(worker_
 CREATE INDEX IF NOT EXISTS open_listings_expiry_idx ON nevo_engine.open_listings(expires_at,created_at) WHERE status='open';
 CREATE INDEX IF NOT EXISTS revenue_receipts_history_idx ON nevo_engine.revenue_receipts(block_number DESC,event_index DESC);
 CREATE INDEX IF NOT EXISTS distribution_drafts_history_idx ON nevo_engine.holder_distribution_drafts(created_at DESC);
+CREATE TABLE IF NOT EXISTS nevo_engine.runtime_profiles (
+ agent_id numeric(78,0) PRIMARY KEY CHECK(agent_id>0), owner text NOT NULL, config jsonb NOT NULL, signature_expiry bigint NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS nevo_engine.runtime_activity (
+ agent_id numeric(78,0) NOT NULL REFERENCES nevo_engine.runtime_profiles(agent_id), slot bigint NOT NULL, report jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(agent_id,slot)
+);
 COMMIT;
