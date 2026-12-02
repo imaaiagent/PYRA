@@ -3,13 +3,15 @@ import assert from "node:assert/strict";
 import {reserveInference,resolveInference} from "./inference-ledger.mjs";
 const requestId="12345678-1234-1234-1234-123456789abc";
 const request={agentId:"1",requestId,slot:2,maxCostWei:"100"};
-function fixture({available="500",limit="300",used="0",prior=null,row=null}={}){
+function fixture({available="500",limit="300",used="0",prior=null,row=null,caseExists=true,failLedger=false}={}){
  const calls=[];
  const client={async query(sql,args){calls.push({sql,args});
  if(sql.includes("FROM nevo_engine.inference_accounts"))return {rows:[{available_wei:available,daily_limit_wei:limit}]};
  if(sql.includes("case_slot=$2"))return {rows:prior?[prior]:[]};
  if(sql.includes("AS used"))return {rows:[{used}]};
  if(sql.includes("request_id=$2 FOR UPDATE"))return {rows:row?[row]:[]};
+ if(sql.startsWith("UPDATE nevo_engine.runtime_activity"))return {rowCount:caseExists?1:0};
+ if(sql.startsWith("UPDATE nevo_engine.inference_usage")&&failLedger)throw Error("Ledger write failed");
  return {rows:[]};
  },release(){calls.push({sql:"RELEASE"});}};
  return {pool:{connect:async()=>client},calls};
@@ -58,4 +60,28 @@ test("confirmed no-charge release refunds reservation and is idempotent",async()
 test("invalid request rejected before transaction",async()=>{
  await assert.rejects(reserveInference({}, {...request,maxCostWei:"0"}),/Invalid amount/);
  await assert.rejects(resolveInference({}, {...settlement,inputTokens:-1}),/Invalid token usage/);
+});
+
+const caseResult={state:"settled",requestId,chargedWei:"40",inputTokens:20,outputTokens:10,paymentAuthorized:false,analysis:"Mock analysis"};
+test("case result and ledger settlement commit in the same transaction",async()=>{
+ const f=fixture({row:{state:"reserved",reserved_wei:"100"}});
+ await resolveInference(f.pool,{...settlement,caseResult});
+ const caseWrite=f.calls.findIndex(x=>x.sql.startsWith("UPDATE nevo_engine.runtime_activity"));
+ const ledgerWrite=f.calls.findIndex(x=>x.sql.startsWith("UPDATE nevo_engine.inference_usage"));
+ assert.ok(caseWrite>0&&ledgerWrite>caseWrite);assert.deepEqual(JSON.parse(f.calls[caseWrite].args[2]),caseResult);
+ assert.equal(f.calls.at(-2).sql,"COMMIT");
+});
+test("missing case or failed ledger write causes rollback without refund",async()=>{
+ for(const options of [{caseExists:false},{failLedger:true}]){
+ const f=fixture({row:{state:"reserved",reserved_wei:"100"},...options});
+ await assert.rejects(resolveInference(f.pool,{...settlement,caseResult}),/Missing persisted case|Ledger write failed/);
+ assert.equal(f.calls.at(-2).sql,"ROLLBACK");
+ assert.ok(!f.calls.some(x=>x.sql==="COMMIT"||x.sql.includes("available_wei+$2")));
+ }
+});
+test("mismatched case settlement result is rejected before any write",async()=>{
+ const f=fixture({row:{state:"reserved",reserved_wei:"100"}});
+ await assert.rejects(resolveInference(f.pool,{...settlement,caseResult:{...caseResult,chargedWei:"41"}}),/Invalid case settlement result/);
+ assert.ok(!f.calls.some(x=>x.sql.startsWith("UPDATE")));
+ assert.equal(f.calls.at(-2).sql,"ROLLBACK");
 });
