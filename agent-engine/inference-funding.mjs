@@ -46,3 +46,12 @@ export async function creditVerifiedFunding({pool,provider,vault,input,env=proce
   return {agentId:receipt.agentId,txHash:receipt.txHash,creditedWei:receipt.amountWei,availableWei:account.available_wei,dailyLimitWei:account.daily_limit_wei,paymentAuthorized:false};
  }catch(e){await client.query("ROLLBACK").catch(()=>{});throw e;}finally{client.release();}
 }
+
+// Read-only public accounting view: no signatures, credentials, or recipient exposed.
+export async function inferenceSummary(pool,agentId){
+ uint(agentId);
+ const {rows:[account]}=await pool.query("SELECT p.agent_id::text,coalesce(a.available_wei,0)::text AS available_wei,coalesce(a.daily_limit_wei,0)::text AS daily_limit_wei FROM nevo_engine.runtime_profiles p LEFT JOIN nevo_engine.inference_accounts a ON a.agent_id=p.agent_id WHERE p.agent_id=$1",[agentId]);
+ if(!account)throw Error("Unknown agent");
+ const {rows:[usage]}=await pool.query("SELECT coalesce(sum(actual_wei) FILTER (WHERE state='settled'),0)::text AS settled_wei,coalesce(sum(reserved_wei) FILTER (WHERE state IN ('reserved','uncertain')),0)::text AS reserved_wei,coalesce(sum(CASE WHEN state='settled' THEN actual_wei ELSE reserved_wei END) FILTER (WHERE budget_day=(now() AT TIME ZONE 'UTC')::date AND state IN ('reserved','settled','uncertain')),0)::text AS used_today_wei FROM nevo_engine.inference_usage WHERE agent_id=$1",[agentId]);
+ return {agentId,availableWei:account.available_wei,dailyLimitWei:account.daily_limit_wei,settledWei:usage.settled_wei,reservedWei:usage.reserved_wei,usedTodayWei:usage.used_today_wei,mode:"accounting_only",paymentAuthorized:false};
+}
