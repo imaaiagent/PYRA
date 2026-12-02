@@ -4,9 +4,11 @@
   "type": "module",
   "scripts": {
     "start": "node server.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "worker": "node queue.mjs"
   },
   "dependencies": {
-    "ethers": "6.15.0"
+    "ethers": "6.15.0",
+    "pg": "8.16.3"
   }
 }
