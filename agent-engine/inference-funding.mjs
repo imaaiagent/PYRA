@@ -23,3 +23,26 @@ export async function verifyFunding({provider,vault,agentId,txHash,signature,rec
  if(address(historical.owner)!==sender||address(current.owner)!==sender)throw Error("Agent ownership mismatch");
  return {chainId:99901,agentId,txHash,sender,recipient,amountWei:tx.value.toString(),blockNumber:receipt.blockNumber,blockHash:hash(block.hash)};
 }
+
+// Internal entry point. The recipient and minimum block are trusted deployment settings,
+// never request body fields. No HTTP route or deposit instructions are enabled here.
+export async function creditVerifiedFunding({pool,provider,vault,input,env=process.env}){
+ if(env.INFERENCE_FUNDING_ENABLED!=="true"||!env.INFERENCE_FUNDING_RECIPIENT||!/^[1-9][0-9]*$/.test(env.INFERENCE_FUNDING_START_BLOCK||""))throw Error("Inference funding disabled");
+ const startBlock=Number(env.INFERENCE_FUNDING_START_BLOCK);
+ if(!Number.isSafeInteger(startBlock))throw Error("Invalid funding start block");
+ const receipt=await verifyFunding({provider,vault,agentId:input.agentId,txHash:input.txHash,signature:input.signature,recipient:env.INFERENCE_FUNDING_RECIPIENT});
+ if(receipt.blockNumber<startBlock)throw Error("Deposit predates funding activation");
+ const client=await pool.connect();
+ try{
+  await client.query("BEGIN");
+  const {rows:[profile]}=await client.query("SELECT owner FROM nevo_engine.runtime_profiles WHERE agent_id=$1 FOR UPDATE",[receipt.agentId]);
+  if(!profile||address(profile.owner)!==receipt.sender)throw Error("Runtime owner mismatch");
+  await client.query("INSERT INTO nevo_engine.inference_accounts(agent_id) VALUES($1) ON CONFLICT DO NOTHING",[receipt.agentId]);
+  const {rowCount}=await client.query("INSERT INTO nevo_engine.inference_funding(chain_id,tx_hash,agent_id,sender,recipient,amount_wei,block_number,block_hash) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(chain_id,tx_hash) DO NOTHING",[receipt.chainId,receipt.txHash,receipt.agentId,receipt.sender,receipt.recipient,receipt.amountWei,receipt.blockNumber,receipt.blockHash]);
+  if(rowCount!==1)throw Error("Deposit already credited");
+  const {rows:[account]}=await client.query("UPDATE nevo_engine.inference_accounts SET available_wei=available_wei+$2,updated_at=now() WHERE agent_id=$1 RETURNING available_wei::text,daily_limit_wei::text",[receipt.agentId,receipt.amountWei]);
+  if(!account)throw Error("Inference account unavailable");
+  await client.query("COMMIT");
+  return {agentId:receipt.agentId,txHash:receipt.txHash,creditedWei:receipt.amountWei,availableWei:account.available_wei,dailyLimitWei:account.daily_limit_wei,paymentAuthorized:false};
+ }catch(e){await client.query("ROLLBACK").catch(()=>{});throw e;}finally{client.release();}
+}
