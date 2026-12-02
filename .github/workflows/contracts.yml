@@ -1,0 +1,21 @@
+name: NEVOCOPS contract tests
+on:
+  push:
+    branches: [nevocops-mainnet]
+  pull_request:
+    branches: [nevocops-mainnet]
+permissions:
+  contents: read
+jobs:
+  foundry:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: stable
+      - run: forge build
+      - run: forge test -vvv
