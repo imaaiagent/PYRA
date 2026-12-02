@@ -20,6 +20,11 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
  const url=new URL(req.url,"http://localhost");
  if(url.pathname.startsWith("/api/")){
  if(req.method==="POST"&&!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||""))return send(415,{error:"JSON required"});
+ if(req.method==="GET"&&/^\/api\/runtime\/cases\/[1-9][0-9]{0,77}$/.test(url.pathname)){
+ if(!base||!token)return send(503,{error:"Not configured"});if(!allowed(req.method))return send(429,{error:"Rate limited"});
+ const upstream=await fetch(base+url.pathname.slice(4),{headers:{Authorization:"Bearer "+token},signal:AbortSignal.timeout(10000),redirect:"error"});
+ return send(upstream.status,await upstream.json());
+ }
  if(["/api/decision-history","/api/marketplace","/api/reputation","/api/open-listings","/api/bid-recommendations","/api/economy","/api/treasury","/api/distribution/history","/api/agents","/api/runtime"].includes(url.pathname)&&req.method==="GET"){if(!base||!token)return send(503,{error:"Not configured"});if(!allowed(req.method))return send(429,{error:"Rate limited"});const upstream=await readUpstream(url.pathname.slice(4));return send(upstream.status,upstream.data);}
  if(["/api/signed-jobs","/api/market/list","/api/market/bid","/api/market/match","/api/market/rank","/api/runtime/configure"].includes(url.pathname)&&req.method==="POST"){
  if(!base||!token)return send(503,{error:"Not configured"});
