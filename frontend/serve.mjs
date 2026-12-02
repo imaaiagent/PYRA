@@ -10,7 +10,7 @@ http.createServer(async(req,res)=>{
  try {
  const url=new URL(req.url,"http://localhost");
  if(url.pathname.startsWith("/api/")){
- if(["/api/decision-history","/api/marketplace","/api/reputation","/api/open-listings","/api/bid-recommendations","/api/economy"].includes(url.pathname)&&req.method==="GET"){if(!base||!token)return send(503,{error:"Not configured"});if(Date.now()-windowStart>60000){count=0;windowStart=Date.now();}if(++count>120)return send(429,{error:"Rate limited"});const upstream=await fetch(base+url.pathname.slice(4),{headers:{Authorization:"Bearer "+token},signal:AbortSignal.timeout(10000)});return send(upstream.status,await upstream.json());}
+ if(["/api/decision-history","/api/marketplace","/api/reputation","/api/open-listings","/api/bid-recommendations","/api/economy","/api/treasury"].includes(url.pathname)&&req.method==="GET"){if(!base||!token)return send(503,{error:"Not configured"});if(Date.now()-windowStart>60000){count=0;windowStart=Date.now();}if(++count>120)return send(429,{error:"Rate limited"});const upstream=await fetch(base+url.pathname.slice(4),{headers:{Authorization:"Bearer "+token},signal:AbortSignal.timeout(10000)});return send(upstream.status,await upstream.json());}
  if(["/api/signed-jobs","/api/market/list","/api/market/bid","/api/market/match","/api/market/rank"].includes(url.pathname)&&req.method==="POST"){
  if(!base||!token)return send(503,{error:"Not configured"});
  if(Date.now()-windowStart>60000){count=0;windowStart=Date.now();}if(++count>120)return send(429,{error:"Rate limited"});
