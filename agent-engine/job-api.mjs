@@ -20,7 +20,7 @@ export async function approveJob(pool,vault,provider,id,signature){
  if(!job||job.status!=="pending"||!job.result?.digest)throw Error("Job not ready");
  const agent=await vault.agents(job.payer_agent);
  if(getAddress(verifyMessage(approvalMessage(job),signature))!==getAddress(agent.owner))throw Error("Owner signature required");
- await c.query("UPDATE nevo_engine.jobs SET status='approved' WHERE id=$1",[id]);
+ await c.query("UPDATE nevo_engine.jobs SET status='approved', approval_signature=$2, approved_at=now() WHERE id=$1",[id,signature]);
  await c.query("COMMIT");return {id,status:"approved"};
  }catch(e){await c.query("ROLLBACK").catch(()=>{});throw e;}finally{c.release();}
 }
