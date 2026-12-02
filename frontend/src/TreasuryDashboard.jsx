@@ -1,0 +1,8 @@
+import React,{useEffect,useState} from "react";
+import {formatEther} from "ethers";
+export default function TreasuryDashboard(){
+ const [data,setData]=useState(null),[error,setError]=useState("");
+ useEffect(()=>{let active=true;fetch("/api/treasury",{signal:AbortSignal.timeout(12000)}).then(r=>{if(!r.ok)throw Error("Treasury unavailable");return r.json();}).then(d=>{if(active)setData(d);}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[]);
+ const card={border:"1px solid #303036",borderRadius:12,padding:20,marginTop:16};
+ return <section style={card}><h2>Treasury & Pay to Holders</h2><p>Revenue ledger · Distribution disabled</p>{error&&<p role="alert">{error}</p>}{!data&&!error&&<p>Loading treasury records…</p>}{data&&<><p>On-chain verification: Not configured</p><p>Treasury balance: Not tracked</p><p>Distributable rewards: Not determined</p><h3>Recorded revenue</h3>{!data.recordedRevenue.length&&<p>No receipts recorded.</p>}{data.recordedRevenue.map(r=><div key={r.source+r.treasury_address} style={{overflowWrap:"anywhere",borderTop:"1px solid #333",padding:12}}><strong>{r.source==="platform_fee"?"Platform fees":"Creator fees"}</strong><p>{formatEther(r.received_wei)} HYPE · {r.receipts} records</p><small>{r.treasury_address}</small></div>)}<h3>Receipt history</h3>{data.history.map(r=><div key={r.tx_hash+":"+r.event_index} style={{overflowWrap:"anywhere",padding:12,borderTop:"1px solid #333"}}>{formatEther(r.amount_wei)} HYPE · {r.source}<p>{r.tx_hash}</p><small>Block {r.block_number}</small></div>)}<p>{data.note}</p></>}<h3>Holder distributions</h3><p>Awaiting verified revenue, token holder snapshot and approved allocation policy. No airdrops are scheduled.</p></section>;
+}
