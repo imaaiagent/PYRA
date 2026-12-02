@@ -48,4 +48,9 @@ CREATE TABLE IF NOT EXISTS nevo_engine.market_bids (
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(listing_id,worker_agent)
 );
+CREATE TABLE IF NOT EXISTS nevo_engine.bid_recommendations (
+ slot bigint NOT NULL, listing_id uuid NOT NULL REFERENCES nevo_engine.open_listings(id),
+ worker_agent numeric(78,0) NOT NULL, profile text NOT NULL, report jsonb NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(slot,listing_id,worker_agent,profile)
+);
 COMMIT;
