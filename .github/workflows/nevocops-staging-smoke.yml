@@ -1,0 +1,37 @@
+name: NEVOCOPS staging smoke
+on:
+  workflow_dispatch:
+  push:
+    branches: [nevocops-mainnet]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Verify staging endpoints
+        env:
+          BASE: https://nevocops-staging-production.up.railway.app
+        run: |
+          node --input-type=module <<'JS'
+          const paths=["/health","/api/economy","/api/agents","/api/treasury","/api/distribution/history","/api/marketplace","/api/reputation","/api/decision-history","/api/open-listings","/api/bid-recommendations"];
+          let failed=[];
+          for(let attempt=1;attempt<=4;attempt++){
+            failed=[];
+            for(const path of paths){
+              try{
+                const r=await fetch(process.env.BASE+path,{signal:AbortSignal.timeout(15000),redirect:"error"});
+                if(!r.ok)throw Error("HTTP "+r.status);
+                if(path.startsWith("/api/")){const data=await r.json();if(!data||typeof data!=="object"||data.error)throw Error("Invalid response");}
+                console.log("PASS",path);
+              }catch(e){failed.push(path);console.log("FAIL",path,e.message);}
+            }
+            if(!failed.length)break;
+            if(attempt<4)await new Promise(r=>setTimeout(r,20000));
+          }
+          if(failed.length)process.exitCode=1;
+          JS
