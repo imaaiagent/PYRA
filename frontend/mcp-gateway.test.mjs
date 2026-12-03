@@ -43,3 +43,27 @@ test("balance and opportunities remain read-only and reject missing data",async(
  assert.equal((await dispatchMcp(rpc("tools/call",{name}),load)).result.isError,true);
  }
 });
+
+test("matching is optional and exposes no payment authority",async()=>{
+ const listingId="12345678-1234-4234-8234-123456789abc",jobId="12345678-1234-4234-8234-123456789abd";
+ const args={listingId,workerAgent:"8"};
+ const call=rpc("tools/call",{name:"match_job",arguments:args});
+ let calls=0;
+ const matchJob=async input=>{calls++;assert.deepEqual(input,args);return {listingId,jobId,state:"matched",paymentAuthorized:false,escrowed:false};};
+ assert.equal((await dispatchMcp(call,load)).error.code,-32602);
+ const list=await dispatchMcp(rpc("tools/list"),load,{matchJob});
+ assert.equal(list.result.tools.length,7);
+ assert.equal(list.result.tools.at(-1).annotations.readOnlyHint,false);
+ const result=await dispatchMcp(call,load,{matchJob});
+ assert.deepEqual(JSON.parse(result.result.content[0].text),{listingId,jobId,state:"matched",paymentAuthorized:false,escrowed:false});
+ assert.equal(calls,1);
+ for(const bad of [{...args,workerAgent:"0"},{...args,listingId:"bad"},{...args,paymentAuthorized:true}]){
+ assert.equal((await dispatchMcp(rpc("tools/call",{name:"match_job",arguments:bad}),load,{matchJob})).error.code,-32602);
+ }
+ assert.equal((await dispatchMcp(rpc("tools/call",{name:"match_job",arguments:{...args,workerAgent:"7"}}),load,{matchJob})).result.isError,true);
+ assert.equal(calls,1);
+ for(const bad of [{paymentAuthorized:true},{escrowed:true},{jobId:"bad"},{listingId:jobId}]){
+ const result=await dispatchMcp(call,load,{matchJob:async()=>({listingId,jobId,state:"matched",paymentAuthorized:false,escrowed:false,...bad})});
+ assert.equal(result.result.isError,true);
+ }
+});
