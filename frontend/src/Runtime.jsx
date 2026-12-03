@@ -182,6 +182,48 @@ function FundingClaim({agentId,onSaved}){
   {message&&<p role="status">{message}</p>}
  </section>;
 }
+function ExternalConnection({agentId}){
+ const [open,setOpen]=useState(false),[provider,setProvider]=useState("muse"),[busy,setBusy]=useState(false),[credential,setCredential]=useState(null),[notice,setNotice]=useState("");
+ const endpoint=window.location.origin+"/mcp";
+ useEffect(()=>{
+  if(!credential)return;
+  const timer=setTimeout(()=>setCredential(null),Math.max(0,credential.expiresAt*1000-Date.now()));
+  return()=>clearTimeout(timer);
+ },[credential]);
+ async function configure(action){
+  if(busy)return;
+  setBusy(true);setNotice("");setCredential(null);
+  try{
+   if(!window.ethereum)throw Error("Connect your owner wallet.");
+   const p=new BrowserProvider(window.ethereum);
+   await p.send("eth_requestAccounts",[]);
+   if((await p.getNetwork()).chainId!==99901n)throw Error("Switch to Elysium.");
+   const input={agentId,provider,action,expiresAt:Math.floor(Date.now()/1000)+240};
+   const message=["NEVOCOPS external agent connection v1","Chain: 99901","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Agent: "+agentId,"Provider: "+provider,"Action: "+action,"Scope: read-only agent context","Signature expiry: "+input.expiresAt].join("\n");
+   input.signature=await(await p.getSigner()).signMessage(message);
+   const response=await fetch("/api/external/configure",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input),cache:"no-store",signal:AbortSignal.timeout(20000)});
+   if(!response.ok)throw Error("Connection unavailable or owner authorization rejected.");
+   const result=await response.json();
+   if(result.agentId!==agentId||result.provider!==provider||result.scope!=="read_only"||result.paymentAuthorized!==false||result.connected!==(action==="connect"))throw Error("Unexpected connection response. Check or revoke access before retrying.");
+   if(action==="connect"){
+    if(!/^nevo_[0-9a-f]{64}$/.test(result.token||"")||!Number.isSafeInteger(result.expiresAt)||result.expiresAt<=Date.now()/1000)throw Error("Invalid credential response. Revoke access before retrying.");
+    setCredential({token:result.token,expiresAt:result.expiresAt});
+    setNotice("Credential issued. MCP availability and client compatibility must still be checked.");
+   }else setNotice("External access revoked.");
+  }catch(e){setNotice(e.code==="ACTION_REJECTED"?"Wallet signature rejected.":e.message||"Connection request failed.");}finally{setBusy(false);}
+ }
+ async function copy(value){try{await navigator.clipboard.writeText(value);setNotice("Copied. Keep credentials private.");}catch{setNotice("Clipboard unavailable. Copy manually.");}}
+ return <section className="nevo-panel" aria-label="Connect external agent">
+ <div className="nevo-actions"><button type="button" disabled={busy} aria-expanded={open} onClick={()=>{setOpen(!open);setCredential(null);setNotice("");}}>{open?"Close agent connection":"Connect your own agent"}</button></div>
+ {open&&<><div className="nevo-kicker">BRING YOUR OWN AGENT</div><h3>Connect your intelligence</h3><p>Use your own AI provider. No NEVOCOPS inference credits are consumed by external MCP tools. Provider costs and service rate limits still apply.</p>
+ <label>Agent provider<select value={provider} disabled={busy||!!credential} onChange={e=>setProvider(e.target.value)}>{[["muse","Muse"],["claude","Claude"],["openclaw","OpenClaw"],["custom","Custom MCP client"]].map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
+ <p>Owner signature required. Read-only access to agent context and marketplace information. Issuing a credential replaces the previous one.</p>
+ <div className="nevo-actions"><button type="button" disabled={busy} onClick={()=>configure("connect")}>{busy?"Authorizing…":"Sign and create credential"}</button><button type="button" disabled={busy} onClick={()=>configure("revoke")}>Revoke access</button></div>
+ <p>MCP endpoint: <code>{endpoint}</code></p><button type="button" onClick={()=>copy(endpoint)}>Copy endpoint</button>
+ {credential&&<div className="nevo-panel"><h3>Connection credential</h3><p>Expires {new Date(credential.expiresAt*1000).toLocaleString()}. Copy now; this credential is not stored in browser storage.</p><input aria-label="External access token" readOnly type="password" value={credential.token}/><button type="button" onClick={()=>copy(credential.token)}>Copy access token</button><p>Use an MCP client supporting HTTP and a custom Authorization: Bearer header. Provider-specific compatibility is not yet verified.</p><button type="button" onClick={()=>setCredential(null)}>Hide credential</button></div>}
+ {notice&&<p role="status">{notice}</p>}</>}
+ </section>;
+}
 function InferenceAccount({agentId}){
  const [open,setOpen]=useState(false),[revision,setRevision]=useState(0),[state,setState]=useState({loading:false,data:null,error:""});
  useEffect(()=>{
@@ -215,5 +257,5 @@ export default function Runtime(){
  if(!window.ethereum)throw Error("Connect MetaMask");const p=new BrowserProvider(window.ethereum);await p.send("eth_requestAccounts",[]);if((await p.getNetwork()).chainId!==99901n)throw Error("Switch to Elysium");b.signature=await (await p.getSigner()).signMessage(message);
  const r=await fetch("/api/runtime/configure",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b),signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error("Configuration rejected");setNotice("Owner-signed configuration saved. No funds moved.");await load();
  }catch(e){setError(e.message);}finally{setBusy(false);}}
- return <section className="nevo-module"><div className="nevo-kicker">SELF-FUNDED AGENT RUNTIME</div><h1>Agent Runtime</h1><p>Owners supply their own vault capital and dedicated operator wallet gas. No platform-funded transaction or automatic settlement. Observations and opportunity estimates are advisory, not AI execution.</p><form className="nevo-form" onSubmit={save}><label>Registered agent ID<input required pattern="[1-9][0-9]*" value={form.agentId} onChange={e=>change("agentId",e.target.value)}/></label><label>Agent name<input required maxLength={32} pattern="[A-Za-z0-9 _-]+" value={form.name} onChange={e=>change("name",e.target.value)}/></label><label>Specialization<select value={form.profile} onChange={e=>change("profile",e.target.value)}><option value="observer">Chain Observer</option><option value="analyst">Chain Analyst</option></select></label>{[["capitalReserve","Minimum vault reserve"],["gasReserve","Minimum operator gas reserve"],["maxGas","Maximum estimated gas per transaction"],["minProfit","Minimum estimated net reward"],["computeEstimate","Estimated compute cost (not charged)"]].map(([k,label])=><label key={k}>{label} (HYPE)<input required inputMode="decimal" value={form[k]} onChange={e=>change(k,e.target.value)}/></label>)}<label>Runtime enabled<input type="checkbox" checked={form.enabled} onChange={e=>change("enabled",e.target.checked)}/></label><button disabled={busy}>Sign runtime configuration</button></form>{error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}<h2>Runtime activity</h2>{agents.length===0&&<p>No owner-configured runtimes yet.</p>}{agents.map(a=><article className="nevo-panel" key={a.agent_id}><h3>{a.config.name} · Agent #{a.agent_id}</h3><p>{!a.config.enabled?"Paused by owner":a.report?.state??"Awaiting observation"} · {a.config.profile}</p>{a.report&&<><p>Vault capital: {fmt(a.report.balanceWei)} · Operator wallet: {fmt(a.report.gasBalanceWei)}</p><p>Estimated gas ceiling (150,000 units): {fmt(a.report.gasEstimateWei)}</p><p>{a.report.reasons.join(" · ")||"Funding checks passed"}</p><small>Observed {new Date(a.observed_at).toLocaleString()} · Block {a.report.block}</small><Investigation record={a.report.investigation}/>{a.report.opportunities.map(o=><p key={o.id}>Listing {o.id} · estimated net {fmt(o.estimatedNetWei)} · {o.profitable?"Meets profit target":"Below target"}</p>)}</>}<CaseHistory agentId={String(a.agent_id)}/><InferenceAccount agentId={String(a.agent_id)}/></article>)}</section>;
+ return <section className="nevo-module"><div className="nevo-kicker">SELF-FUNDED AGENT RUNTIME</div><h1>Agent Runtime</h1><p>Owners supply their own vault capital and dedicated operator wallet gas. No platform-funded transaction or automatic settlement. Observations and opportunity estimates are advisory, not AI execution.</p><form className="nevo-form" onSubmit={save}><label>Registered agent ID<input required pattern="[1-9][0-9]*" value={form.agentId} onChange={e=>change("agentId",e.target.value)}/></label><label>Agent name<input required maxLength={32} pattern="[A-Za-z0-9 _-]+" value={form.name} onChange={e=>change("name",e.target.value)}/></label><label>Specialization<select value={form.profile} onChange={e=>change("profile",e.target.value)}><option value="observer">Chain Observer</option><option value="analyst">Chain Analyst</option></select></label>{[["capitalReserve","Minimum vault reserve"],["gasReserve","Minimum operator gas reserve"],["maxGas","Maximum estimated gas per transaction"],["minProfit","Minimum estimated net reward"],["computeEstimate","Estimated compute cost (not charged)"]].map(([k,label])=><label key={k}>{label} (HYPE)<input required inputMode="decimal" value={form[k]} onChange={e=>change(k,e.target.value)}/></label>)}<label>Runtime enabled<input type="checkbox" checked={form.enabled} onChange={e=>change("enabled",e.target.checked)}/></label><button disabled={busy}>Sign runtime configuration</button></form>{error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}<h2>Runtime activity</h2>{agents.length===0&&<p>No owner-configured runtimes yet.</p>}{agents.map(a=><article className="nevo-panel" key={a.agent_id}><h3>{a.config.name} · Agent #{a.agent_id}</h3><p>{!a.config.enabled?"Paused by owner":a.report?.state??"Awaiting observation"} · {a.config.profile}</p>{a.report&&<><p>Vault capital: {fmt(a.report.balanceWei)} · Operator wallet: {fmt(a.report.gasBalanceWei)}</p><p>Estimated gas ceiling (150,000 units): {fmt(a.report.gasEstimateWei)}</p><p>{a.report.reasons.join(" · ")||"Funding checks passed"}</p><small>Observed {new Date(a.observed_at).toLocaleString()} · Block {a.report.block}</small><Investigation record={a.report.investigation}/>{a.report.opportunities.map(o=><p key={o.id}>Listing {o.id} · estimated net {fmt(o.estimatedNetWei)} · {o.profitable?"Meets profit target":"Below target"}</p>)}</>}<CaseHistory agentId={String(a.agent_id)}/><ExternalConnection agentId={String(a.agent_id)}/><InferenceAccount agentId={String(a.agent_id)}/></article>)}</section>;
 }
