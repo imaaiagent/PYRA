@@ -149,4 +149,13 @@ CREATE TABLE IF NOT EXISTS nevo_engine.external_agent_connections (
 );
 ALTER TABLE nevo_engine.native_trial_claims ADD COLUMN IF NOT EXISTS analysis text;
 ALTER TABLE nevo_engine.native_trial_claims ADD COLUMN IF NOT EXISTS completed_at timestamptz;
+-- External submissions are proposals only; never populate jobs.result or payment intents.
+CREATE TABLE IF NOT EXISTS nevo_engine.external_job_proposals (
+ job_id uuid PRIMARY KEY REFERENCES nevo_engine.jobs(id),
+ worker_agent numeric(78,0) NOT NULL CHECK(worker_agent>0),
+ owner text NOT NULL CHECK(owner ~ '^0x[0-9a-f]{40}$'),
+ result_text text NOT NULL CHECK(octet_length(result_text) BETWEEN 1 AND 2048),
+ result_digest text NOT NULL CHECK(length(result_digest)=64),
+ created_at timestamptz NOT NULL DEFAULT now()
+);
 COMMIT;
