@@ -1,3 +1,4 @@
+import {bidOpportunity} from "./external-opportunities.mjs";
 import {JsonRpcProvider,FetchRequest} from "ethers";
 import {setTimeout as delay} from "node:timers/promises";
 import {openRunnerStore} from "./external-runner-store.mjs";
@@ -30,6 +31,9 @@ async function main(){
  state=await store.load();
  if(state.expiresAt*1000<=Date.now())throw Error("Credential expired");
  const result=await runExternalTick({state,save:s=>store.save(s),provider,...transport});
+ if(process.env.EXTERNAL_RUNNER_BIDDING_ENABLED==="true"){
+ try{const bid=await bidOpportunity({state:result.state,call:transport.call,minimumRewardWei:process.env.EXTERNAL_RUNNER_MINIMUM_REWARD_WEI});console.log("External opportunity tick; bid confirmed:",bid.bid);}catch{console.error("External opportunity bid not confirmed");}
+ }
  failures=0;console.log("External runner tick complete; submissions:",result.submitted);
  }catch{
  failures++;
