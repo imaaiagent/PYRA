@@ -201,4 +201,21 @@ CREATE TABLE IF NOT EXISTS nevo_engine.external_bid_daily_usage (
  bids integer NOT NULL CHECK(bids BETWEEN 0 AND 20),
  PRIMARY KEY(agent_id,usage_day)
 );
+-- Assignment authority only: no escrow, approval or transfer permission.
+CREATE TABLE IF NOT EXISTS nevo_engine.external_match_policies (
+ agent_id numeric(78,0) PRIMARY KEY REFERENCES nevo_engine.runtime_profiles(agent_id),
+ owner text NOT NULL,
+ enabled boolean NOT NULL,
+ max_matches integer NOT NULL CHECK(max_matches BETWEEN 0 AND 20),
+ max_reward_wei numeric(78,0) NOT NULL CHECK(max_reward_wei>0),
+ daily_budget_wei numeric(78,0) NOT NULL CHECK(daily_budget_wei>=max_reward_wei),
+ signature_expiry bigint NOT NULL
+);
+CREATE TABLE IF NOT EXISTS nevo_engine.external_match_usage (
+ agent_id numeric(78,0) NOT NULL REFERENCES nevo_engine.runtime_profiles(agent_id),
+ usage_day date NOT NULL,
+ matches integer NOT NULL CHECK(matches BETWEEN 0 AND 20),
+ promised_wei numeric(78,0) NOT NULL CHECK(promised_wei>=0),
+ PRIMARY KEY(agent_id,usage_day)
+);
 COMMIT;
