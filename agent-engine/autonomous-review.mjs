@@ -1,7 +1,7 @@
 import {getAddress} from "ethers";
 import {externalOwnerAllowed} from "./external-agents.mjs";
 import {verifyExternalSnapshot} from "./external-job-verification.mjs";
-// Run bounded, read-only evidence reviews. Never approve jobs or create payment intents.
+// Reviews never approve jobs or create payment intents. Optional preparation copies only freshly verified results.
 export async function runAutonomousReviews({pool,provider,vault,env=process.env,limit=5}){
  if(env.EXTERNAL_AGENT_ENABLED!=="true"||env.EXTERNAL_AUTONOMY_ENABLED!=="true"||env.EXTERNAL_AUTO_REVIEW_ENABLED!=="true")return 0;
  if(!Number.isSafeInteger(limit)||limit<1||limit>20)throw Error("Invalid batch limit");
@@ -22,6 +22,10 @@ export async function runAutonomousReviews({pool,provider,vault,env=process.env,
  evidence=await verifyExternalSnapshot({provider,proposal:{...row,created_at:row.proposal_created},job:{...row,created_at:row.job_created}});
  }catch{/* Unknown or invalid evidence stays unverified; retry later. */}
  await client.query("INSERT INTO nevo_engine.external_evidence_checks(job_id,result_digest,evidence) VALUES($1,$2,$3::jsonb) ON CONFLICT(job_id) DO UPDATE SET result_digest=EXCLUDED.result_digest,evidence=EXCLUDED.evidence,checked_at=now()",[row.job_id,row.result_digest,evidence?JSON.stringify(evidence):null]);
+ if(evidence&&env.EXTERNAL_PREPARE_VERIFIED_RESULTS_ENABLED==="true"){
+ const result={result:JSON.parse(row.result_text),digest:row.result_digest,paymentAuthorized:false};
+ await client.query("UPDATE nevo_engine.jobs SET result=$2::jsonb WHERE id=$1 AND status='pending' AND result IS NULL",[row.job_id,JSON.stringify(result)]);
+ }
  await client.query("COMMIT");count++;
  }catch(e){await client.query("ROLLBACK").catch(()=>{});throw e;}finally{client.release();}
  }
