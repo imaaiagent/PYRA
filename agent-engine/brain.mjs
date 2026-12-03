@@ -22,14 +22,16 @@ export async function analyzeFundedCase({pool,agentId,slot,investigation,env=pro
  let attempted=false;
  try{
  attempted=true;
- const response=await fetcher("https://api.openai.com/v1/chat/completions",{method:"POST",redirect:"error",headers:{Authorization:"Bearer "+env.OPENAI_API_KEY,"Content-Type":"application/json"},signal:AbortSignal.timeout(12000),body:JSON.stringify({model:env.OPENAI_MODEL,max_completion_tokens:maxOutputTokens,messages:[{role:"system",content:system},{role:"user",content:payload}]})});
+ const response=await fetcher("https://api.openai.com/v1/chat/completions",{method:"POST",redirect:"error",headers:{Authorization:"Bearer "+env.OPENAI_API_KEY,"Content-Type":"application/json","X-Client-Request-Id":requestId},signal:AbortSignal.timeout(12000),body:JSON.stringify({model:env.OPENAI_MODEL,max_completion_tokens:maxOutputTokens,messages:[{role:"system",content:system},{role:"user",content:payload}]})});
  if(!response.ok)throw Error("Provider response unavailable");
  const data=await response.json();
  const inputTokens=data.usage?.prompt_tokens,outputTokens=data.usage?.completion_tokens;
  if(!Number.isSafeInteger(inputTokens)||inputTokens<0||inputTokens>maxInputTokens||!Number.isSafeInteger(outputTokens)||outputTokens<0||outputTokens>maxOutputTokens)throw Error("Usage outside reservation");
  const actualCostWei=inferenceQuote({...rates,inputTokens,outputTokens}).costWei;
+ const safeId=v=>typeof v==="string"&&/^[A-Za-z0-9_.:-]{1,200}$/.test(v)?v:null;
+ const providerEvidence={provider:"openai",clientRequestId:requestId,providerRequestId:safeId(response.headers?.get?.("x-request-id")),completionId:safeId(data.id),returnedModel:safeId(data.model),inputRateWei:rates.inputRateWei,outputRateWei:rates.outputRateWei,invoiceVerified:false};
  const explanation=data.choices?.[0]?.message?.content;
- const caseResult={state:"settled",requestId,modelCalled:true,model:env.OPENAI_MODEL,inputTokens,outputTokens,chargedWei:actualCostWei,maxCostWei,basis:"configured_token_tariff",providerInvoiceVerified:false,analysis:typeof explanation==="string"?explanation.slice(0,2000):null,paymentAuthorized:false};
+ const caseResult={state:"settled",requestId,modelCalled:true,model:env.OPENAI_MODEL,inputTokens,outputTokens,chargedWei:actualCostWei,maxCostWei,basis:"configured_token_tariff",providerInvoiceVerified:false,providerEvidence,analysis:typeof explanation==="string"?explanation.slice(0,2000):null,paymentAuthorized:false};
  await ledger.resolveInference(pool,{agentId,requestId,state:"settled",actualCostWei,inputTokens,outputTokens,caseResult});
  return caseResult;
  }catch{
