@@ -1,6 +1,7 @@
 import {preparePayment,reconcilePayment} from "./payment.mjs";
 import {Transaction,Contract,verifyMessage,getAddress,Interface} from "ethers";
 import {approvalMessage} from "./job-api.mjs";
+import {revalidateSettlement,checkSignedGas} from "./settlement-execution.mjs";
 export function validateStoredPayment(p){
  const tx=Transaction.from(p.signed_transaction);
  const abi=new Interface(["function pay(uint256,uint256,uint256)"]);
@@ -8,30 +9,33 @@ export function validateStoredPayment(p){
  if(tx.hash!==p.tx_hash||tx.chainId!==99901n||tx.to?.toLowerCase()!=="0xd22c2f4a5cc681397a37aa29fb8ad0ce23b661dd"||tx.from?.toLowerCase()!==p.operator_address.toLowerCase()||BigInt(tx.nonce)!==BigInt(p.nonce)||tx.value!==0n||tx.data!==expected)throw Error("Invalid stored payment");
  return tx;
 }
-export async function stagePayment(pool,provider,signer,jobId){
+export async function stagePayment(pool,provider,signer,jobId,{delegated=false,env=process.env}={}){
  const operator=(await signer.getAddress()).toLowerCase();
  const c=await pool.connect();
  try{
  await c.query("BEGIN");
  await c.query("SELECT pg_advisory_xact_lock(hashtext($1))",[operator]);
  const {rows:[job]}=await c.query("SELECT * FROM nevo_engine.jobs WHERE id=$1 AND status='approved' FOR UPDATE",[jobId]);
- if(!job||!job.approval_signature||!job.approved_at)throw Error("Persisted owner approval required");
+ if(!job||!job.approved_at)throw Error("Persisted owner approval required");
  const vault=new Contract("0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD",["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],provider);
  if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
  const agent=await vault.agents(job.payer_agent);
- if(getAddress(verifyMessage(approvalMessage(job),job.approval_signature))!==getAddress(agent.owner))throw Error("Invalid persisted approval");
+ let authorization=null;
+ if(delegated){authorization=await revalidateSettlement({client:c,provider,job,operator,env});}
+ else if(!job.approval_signature||getAddress(verifyMessage(approvalMessage(job),job.approval_signature))!==getAddress(agent.owner))throw Error("Invalid persisted approval");
  const {rows:[existing]}=await c.query("SELECT job_id,tx_hash,status FROM nevo_engine.payment_intents WHERE job_id=$1",[jobId]);
  if(existing){await c.query("COMMIT");return existing;}
  const {rows:[last]}=await c.query("SELECT max(nonce) AS nonce FROM nevo_engine.payment_intents WHERE chain_id=99901 AND operator_address=$1",[operator]);
  const pending=await provider.getTransactionCount(operator,"pending");
  const nonce=Math.max(pending,last.nonce===null?0:Number(last.nonce)+1);
  const p=await preparePayment({provider,signer,from:BigInt(job.payer_agent),to:BigInt(job.worker_agent),amount:BigInt(job.reward_wei),nonce});
+ if(authorization)checkSignedGas(Transaction.from(p.raw),authorization.policy,authorization.balance);
  await c.query("INSERT INTO nevo_engine.payment_intents(job_id,chain_id,operator_address,nonce,tx_hash,signed_transaction,status) VALUES($1,99901,$2,$3,$4,$5,'signed')",[jobId,operator,nonce,p.hash,p.raw]);
  await c.query("COMMIT");
  return {job_id:jobId,tx_hash:p.hash,status:"signed"};
  }catch(e){await c.query("ROLLBACK").catch(()=>{});throw e;}finally{c.release();}
 }
-export async function recoverPayment(pool,provider,jobId,{broadcast=false}={}){
+export async function recoverPayment(pool,provider,jobId,{broadcast=false,delegated=false,env=process.env}={}){
  if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
  const c=await pool.connect();
  try{
@@ -42,6 +46,10 @@ export async function recoverPayment(pool,provider,jobId,{broadcast=false}={}){
  validateStoredPayment(p);
  let {status}=await reconcilePayment(provider,{hash:p.tx_hash,from:p.payer_agent,to:p.worker_agent,amount:p.reward_wei});
  if(status==="uncertain"&&broadcast){
+ const {rows:[job]}=await c.query("SELECT * FROM nevo_engine.jobs WHERE id=$1 FOR UPDATE",[jobId]);
+ if(!job||job.status!=="approved")throw Error("Approved job required");
+ if(delegated){const a=await revalidateSettlement({client:c,provider,job,operator:p.operator_address,env});checkSignedGas(Transaction.from(p.signed_transaction),a.policy,a.balance);}
+ else if(!job.approval_signature)throw Error("Manual approval required");
  try{await provider.broadcastTransaction(p.signed_transaction);status="submitted";}catch{status="uncertain";}
  }
  if(status==="confirmed"||status==="failed"){
