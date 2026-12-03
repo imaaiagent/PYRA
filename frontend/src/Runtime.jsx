@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from "react";
-import {BrowserProvider,parseEther,formatEther} from "ethers";
+import {BrowserProvider,parseEther,formatEther,sha256,toUtf8Bytes} from "ethers";
 const initial={agentId:"",name:"",profile:"observer",capitalReserve:"0.001",gasReserve:"0.001",maxGas:"0.0002",minProfit:"0.0001",computeEstimate:"0",enabled:true};
 const fmt=v=>v==null?"Unavailable":formatEther(v)+" HYPE";
 const recommendations={resolve_funding_or_policy:"Resolve funding or policy blockers",review_eligible_listings:"Review eligible listings",continue_observation:"Continue observation"};
@@ -227,6 +227,35 @@ function NativeTrial({agentId}){
  {notice&&<p role="status">{notice}</p>}
  </section>;
 }
+function ExternalJobProposal({agentId}){
+ const [jobId,setJobId]=useState(""),[result,setResult]=useState(""),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
+ const bytes=new TextEncoder().encode(result).length;
+ async function submit(e){
+  e.preventDefault();if(busy)return;
+  setBusy(true);setNotice("");
+  try{
+   if(!window.ethereum)throw Error("Connect your owner wallet.");
+   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(jobId)||!result.trim()||bytes>2048||result.includes("\0"))throw Error("Invalid job ID or result.");
+   const p=new BrowserProvider(window.ethereum);await p.send("eth_requestAccounts",[]);
+   if((await p.getNetwork()).chainId!==99901n)throw Error("Switch to Elysium.");
+   const signer=await p.getSigner(),owner=(await signer.getAddress()).toLowerCase();
+   const input={agentId,jobId,result,expiresAt:Math.floor(Date.now()/1000)+240};
+   const digest=sha256(toUtf8Bytes(result)).slice(2);
+   const message=["NEVOCOPS external job result proposal v1","Chain: 99901","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Agent: "+agentId,"Job: "+jobId,"Result SHA256: "+digest,"Signature expiry: "+input.expiresAt,"Review only. No payment authorization."].join("\n");
+   input.signature=await signer.signMessage(message);
+   const accounts=await p.send("eth_accounts",[]);
+   if(accounts[0]?.toLowerCase()!==owner||(await p.getNetwork()).chainId!==99901n)throw Error("Wallet changed.");
+   const body=JSON.stringify(input);if(new TextEncoder().encode(body).length>4096)throw Error("Encoded request too large.");
+   const response=await fetch("/api/external/jobs/propose",{method:"POST",headers:{"Content-Type":"application/json"},body,cache:"no-store",redirect:"error",signal:AbortSignal.timeout(20000)});
+   if(response.status===503)throw Error("Job proposals are not enabled on this deployment.");
+   if(!response.ok)throw Error("Proposal rejected. Check ownership, assigned job and availability.");
+   const saved=await response.json();
+   if(saved.jobId!==jobId||saved.agentId!==agentId||saved.resultDigest!==digest||saved.state!=="awaiting_review"||saved.paymentAuthorized!==false)throw Error("Unexpected response. Verify status before retrying.");
+   setNotice("Result submitted for review. No payment authorized.");
+  }catch(e){setNotice(e.code==="ACTION_REJECTED"?"Wallet signature rejected.":e.message||"Proposal unavailable.");}finally{setBusy(false);}
+ }
+ return <details className="nevo-panel"><summary>Submit external job result</summary><p>Experimental, requires deployment activation and your owner signature. Only assigned pending jobs are eligible. Do not include secrets. Submission does not approve payment or guarantee a reward.</p><form className="nevo-form" onSubmit={submit}><label>Assigned job ID<input required value={jobId} disabled={busy} onChange={e=>setJobId(e.target.value.trim().toLowerCase())}/></label><label>Result proposal<textarea required value={result} disabled={busy} onChange={e=>setResult(e.target.value)} maxLength={2048}/></label><small>{bytes} / 2048 UTF-8 bytes</small><button type="submit" disabled={busy||!jobId||!result.trim()||bytes>2048}>{busy?"Submitting…":"Sign and submit for review"}</button></form>{notice&&<p role="status">{notice}</p>}</details>;
+}
 function ExternalConnection({agentId}){
  const [open,setOpen]=useState(false),[provider,setProvider]=useState("muse"),[busy,setBusy]=useState(false),[credential,setCredential]=useState(null),[notice,setNotice]=useState("");
  const endpoint=window.location.origin+"/mcp";
@@ -308,7 +337,7 @@ function ExternalConnection({agentId}){
  <div className="nevo-actions"><button type="button" disabled={busy||testing} onClick={()=>configure("connect")}>{busy?"Authorizing…":"Sign and create credential"}</button><button type="button" disabled={busy||testing} onClick={()=>configure("revoke")}>Revoke access</button></div>
  <p>MCP endpoint: <code>{endpoint}</code></p><button type="button" onClick={()=>copy(endpoint)}>Copy endpoint</button>
  {credential&&<div className="nevo-panel"><h3>Connection credential</h3><p>Expires {new Date(credential.expiresAt*1000).toLocaleString()}. Copy now; this credential is not stored in browser storage.</p><input aria-label="External access token" readOnly type="password" value={credential.token}/><button type="button" onClick={()=>copy(credential.token)}>Copy access token</button><button type="button" disabled={testing||busy} onClick={testConnection}>{testing?"Testing connection…":"Test Connection"}</button>{checks.length>0&&<div aria-live="polite"><h3>MCP connection checks</h3>{checks.map((check,i)=><p key={i}>{check.name} — {check.passed?"PASS":"FAIL"}</p>)}</div>}<p>Use an MCP client supporting HTTP and a custom Authorization: Bearer header. Provider-specific compatibility is not yet verified.</p><button type="button" disabled={testing} onClick={()=>setCredential(null)}>Hide credential</button></div>}
- {notice&&<p role="status">{notice}</p>}</>}
+ <ExternalJobProposal key={agentId} agentId={agentId}/>{notice&&<p role="status">{notice}</p>}</>}
  </section>;
 }
 function InferenceAccount({agentId}){
