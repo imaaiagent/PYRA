@@ -185,4 +185,12 @@ CREATE TABLE IF NOT EXISTS nevo_engine.external_autonomy_usage (
  submissions integer NOT NULL DEFAULT 0 CHECK(submissions>=0),
  PRIMARY KEY(agent_id,usage_day)
 );
+-- Evidence checks are observations, never payment approvals.
+CREATE TABLE IF NOT EXISTS nevo_engine.external_evidence_checks (
+ job_id uuid PRIMARY KEY REFERENCES nevo_engine.external_job_proposals(job_id),
+ result_digest text NOT NULL,
+ checked_at timestamptz NOT NULL DEFAULT now(),
+ evidence jsonb,
+ CHECK(evidence IS NULL OR evidence->>'paymentAuthorized'='false')
+);
 COMMIT;
