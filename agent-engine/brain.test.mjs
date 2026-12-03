@@ -3,11 +3,12 @@ import assert from "node:assert/strict";
 import {analyzeFundedCase} from "./brain.mjs";
 function fixture(){
  const calls=[];
- const env={INFERENCE_BRAIN_ENABLED:"true",INFERENCE_FUNDING_ENABLED:"true",INFERENCE_PROVIDER_COST_READY:"true",OPENAI_API_KEY:"test-only",OPENAI_MODEL:"test-model",INFERENCE_INPUT_RATE_WEI:"1000000",INFERENCE_OUTPUT_RATE_WEI:"3000000"};
+ const env={INFERENCE_BILLING_HEALTH_ENABLED:"true",OPENAI_BILLING_PROJECT_ID:"proj_nevocops_test",INFERENCE_PROVIDER_DAILY_BUDGET_USD:"1",INFERENCE_BRAIN_ENABLED:"true",INFERENCE_FUNDING_ENABLED:"true",INFERENCE_PROVIDER_COST_READY:"true",OPENAI_API_KEY:"test-only",OPENAI_MODEL:"test-model",INFERENCE_INPUT_RATE_WEI:"1000000",INFERENCE_OUTPUT_RATE_WEI:"3000000"};
  const investigation={status:"reviewed",directive:"evaluate_profitable_listings",evidence:{blockNumber:42},findings:{profitableListings:1},memory:{priorCases:2}};
  const ledger={reserveInference:async(p,x)=>{calls.push(["reserve",x]);return {created:true};},resolveInference:async(p,x)=>{calls.push(["resolve",x]);}};
  const fetcher=async(url,opts)=>{calls.push(["fetch",JSON.parse(opts.body)]);return {ok:true,json:async()=>({usage:{prompt_tokens:20,completion_tokens:10},choices:[{message:{content:"Review evidence before action."}}]})};};
- return {calls,args:{pool:{},agentId:"1",slot:2,investigation,env,ledger,fetcher}};
+ const pool={query:async()=>({rows:[{provider_nano_usd:"100000000",budget_nano_usd:"1000000000",state:"within_budget",observed_epoch:String(Math.floor(Date.now()/1000))}]})};
+ return {calls,args:{pool,agentId:"1",slot:2,investigation,env,ledger,fetcher}};
 }
 test("brain is disabled by default without reservation or network access",async()=>{
  const f=fixture();f.args.env.INFERENCE_BRAIN_ENABLED="false";
@@ -57,4 +58,13 @@ test("missing or malformed provider identifiers remain explicitly unavailable",a
  f.args.fetcher=async()=>({ok:true,headers:{get:()=>"<invalid>"},json:async()=>({id:"x".repeat(201),usage:{prompt_tokens:20,completion_tokens:10}})});
  const result=await analyzeFundedCase(f.args);
  assert.equal(result.state,"settled");assert.equal(result.providerEvidence.providerRequestId,null);assert.equal(result.providerEvidence.completionId,null);assert.equal(result.providerEvidence.returnedModel,null);assert.equal(result.providerEvidence.invoiceVerified,false);
+});
+
+test("unhealthy billing blocks reservation and provider access",async()=>{
+ const f=fixture();f.args.pool.query=async()=>({rows:[]});
+ assert.equal((await analyzeFundedCase(f.args)).reason,"missing_snapshot");assert.equal(f.calls.length,0);
+ f.args.pool.query=async()=>{throw Error("Database unavailable");};
+ assert.equal((await analyzeFundedCase(f.args)).reason,"billing_unavailable");assert.equal(f.calls.length,0);
+ f.args.env.INFERENCE_BILLING_HEALTH_ENABLED="false";
+ assert.equal((await analyzeFundedCase(f.args)).reason,"billing_health_disabled");assert.equal(f.calls.length,0);
 });
