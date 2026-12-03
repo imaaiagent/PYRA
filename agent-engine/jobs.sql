@@ -193,4 +193,12 @@ CREATE TABLE IF NOT EXISTS nevo_engine.external_evidence_checks (
  evidence jsonb,
  CHECK(evidence IS NULL OR evidence->>'paymentAuthorized'='false')
 );
+-- Persistent bids require a new explicitly signed v2 policy; legacy policies retain their expiry.
+ALTER TABLE nevo_engine.external_bid_policies ADD COLUMN IF NOT EXISTS persistent boolean NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS nevo_engine.external_bid_daily_usage (
+ agent_id numeric(78,0) NOT NULL REFERENCES nevo_engine.runtime_profiles(agent_id),
+ usage_day date NOT NULL,
+ bids integer NOT NULL CHECK(bids BETWEEN 0 AND 20),
+ PRIMARY KEY(agent_id,usage_day)
+);
 COMMIT;
