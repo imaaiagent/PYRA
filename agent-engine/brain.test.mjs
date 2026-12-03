@@ -39,3 +39,22 @@ test("blocked investigations and oversized context skip inference",async()=>{
  f.args.investigation.status="reviewed";f.args.investigation.memory={text:"x".repeat(5000)};
  assert.equal((await analyzeFundedCase(f.args)).reason,"context_too_large");assert.equal(f.calls.length,0);
 });
+
+test("provider evidence records request identity and configured tariff without claiming invoice verification",async()=>{
+ const f=fixture();let sentId;
+ f.args.fetcher=async(url,opts)=>{
+  sentId=opts.headers["X-Client-Request-Id"];
+  return {ok:true,headers:{get:name=>name==="x-request-id"?"req_test123":null},json:async()=>({id:"chatcmpl_test123",model:"test-model-version",usage:{prompt_tokens:20,completion_tokens:10},choices:[{message:{content:"Analysis"}}]})};
+ };
+ const result=await analyzeFundedCase(f.args);
+ assert.equal(result.state,"settled");assert.equal(sentId,result.requestId);
+ assert.deepEqual(result.providerEvidence,{provider:"openai",clientRequestId:result.requestId,providerRequestId:"req_test123",completionId:"chatcmpl_test123",returnedModel:"test-model-version",inputRateWei:"1000000",outputRateWei:"3000000",invoiceVerified:false});
+ assert.equal(result.providerInvoiceVerified,false);
+ assert.deepEqual(f.calls.at(-1)[1].caseResult.providerEvidence,result.providerEvidence);
+});
+test("missing or malformed provider identifiers remain explicitly unavailable",async()=>{
+ const f=fixture();
+ f.args.fetcher=async()=>({ok:true,headers:{get:()=>"<invalid>"},json:async()=>({id:"x".repeat(201),usage:{prompt_tokens:20,completion_tokens:10}})});
+ const result=await analyzeFundedCase(f.args);
+ assert.equal(result.state,"settled");assert.equal(result.providerEvidence.providerRequestId,null);assert.equal(result.providerEvidence.completionId,null);assert.equal(result.providerEvidence.returnedModel,null);assert.equal(result.providerEvidence.invoiceVerified,false);
+});
