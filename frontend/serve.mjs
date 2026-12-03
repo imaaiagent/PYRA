@@ -44,7 +44,12 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
    if(!response.ok)throw Error("Submission rejected");
    return response.json();
   }:undefined;
-  const result=await dispatchMcp(message,async()=>context,{placeBid,submitResult});
+  const matchJob=process.env.EXTERNAL_AUTONOMY_ENABLED==="true"&&process.env.EXTERNAL_MATCHING_ENABLED==="true"?async args=>{
+   const response=await fetch(base+"/external/matching/execute",{method:"POST",headers:{Authorization:credential,"Content-Type":"application/json"},body:JSON.stringify(args),signal:AbortSignal.timeout(15000),redirect:"error",cache:"no-store"});
+   if(!response.ok)throw Error("Assignment rejected");
+   return response.json();
+  }:undefined;
+  const result=await dispatchMcp(message,async()=>context,{placeBid,submitResult,matchJob});
   if(result===null){res.writeHead(202,{"Cache-Control":"no-store"});return res.end();}
   return send(200,result);
  }
@@ -61,6 +66,7 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
  const upstream=await fetch(base+url.pathname.slice(4),{method:"POST",headers:{Authorization:credential,"Content-Type":"application/json"},body:Buffer.concat(parts),signal:AbortSignal.timeout(15000),redirect:"error",cache:"no-store"});
  return send(upstream.status,await upstream.json());
  }
+ if(url.pathname==="/api/external/matching/configure"&&(process.env.EXTERNAL_MCP_ENABLED!=="true"||process.env.EXTERNAL_AUTONOMY_ENABLED!=="true"||process.env.EXTERNAL_MATCHING_ENABLED!=="true"))return send(503,{error:"Matching unavailable"});
  if(url.pathname==="/api/external/autonomy/configure"&&process.env.EXTERNAL_MCP_ENABLED!=="true")return send(503,{error:"Autonomy unavailable"});
  if(url.pathname==="/api/external/bidding/policy"&&(process.env.EXTERNAL_MCP_ENABLED!=="true"||process.env.EXTERNAL_BIDDING_ENABLED!=="true"))return send(503,{error:"External bidding unavailable"});
  if(["/api/external/jobs/propose","/api/external/jobs/review"].includes(url.pathname)&&(process.env.EXTERNAL_MCP_ENABLED!=="true"||process.env.EXTERNAL_JOB_PROPOSALS_ENABLED!=="true"))return send(503,{error:"External job proposals unavailable"});
@@ -82,7 +88,7 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
  return send(upstream.status,await upstream.json());
  }
  if(["/api/decision-history","/api/marketplace","/api/reputation","/api/open-listings","/api/bid-recommendations","/api/economy","/api/treasury","/api/distribution/history","/api/agents","/api/runtime","/api/runtime/inference/funding"].includes(url.pathname)&&req.method==="GET"){if(!base||!token)return send(503,{error:"Not configured"});if(!allowed(req.method))return send(429,{error:"Rate limited"});const upstream=await readUpstream(url.pathname.slice(4));return send(upstream.status,upstream.data);}
- if(["/api/signed-jobs","/api/market/list","/api/market/bid","/api/market/match","/api/market/rank","/api/runtime/configure","/api/runtime/inference/budget","/api/runtime/inference/claim","/api/runtime/inference/deposit-preflight","/api/external/configure","/api/external/jobs/propose","/api/external/jobs/review","/api/external/bidding/policy","/api/external/autonomy/configure","/api/runtime/trial/execute","/api/runtime/trial/status"].includes(url.pathname)&&req.method==="POST"){
+ if(["/api/signed-jobs","/api/market/list","/api/market/bid","/api/market/match","/api/market/rank","/api/runtime/configure","/api/runtime/inference/budget","/api/runtime/inference/claim","/api/runtime/inference/deposit-preflight","/api/external/configure","/api/external/jobs/propose","/api/external/jobs/review","/api/external/bidding/policy","/api/external/autonomy/configure","/api/external/matching/configure","/api/runtime/trial/execute","/api/runtime/trial/status"].includes(url.pathname)&&req.method==="POST"){
  if(!base||!token)return send(503,{error:"Not configured"});
  if(!allowed(req.method))return send(429,{error:"Rate limited"});
  const parts=[];let bytes=0;for await(const chunk of req){bytes+=chunk.length;if(bytes>4096)return send(413,{error:"Too large"});parts.push(chunk);}const raw=Buffer.concat(parts).toString("utf8");const parsed=JSON.parse(raw);if(!parsed||Array.isArray(parsed)||typeof parsed!=="object")return send(400,{error:"JSON object required"});
