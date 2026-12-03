@@ -21,7 +21,7 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
  const url=new URL(req.url,"http://localhost");
  const publicPreview=process.env.NEVOCOPS_PUBLIC_PREVIEW==="true";
  if(url.pathname==="/api/access-mode"&&req.method==="GET")return send(200,{mode:publicPreview?"public_preview":"pilot"});
- if(publicPreview&&(url.pathname==="/mcp"||(url.pathname.startsWith("/api/")&&(req.method!=="GET"||!["/api/economy","/api/job-history","/api/agents"].includes(url.pathname))&&!/^\/api\/live-jobs\/[0-9a-f-]{36}$/i.test(url.pathname)))return send(403,{error:"Public preview is read-only"});
+ if(publicPreview&&(url.pathname==="/mcp"||(url.pathname.startsWith("/api/")&&(req.method!=="GET"||!["/api/economy","/api/job-history","/api/agents"].includes(url.pathname)))))return send(403,{error:"Public preview is read-only"});
 
  if(url.pathname==="/mcp"){
   if(process.env.EXTERNAL_MCP_ENABLED!=="true"||!base)return send(503,{error:"MCP unavailable"});
