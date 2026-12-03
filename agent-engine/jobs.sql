@@ -117,4 +117,16 @@ CREATE TABLE IF NOT EXISTS nevo_engine.inference_funding (
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY(chain_id,tx_hash)
 );
+-- Aggregate provider billing observations, not per-agent invoices.
+CREATE TABLE IF NOT EXISTS nevo_engine.provider_billing_snapshots (
+ project_id text NOT NULL,
+ window_start bigint NOT NULL CHECK(window_start>=0 AND window_start%86400=0),
+ window_end bigint NOT NULL CHECK(window_end>window_start AND window_end%86400=0 AND window_end-window_start<=2678400),
+ observed_at timestamptz NOT NULL DEFAULT now(),
+ provider_nano_usd numeric(30,0) NOT NULL CHECK(provider_nano_usd>=0),
+ budget_nano_usd numeric(30,0) NOT NULL CHECK(budget_nano_usd>=0),
+ state text NOT NULL CHECK(state IN ('incomplete','within_budget','budget_exceeded')),
+ PRIMARY KEY(project_id,window_start,window_end),
+ CHECK(state='incomplete' OR (state='within_budget')=(provider_nano_usd<=budget_nano_usd))
+);
 COMMIT;
