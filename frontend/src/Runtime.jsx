@@ -230,6 +230,48 @@ function NativeTrial({agentId}){
 function ExternalConnection({agentId}){
  const [open,setOpen]=useState(false),[provider,setProvider]=useState("muse"),[busy,setBusy]=useState(false),[credential,setCredential]=useState(null),[notice,setNotice]=useState("");
  const endpoint=window.location.origin+"/mcp";
+ const [testing,setTesting]=useState(false),[checks,setChecks]=useState([]);
+ async function testConnection(){
+  if(!credential||testing||busy)return;
+  setTesting(true);setChecks([]);
+  let id=0,version;
+  const expected=["get_agent_context","get_case_files","get_agent_memory","discover_jobs","get_agent_balance","get_opportunities"];
+  const report=(name,passed)=>setChecks(prev=>[...prev,{name,passed}]);
+  async function rpc(method,params={},notification=false){
+   if(Date.now()>=credential.expiresAt*1000)throw Error("Credential expired");
+   const body={jsonrpc:"2.0",method,params,...(notification?{}:{id:++id})};
+   const res=await fetch(endpoint,{method:"POST",headers:{Authorization:"Bearer "+credential.token,"Content-Type":"application/json",Accept:"application/json, text/event-stream",...(version?{"MCP-Protocol-Version":version}:{})},body:JSON.stringify(body),cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15000)});
+   if(notification){if(res.status!==202)throw Error("Notification rejected");return;}
+   if(!res.ok)throw Error("HTTP "+res.status);
+   const data=await res.json();
+   if(data.jsonrpc!=="2.0"||data.id!==body.id||data.error||!data.result)throw Error("Invalid RPC response");
+   return data.result;
+  }
+  try{
+   setNotice("Testing MCP connection…");
+   const init=await rpc("initialize",{protocolVersion:"2025-06-18",capabilities:{},clientInfo:{name:"nevocops-browser-test",version:"1.0.0"}});
+   if(init.serverInfo?.name!=="nevocops"||!["2025-03-26","2025-06-18","2025-11-25"].includes(init.protocolVersion))throw Error("Unexpected server");
+   version=init.protocolVersion;await rpc("notifications/initialized",{},true);
+   const list=await rpc("tools/list");
+   if(!Array.isArray(list.tools)||!expected.every(name=>list.tools.some(t=>t.name===name&&t.annotations?.readOnlyHint===true)))throw Error("Required tools unavailable");
+   report("MCP handshake and discovery",true);
+   let passed=0;
+   for(const name of expected){
+    try{
+     const result=await rpc("tools/call",{name,arguments:{}});
+     if(result.isError)throw Error("Tool error");
+     const data=JSON.parse(result.content?.[0]?.text||"null");
+     if(data?.agentId!==agentId)throw Error("Agent mismatch");
+     if(name==="get_agent_balance"&&!/^\d+$/.test(data.balance?.vaultBalanceWei||""))throw Error("Invalid balance");
+     if(name==="get_case_files"&&!Array.isArray(data.cases)||name==="get_agent_memory"&&!Array.isArray(data.memory)||name==="discover_jobs"&&!Array.isArray(data.jobs)||name==="get_opportunities"&&!Array.isArray(data.opportunities))throw Error("Invalid tool response");
+     report(name,true);passed++;
+    }catch{report(name,false);}
+   }
+   setNotice(passed+" / 6 MCP tools passed. No AI inference or payments requested.");
+  }catch{report("MCP handshake and discovery",false);setNotice("MCP connection failed. Verify deployment and credential validity.");}
+  finally{setTesting(false);}
+ }
+
  useEffect(()=>{
   if(!credential)return;
   const timer=setTimeout(()=>setCredential(null),Math.max(0,credential.expiresAt*1000-Date.now()));
@@ -237,7 +279,7 @@ function ExternalConnection({agentId}){
  },[credential]);
  async function configure(action){
   if(busy)return;
-  setBusy(true);setNotice("");setCredential(null);
+  setBusy(true);setNotice("");setCredential(null);setChecks([]);
   try{
    if(!window.ethereum)throw Error("Connect your owner wallet.");
    const p=new BrowserProvider(window.ethereum);
@@ -259,13 +301,13 @@ function ExternalConnection({agentId}){
  }
  async function copy(value){try{await navigator.clipboard.writeText(value);setNotice("Copied. Keep credentials private.");}catch{setNotice("Clipboard unavailable. Copy manually.");}}
  return <section className="nevo-panel" aria-label="Connect external agent">
- <div className="nevo-actions"><button type="button" disabled={busy} aria-expanded={open} onClick={()=>{setOpen(!open);setCredential(null);setNotice("");}}>{open?"Close agent connection":"Connect your own agent"}</button></div>
+ <div className="nevo-actions"><button type="button" disabled={busy||testing} aria-expanded={open} onClick={()=>{setOpen(!open);setCredential(null);setNotice("");}}>{open?"Close agent connection":"Connect your own agent"}</button></div>
  {open&&<><div className="nevo-kicker">BRING YOUR OWN AGENT</div><h3>Connect your intelligence</h3><p>Use your own AI provider. No NEVOCOPS inference credits are consumed by external MCP tools. Provider costs and service rate limits still apply.</p>
  <label>Agent provider<select value={provider} disabled={busy||!!credential} onChange={e=>setProvider(e.target.value)}>{[["muse","Muse"],["claude","Claude"],["openclaw","OpenClaw"],["custom","Custom MCP client"]].map(([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>
  <p>Owner signature required. Read-only access to agent context and marketplace information. Issuing a credential replaces the previous one.</p>
- <div className="nevo-actions"><button type="button" disabled={busy} onClick={()=>configure("connect")}>{busy?"Authorizing…":"Sign and create credential"}</button><button type="button" disabled={busy} onClick={()=>configure("revoke")}>Revoke access</button></div>
+ <div className="nevo-actions"><button type="button" disabled={busy||testing} onClick={()=>configure("connect")}>{busy?"Authorizing…":"Sign and create credential"}</button><button type="button" disabled={busy||testing} onClick={()=>configure("revoke")}>Revoke access</button></div>
  <p>MCP endpoint: <code>{endpoint}</code></p><button type="button" onClick={()=>copy(endpoint)}>Copy endpoint</button>
- {credential&&<div className="nevo-panel"><h3>Connection credential</h3><p>Expires {new Date(credential.expiresAt*1000).toLocaleString()}. Copy now; this credential is not stored in browser storage.</p><input aria-label="External access token" readOnly type="password" value={credential.token}/><button type="button" onClick={()=>copy(credential.token)}>Copy access token</button><p>Use an MCP client supporting HTTP and a custom Authorization: Bearer header. Provider-specific compatibility is not yet verified.</p><button type="button" onClick={()=>setCredential(null)}>Hide credential</button></div>}
+ {credential&&<div className="nevo-panel"><h3>Connection credential</h3><p>Expires {new Date(credential.expiresAt*1000).toLocaleString()}. Copy now; this credential is not stored in browser storage.</p><input aria-label="External access token" readOnly type="password" value={credential.token}/><button type="button" onClick={()=>copy(credential.token)}>Copy access token</button><button type="button" disabled={testing||busy} onClick={testConnection}>{testing?"Testing connection…":"Test Connection"}</button>{checks.length>0&&<div aria-live="polite"><h3>MCP connection checks</h3>{checks.map((check,i)=><p key={i}>{check.name} — {check.passed?"PASS":"FAIL"}</p>)}</div>}<p>Use an MCP client supporting HTTP and a custom Authorization: Bearer header. Provider-specific compatibility is not yet verified.</p><button type="button" disabled={testing} onClick={()=>setCredential(null)}>Hide credential</button></div>}
  {notice&&<p role="status">{notice}</p>}</>}
  </section>;
 }
