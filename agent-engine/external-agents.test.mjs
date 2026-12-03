@@ -5,7 +5,7 @@ import {createHash} from "node:crypto";
 import {externalConnectionMessage,configureExternalConnection,authenticateExternalAgent} from "./external-agents.mjs";
 const owner=Wallet.createRandom(),other=Wallet.createRandom(),now=1800000000;
 async function fixture(action="connect"){
- const calls=[],env={EXTERNAL_AGENT_ENABLED:"true"};
+ const calls=[],env={EXTERNAL_AGENT_ENABLED:"true",EXTERNAL_AGENT_ACCESS_MODE:"pilot",EXTERNAL_AGENT_PILOT_OWNERS:owner.address};
  const input={agentId:"1",provider:"muse",action,expiresAt:now+120};
  input.signature=await owner.signMessage(externalConnectionMessage(input));
  const client={query:async(sql,args)=>{calls.push({sql,args});if(sql.startsWith("SELECT owner"))return {rows:[{owner:owner.address}]};return {rowCount:1};},release(){}};
@@ -39,4 +39,14 @@ test("token authentication is scoped and checks current chain ownership",async()
  assert.deepEqual(await authenticateExternalAgent({...f.args,pool,token}),{agentId:"1",provider:"muse",scope:"read_only",paymentAuthorized:false});
  await assert.rejects(authenticateExternalAgent({...f.args,pool,token,vault:{agents:async()=>({owner:other.address})}}),/authorization required/);
  await assert.rejects(authenticateExternalAgent({...f.args,pool,token:"bad"}),/authorization required/);
+});
+
+test("pilot scope denies unlisted owners and missing mode, including existing tokens",async()=>{
+ const f=await fixture();
+ for(const env of [{EXTERNAL_AGENT_ENABLED:"true"},{...f.args.env,EXTERNAL_AGENT_PILOT_OWNERS:other.address},{...f.args.env,EXTERNAL_AGENT_PILOT_OWNERS:owner.address+",invalid"}]){
+ await assert.rejects(configureExternalConnection({...f.args,env}),/not available/);
+ const pool={query:async()=>({rows:[{agent_id:"1",owner:owner.address.toLowerCase(),provider:"muse"}]})};
+ await assert.rejects(authenticateExternalAgent({...f.args,env,pool,token:"nevo_"+"a".repeat(64)}),/authorization required/);
+ }
+ assert.equal(f.calls.length,0);
 });
