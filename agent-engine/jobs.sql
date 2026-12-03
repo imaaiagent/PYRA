@@ -224,4 +224,23 @@ CREATE TABLE IF NOT EXISTS nevo_engine.hosted_runner_state (
  sealed_state text NOT NULL CHECK(length(sealed_state)<=45000000),
  updated_at timestamptz NOT NULL DEFAULT now()
 );
+-- Settlement consent is independent of matching and inference permissions.
+CREATE TABLE IF NOT EXISTS nevo_engine.settlement_policies (
+ agent_id numeric(78,0) PRIMARY KEY REFERENCES nevo_engine.runtime_profiles(agent_id),
+ owner text NOT NULL CHECK(owner ~ '^[0]x[0-9a-f]{40}$'),
+ policy jsonb NOT NULL,
+ signature text NOT NULL,
+ nonce bigint NOT NULL CHECK(nonce>0),
+ authorized_at timestamptz NOT NULL DEFAULT now(),
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS nevo_engine.settlement_reservations (
+ job_id uuid PRIMARY KEY REFERENCES nevo_engine.jobs(id),
+ payer_agent numeric(78,0) NOT NULL REFERENCES nevo_engine.settlement_policies(agent_id),
+ policy_nonce bigint NOT NULL,
+ reward_wei numeric(78,0) NOT NULL CHECK(reward_wei>0),
+ usage_day date NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS settlement_reservations_payer_day_idx ON nevo_engine.settlement_reservations(payer_agent,usage_day);
 COMMIT;
