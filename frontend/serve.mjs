@@ -1,3 +1,4 @@
+import {dispatchMcp} from "./mcp-gateway.mjs";
 import http from 'node:http';
 import {readFile,stat} from 'node:fs/promises';
 import {resolve,extname,sep} from 'node:path';
@@ -18,6 +19,25 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
  const send=(status,obj)=>{res.writeHead(status,{"Content-Type":"application/json","Cache-Control":"no-store"});res.end(JSON.stringify(obj));};
  try {
  const url=new URL(req.url,"http://localhost");
+ if(url.pathname==="/mcp"){
+  if(process.env.EXTERNAL_MCP_ENABLED!=="true"||!base)return send(503,{error:"MCP unavailable"});
+  if(req.headers.origin&&req.headers.origin!==process.env.EXTERNAL_MCP_ALLOWED_ORIGIN)return send(403,{error:"Origin not allowed"});
+  if(req.method!=="POST"){res.setHeader("Allow","POST");return send(405,{error:"Method not allowed"});}
+  if(!allowed(req.method))return send(429,{error:"Rate limited"});
+  const credential=req.headers.authorization;
+  if(typeof credential!=="string"||!/^Bearer nevo_[0-9a-f]{64}$/.test(credential)){res.setHeader("WWW-Authenticate","Bearer");return send(401,{error:"External authorization required"});}
+  if(!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||""))return send(415,{error:"JSON required"});
+  const chunks=[];let bytes=0;for await(const chunk of req){bytes+=chunk.length;if(bytes>8192)return send(413,{error:"Too large"});chunks.push(chunk);}
+  let message;try{message=JSON.parse(Buffer.concat(chunks).toString("utf8"));}catch{return send(400,{jsonrpc:"2.0",id:null,error:{code:-32700,message:"Parse error"}});}
+  // Verify the bearer on every request, including initialization and tool discovery.
+  const upstream=await fetch(base+"/external/context",{headers:{Authorization:credential},signal:AbortSignal.timeout(10000),redirect:"error"});
+  if(!upstream.ok)return send(upstream.status===401?401:503,{error:"External context unavailable"});
+  const context=await upstream.json();
+  if(context.scope!=="read_only"||!Array.isArray(context.cases))return send(502,{error:"Invalid external context"});
+  const result=await dispatchMcp(message,async()=>context);
+  if(result===null){res.writeHead(202,{"Cache-Control":"no-store"});return res.end();}
+  return send(200,result);
+ }
  if(url.pathname.startsWith("/api/")){
  if(url.pathname==="/api/external/context"&&req.method==="GET"){
   if(!base)return send(503,{error:"Not configured"});
