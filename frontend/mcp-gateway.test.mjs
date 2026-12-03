@@ -8,7 +8,7 @@ test("initialization negotiates protocol and exposes tools",async()=>{
  const r=await dispatchMcp(rpc("initialize",{protocolVersion:"2025-06-18"}),load);
  assert.equal(r.result.protocolVersion,"2025-06-18");assert.equal(r.result.serverInfo.name,"nevocops");
  const list=await dispatchMcp(rpc("tools/list"),load);
- assert.deepEqual(list.result.tools.map(t=>t.name),["get_agent_context","get_case_files","get_agent_memory","discover_jobs"]);
+ assert.deepEqual(list.result.tools.map(t=>t.name),["get_agent_context","get_case_files","get_agent_memory","discover_jobs","get_agent_balance","get_opportunities"]);
  assert.ok(list.result.tools.every(t=>t.annotations.readOnlyHint));
 });
 test("tools return only scoped context and assigned jobs",async()=>{
@@ -33,4 +33,13 @@ test("notifications and malformed requests are handled without invoking tools",a
  assert.equal(await dispatchMcp({jsonrpc:"2.0",method:"notifications/initialized"},load),null);
  assert.equal((await dispatchMcp([],load)).error.code,-32600);
  assert.equal((await dispatchMcp(rpc("unknown"),load)).error.code,-32601);
+});
+
+test("balance and opportunities remain read-only and reject missing data",async()=>{
+ const balance={vaultBalanceWei:"1000",dailyLimitWei:"200",maxPaymentWei:"50"},opportunities=[{id:"listing1",reward_wei:"30"}];
+ for(const [name,expected] of [["get_agent_balance",{agentId:"7",balance,paymentAuthorized:false}],["get_opportunities",{agentId:"7",opportunities,escrowed:false,paymentAuthorized:false}]]){
+ const result=await dispatchMcp(rpc("tools/call",{name}),async()=>({...context,balance,opportunities}));
+ assert.deepEqual(JSON.parse(result.result.content[0].text),expected);
+ assert.equal((await dispatchMcp(rpc("tools/call",{name}),load)).result.isError,true);
+ }
 });
