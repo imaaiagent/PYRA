@@ -97,3 +97,23 @@ export async function claimPublicFunding({pool,provider,vault,input,env=process.
  if(!input||typeof input.signature!=="string"||!/^0x[0-9a-f]{130}$/i.test(input.signature))throw Error("Invalid signature");
  return creditVerifiedFunding({pool,provider,vault,input,env});
 }
+
+// Read-only deposit preflight. Never authorizes or broadcasts a transfer.
+export async function prepareFundingDeposit({pool,provider,vault,input,env=process.env}){
+ const config=fundingAvailability(env);
+ if(!config.enabled||env.INFERENCE_DIRECT_DEPOSIT_ENABLED!=="true")throw Error("Direct deposit disabled");
+ const agentId=uint(input.agentId),sender=address(input.sender);
+ if(typeof input.amountWei!=="string"||!/^[1-9][0-9]{0,77}$/.test(input.amountWei)||BigInt(input.amountWei)>=2n**256n)throw Error("Invalid deposit amount");
+ if(sender===config.recipient)throw Error("Invalid deposit sender");
+ if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ const block=await provider.getBlock("latest");
+ if(!block||block.number<Number(env.INFERENCE_FUNDING_START_BLOCK))throw Error("Funding not active");
+ const [agent,code,profile]=await Promise.all([
+  vault.agents(agentId,{blockTag:block.number}),
+  provider.getCode(config.recipient,block.number),
+  pool.query("SELECT owner FROM nevo_engine.runtime_profiles WHERE agent_id=$1",[agentId])
+ ]);
+ if(code!=="0x")throw Error("Invalid funding recipient");
+ if(address(agent.owner)!==sender||!profile.rows[0]||address(profile.rows[0].owner)!==sender)throw Error("Agent owner mismatch");
+ return {agentId,sender,recipient:config.recipient,amountWei:input.amountWei,chainId:99901,minConfirmations:config.minConfirmations,blockNumber:block.number,paymentAuthorized:false,broadcast:false};
+}
