@@ -91,7 +91,7 @@ http.createServer(async(req,res)=>{
    const agent=await vault.agents(identity.agentId);
    const {rows:[connection]}=await pool.query("SELECT c.owner FROM nevo_engine.external_agent_connections c JOIN nevo_engine.runtime_profiles p ON p.agent_id=c.agent_id WHERE c.agent_id=$1 AND c.token_digest=$2 AND c.revoked=false AND c.expires_at>now() AND lower(p.owner)=c.owner",[identity.agentId,createHash('sha256').update(token).digest('hex')]);
    if(!connection||agent.owner.toLowerCase()!==connection.owner)return send(401,{error:"External context unavailable"});
-   const {rows:opportunities}=await pool.query("SELECT id,payer_agent::text,reward_wei::text,task_type,expires_at FROM nevo_engine.open_listings WHERE status='open' AND expires_at>now() AND payer_agent<>$1 ORDER BY created_at DESC,id LIMIT 20",[identity.agentId]);
+   const {rows:opportunities}=await pool.query("SELECT l.id,l.payer_agent::text,l.reward_wei::text,l.task_type,l.expires_at FROM nevo_engine.open_listings l WHERE l.status='open' AND l.expires_at>now() AND l.payer_agent<>$1 AND NOT EXISTS (SELECT 1 FROM nevo_engine.market_bids b WHERE b.listing_id=l.id AND b.worker_agent=$1) ORDER BY l.created_at DESC,l.id LIMIT 20",[identity.agentId]);
    return send(200,{...identity,cases:rows,jobs,balance:{vaultBalanceWei:agent.balance.toString(),dailyLimitWei:agent.dailyLimit.toString(),maxPaymentWei:agent.maxPayment.toString()},opportunities,inferenceProvided:false});
   }catch{return send(401,{error:"External context unavailable"});}
  }
