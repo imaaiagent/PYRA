@@ -1,0 +1,39 @@
+import {getAddress,Contract,ZeroAddress} from "ethers";
+import {validateSettlementCandidate} from "./settlement-policy.mjs";
+import {verifyExternalSnapshot} from "./external-job-verification.mjs";
+import {externalOwnerAllowed} from "./external-agents.mjs";
+// Reserve and approve only in preview-independent, explicitly enabled pilot mode.
+// Payment worker must separately revalidate consent and reservation before signing or broadcasting.
+export async function approveSettlement({pool,provider,vault,jobId,env=process.env}){
+ if(env.SETTLEMENT_AUTO_APPROVAL_ENABLED!=="true"||env.SETTLEMENT_PAUSED==="true"||env.EXTERNAL_AGENT_ACCESS_MODE!=="pilot")return false;
+ if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ const c=await pool.connect();
+ try{
+ await c.query("BEGIN");
+ const {rows:[job]}=await c.query("SELECT j.*, EXISTS(SELECT 1 FROM nevo_engine.open_listings l JOIN nevo_engine.market_bids b ON b.listing_id=l.id AND b.worker_agent=j.worker_agent AND b.ask_wei=j.reward_wei WHERE l.matched_job=j.id AND l.status='matched' AND l.payer_agent=j.payer_agent AND l.reward_wei>=j.reward_wei) AS \"marketplaceMatched\" FROM nevo_engine.jobs j WHERE j.id=$1 AND j.status='pending' AND j.result IS NOT NULL FOR UPDATE OF j",[jobId]);
+ if(!job){await c.query("ROLLBACK");return false;}
+ const {rows:[s]}=await c.query("SELECT s.* FROM nevo_engine.settlement_policies s JOIN nevo_engine.runtime_profiles r ON r.agent_id=s.agent_id WHERE s.agent_id=$1 AND lower(r.owner)=s.owner AND r.config->>'enabled'='true' FOR UPDATE OF s,r",[job.payer_agent]);
+ if(!s||!externalOwnerAllowed(s.owner,env)){await c.query("ROLLBACK");return false;}
+ const {rows:[p]}=await c.query("SELECT * FROM nevo_engine.external_job_proposals WHERE job_id=$1 FOR UPDATE",[jobId]);
+ const evidence=await verifyExternalSnapshot({provider,proposal:p,job});
+ const agent=await vault.agents(job.payer_agent);
+ if(getAddress(agent.owner).toLowerCase()!==s.owner||agent.operator===ZeroAddress)throw Error("Owner or operator mismatch");
+ const {rows:[usage]}=await c.query("SELECT COALESCE(sum(reward_wei) FILTER (WHERE usage_day=(now() AT TIME ZONE 'UTC')::date),0)::text AS \"dailyWei\",COALESCE(sum(reward_wei) FILTER (WHERE policy_nonce=$2),0)::text AS \"totalWei\" FROM nevo_engine.settlement_reservations WHERE payer_agent=$1",[job.payer_agent,s.nonce]);
+ const payVault=new Contract("0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD",["function pay(uint256,uint256,uint256)"],provider);
+ const gas=await payVault.pay.estimateGas(job.payer_agent,job.worker_agent,job.reward_wei,{from:agent.operator});
+ const fees=await provider.getFeeData(),price=fees.maxFeePerGas??fees.gasPrice;
+ if(price===null||price<=0n)throw Error("Gas unavailable");
+ const cost=gas*price;
+ if(await provider.getBalance(agent.operator)<cost)throw Error("Operator gas insufficient");
+ validateSettlementCandidate({policy:s.policy,signature:s.signature,agent,job,evidence,proposal:p,usage,gasWei:String(cost),now:Math.floor(Date.now()/1000),authorizedAt:new Date(s.authorized_at).getTime()});
+ const {rowCount}=await c.query("INSERT INTO nevo_engine.settlement_reservations(job_id,payer_agent,policy_nonce,reward_wei,usage_day) VALUES($1,$2,$3,$4,(now() AT TIME ZONE 'UTC')::date) ON CONFLICT(job_id) DO NOTHING",[jobId,job.payer_agent,s.nonce,job.reward_wei]);
+ if(rowCount!==1)throw Error("Duplicate reservation");
+ await c.query("UPDATE nevo_engine.jobs SET status='approved',approved_at=now() WHERE id=$1 AND status='pending'",[jobId]);
+ await c.query("COMMIT");return true;
+ }catch(e){await c.query("ROLLBACK").catch(()=>{});throw e;}finally{c.release();}
+}
+export async function runSettlementApprovals(args){
+ if(args.env?.SETTLEMENT_AUTO_APPROVAL_ENABLED!=="true"||args.env?.SETTLEMENT_PAUSED==="true")return 0;
+ const {rows}=await args.pool.query("SELECT j.id FROM nevo_engine.jobs j JOIN nevo_engine.settlement_policies s ON s.agent_id=j.payer_agent WHERE j.status='pending' AND j.result IS NOT NULL AND s.policy->>'enabled'='true' AND j.created_at>=s.authorized_at ORDER BY j.created_at LIMIT 5");
+ let count=0;for(const j of rows){try{if(await approveSettlement({...args,jobId:j.id}))count++;}catch{console.warn("Settlement candidate rejected",j.id);}}return count;
+}
