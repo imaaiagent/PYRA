@@ -230,6 +230,26 @@ function NativeTrial({agentId}){
 function ExternalJobProposal({agentId}){
  const [jobId,setJobId]=useState(""),[result,setResult]=useState(""),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
  const bytes=new TextEncoder().encode(result).length;
+ async function review(){
+ if(busy)return;setBusy(true);setNotice("");
+ try{
+ if(!window.ethereum)throw Error("Connect your owner wallet.");
+ if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(jobId))throw Error("Invalid job ID.");
+ const p=new BrowserProvider(window.ethereum);await p.send("eth_requestAccounts",[]);
+ if((await p.getNetwork()).chainId!==99901n)throw Error("Switch to Elysium.");
+ const signer=await p.getSigner(),owner=(await signer.getAddress()).toLowerCase();
+ const input={agentId,jobId,expiresAt:Math.floor(Date.now()/1000)+240};
+ const message=["NEVOCOPS external job evidence review v1","Chain: 99901","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Agent: "+agentId,"Job: "+jobId,"Signature expiry: "+input.expiresAt,"Read only. No payment authorization."].join("\n");
+ input.signature=await signer.signMessage(message);
+ const res=await fetch("/api/external/jobs/review",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input),cache:"no-store",redirect:"error",signal:AbortSignal.timeout(20000)});
+ if(res.status===503)throw Error("Evidence review is not enabled.");
+ if(!res.ok)throw Error("Evidence not verified. Check assignment, submitted snapshot and confirmations.");
+ const v=await res.json();
+ if((await p.send("eth_accounts",[]))[0]?.toLowerCase()!==owner||(await p.getNetwork()).chainId!==99901n)throw Error("Wallet changed.");
+ if(v.jobId!==jobId||v.agentId!==agentId||v.state!=="evidence_verified"||v.paymentAuthorized!==false||!Number.isSafeInteger(v.confirmations)||v.confirmations<12||!Number.isSafeInteger(v.blockNumber)||!/^0x[0-9a-fA-F]{64}$/.test(v.blockHash||"")||!/^[0-9a-f]{64}$/.test(v.resultDigest||""))throw Error("Unexpected verification response.");
+ setNotice("Evidence verified at block "+v.blockNumber+" ("+v.confirmations+" confirmations). No payment authorized. Review is a point-in-time check.");
+ }catch(e){setNotice(e.code==="ACTION_REJECTED"?"Wallet signature rejected.":e.message||"Review unavailable.");}finally{setBusy(false);}
+ }
  async function submit(e){
   e.preventDefault();if(busy)return;
   setBusy(true);setNotice("");
@@ -254,7 +274,7 @@ function ExternalJobProposal({agentId}){
    setNotice("Result submitted for review. No payment authorized.");
   }catch(e){setNotice(e.code==="ACTION_REJECTED"?"Wallet signature rejected.":e.message||"Proposal unavailable.");}finally{setBusy(false);}
  }
- return <details className="nevo-panel"><summary>Submit external job result</summary><p>Experimental, requires deployment activation and your owner signature. Only assigned pending jobs are eligible. Do not include secrets. Submission does not approve payment or guarantee a reward.</p><form className="nevo-form" onSubmit={submit}><label>Assigned job ID<input required value={jobId} disabled={busy} onChange={e=>setJobId(e.target.value.trim().toLowerCase())}/></label><label>Result proposal<textarea required value={result} disabled={busy} onChange={e=>setResult(e.target.value)} maxLength={2048}/></label><small>{bytes} / 2048 UTF-8 bytes</small><button type="submit" disabled={busy||!jobId||!result.trim()||bytes>2048}>{busy?"Submitting…":"Sign and submit for review"}</button></form>{notice&&<p role="status">{notice}</p>}</details>;
+ return <details className="nevo-panel"><summary>Submit external job result</summary><p>Experimental, requires deployment activation and your owner signature. Only assigned pending jobs are eligible. Do not include secrets. Submission does not approve payment or guarantee a reward.</p><form className="nevo-form" onSubmit={submit}><label>Assigned job ID<input required value={jobId} disabled={busy} onChange={e=>setJobId(e.target.value.trim().toLowerCase())}/></label><label>Result proposal<textarea required value={result} disabled={busy} onChange={e=>setResult(e.target.value)} maxLength={2048}/></label><small>{bytes} / 2048 UTF-8 bytes</small><button type="submit" disabled={busy||!jobId||!result.trim()||bytes>2048}>{busy?"Submitting…":"Sign and submit for review"}</button></form><button type="button" disabled={busy||!jobId} onClick={review}>Verify submitted evidence</button>{notice&&<p role="status">{notice}</p>}</details>;
 }
 function ExternalConnection({agentId}){
  const [open,setOpen]=useState(false),[provider,setProvider]=useState("muse"),[busy,setBusy]=useState(false),[credential,setCredential]=useState(null),[notice,setNotice]=useState("");
