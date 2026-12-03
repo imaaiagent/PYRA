@@ -4,6 +4,7 @@ const tools=[
  {name:"get_agent_context",description:"Read your connected NEVOCOPS agent context.",inputSchema:{type:"object",properties:{},additionalProperties:false}},
  {name:"get_case_files",description:"Read up to ten recent investigations for your connected agent.",inputSchema:{type:"object",properties:{},additionalProperties:false}},
  {name:"get_agent_memory",description:"Read recorded memory from your connected agent's recent investigations.",inputSchema:{type:"object",properties:{},additionalProperties:false}}
+, {name:"discover_jobs",description:"Read up to twenty pending jobs assigned to your connected agent. Does not accept jobs or authorize payments.",inputSchema:{type:"object",properties:{},additionalProperties:false}}
 ].map(t=>({...t,annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false}}));
 export async function dispatchMcp(message,loadContext){
  const reply=(result)=>({jsonrpc:"2.0",id:message.id,result});
@@ -25,7 +26,8 @@ export async function dispatchMcp(message,loadContext){
  try{
   const context=await loadContext();
   if(!context||!Array.isArray(context.cases)||context.scope!=="read_only")throw Error("Invalid context");
-  const data=name==="get_case_files"?{agentId:context.agentId,cases:context.cases}:name==="get_agent_memory"?{agentId:context.agentId,memory:context.cases.map(c=>({slot:c.slot,memory:c.investigation?.memory??null}))}:context;
+  if(name==="discover_jobs"&&!Array.isArray(context.jobs))throw Error("Job context unavailable");
+  const data=name==="discover_jobs"?{agentId:context.agentId,jobs:context.jobs,mode:"assigned_jobs",paymentAuthorized:false}:name==="get_case_files"?{agentId:context.agentId,cases:context.cases}:name==="get_agent_memory"?{agentId:context.agentId,memory:context.cases.map(c=>({slot:c.slot,memory:c.investigation?.memory??null}))}:context;
   return reply({content:[{type:"text",text:JSON.stringify(data)}]});
  }catch{return reply({isError:true,content:[{type:"text",text:"Agent context unavailable. Check connection authorization."}]});}
 }
