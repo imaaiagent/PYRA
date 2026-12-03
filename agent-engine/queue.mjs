@@ -1,3 +1,4 @@
+import {runAutonomousReviews} from "./autonomous-review.mjs";
 import {recoverStaleInference} from "./inference-recovery.mjs";
 import {runRuntimeBatch} from "./runtime.mjs";
 import {discoverOpportunities} from "./opportunity-discovery.mjs";
@@ -13,14 +14,14 @@ const rpc = new JsonRpcProvider("https://rpc.elysium.kinetiq.xyz");
 const advisoryEnabled=process.env.ADVISORY_SCHEDULER_ENABLED==="true";
 const vault=new Contract("0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD",["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],rpc);
 let lastSlot=-1, discoverySlot=-1;
-let recoverySlot=-1;
+let recoverySlot=-1, reviewSlot=-1;
 let stopping=false;
 for(const signal of ["SIGINT","SIGTERM"]) process.on(signal,()=>{stopping=true;});
 async function runOne(){
  const client=await pool.connect();
  try{
   await client.query("BEGIN");
-  const {rows}=await client.query("SELECT id, task FROM nevo_engine.jobs WHERE status='pending' AND result IS NULL AND task->>'type'='chain_snapshot' ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED");
+  const {rows}=await client.query("SELECT j.id,j.task FROM nevo_engine.jobs j WHERE j.status='pending' AND j.result IS NULL AND j.task->>'type'='chain_snapshot' AND NOT EXISTS (SELECT 1 FROM nevo_engine.external_agent_connections c WHERE c.agent_id=j.worker_agent) AND NOT EXISTS (SELECT 1 FROM nevo_engine.external_job_proposals p WHERE p.job_id=j.id) ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED");
   if(!rows.length){await client.query("COMMIT");return false;}
   const job=rows[0];
   const output=await executeJob(job.task,rpc);
@@ -47,6 +48,10 @@ try{
  try{await discoverOpportunities({pool,provider:rpc,vault,worker:process.env.BID_DISCOVERY_WORKER,profile:process.env.BID_DISCOVERY_PROFILE||"observer",costWei:process.env.BID_DISCOVERY_COST_WEI});}catch(e){console.error("Bid discovery failed",e.code||e.name);}
  }
  try{await runRuntimeBatch({pool,provider:rpc,vault});}catch(e){console.error("Runtime observation failed",e.code||e.name);}
+ if(Math.floor(Date.now()/60000)!==reviewSlot){
+ reviewSlot=Math.floor(Date.now()/60000);
+ try{await runAutonomousReviews({pool,provider:rpc,vault});}catch(e){console.error("Autonomous evidence review failed",e.code||e.name);}
+ }
  await delay(5000);
  }
 }finally{rpc.destroy();await pool.end();}
