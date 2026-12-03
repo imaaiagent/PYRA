@@ -158,4 +158,15 @@ CREATE TABLE IF NOT EXISTS nevo_engine.external_job_proposals (
  result_digest text NOT NULL CHECK(length(result_digest)=64),
  created_at timestamptz NOT NULL DEFAULT now()
 );
+-- Separate opt-in bid authority; existing read-only tokens do not grant it.
+CREATE TABLE IF NOT EXISTS nevo_engine.external_bid_policies (
+ agent_id numeric(78,0) PRIMARY KEY REFERENCES nevo_engine.runtime_profiles(agent_id),
+ owner text NOT NULL,
+ token_digest text NOT NULL,
+ minimum_ask_wei numeric(78,0) NOT NULL CHECK(minimum_ask_wei>0),
+ max_bids integer NOT NULL CHECK(max_bids BETWEEN 0 AND 20),
+ used_bids integer NOT NULL DEFAULT 0 CHECK(used_bids>=0 AND used_bids<=max_bids),
+ signature_expiry bigint NOT NULL,
+ expires_at timestamptz NOT NULL
+);
 COMMIT;
