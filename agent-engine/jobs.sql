@@ -131,7 +131,7 @@ CREATE TABLE IF NOT EXISTS nevo_engine.provider_billing_snapshots (
 );
 -- Native trial is lifetime per wallet, not per agent. No credit is issued.
 CREATE TABLE IF NOT EXISTS nevo_engine.native_trial_claims (
- owner text PRIMARY KEY CHECK(owner ~ '^0x[0-9a-f]{40}
+ owner text PRIMARY KEY CHECK(owner ~ '^0x[0-9a-f]{40}$'),
  agent_id numeric(78,0) NOT NULL CHECK(agent_id>0),
  request_id uuid NOT NULL UNIQUE,
  state text NOT NULL DEFAULT 'reserved' CHECK(state IN ('reserved','completed','uncertain')),
@@ -139,91 +139,9 @@ CREATE TABLE IF NOT EXISTS nevo_engine.native_trial_claims (
 );
 CREATE TABLE IF NOT EXISTS nevo_engine.external_agent_connections (
  agent_id numeric(78,0) PRIMARY KEY REFERENCES nevo_engine.runtime_profiles(agent_id),
- owner text NOT NULL CHECK(owner ~ '^0x[0-9a-f]{40}),
+ owner text NOT NULL CHECK(owner ~ '^0x[0-9a-f]{40}$'),
  provider text NOT NULL CHECK(provider IN ('muse','claude','openclaw','custom')),
- token_digest text NOT NULL UNIQUE CHECK(token_digest ~ '^[0-9a-f]{64}
- signature_expiry bigint NOT NULL,
- expires_at timestamptz NOT NULL,
- revoked boolean NOT NULL DEFAULT false,
- updated_at timestamptz NOT NULL DEFAULT now()
-);
-COMMIT;
-),
- agent_id numeric(78,0) NOT NULL CHECK(agent_id>0),
- request_id uuid NOT NULL UNIQUE,
- state text NOT NULL DEFAULT 'reserved' CHECK(state IN ('reserved','completed','uncertain')),
- created_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE TABLE IF NOT EXISTS nevo_engine.external_agent_connections (
- agent_id numeric(78,0) PRIMARY KEY REFERENCES nevo_engine.runtime_profiles(agent_id),
- owner text NOT NULL CHECK(owner ~ '^0x[0-9a-f]{40}
- provider text NOT NULL CHECK(provider IN ('muse','claude','openclaw','custom')),
- token_digest text NOT NULL UNIQUE CHECK(token_digest ~ '^[0-9a-f]{64}),
- signature_expiry bigint NOT NULL,
- expires_at timestamptz NOT NULL,
- revoked boolean NOT NULL DEFAULT false,
- updated_at timestamptz NOT NULL DEFAULT now()
-);
-COMMIT;
-),
- provider text NOT NULL CHECK(provider IN ('muse','claude','openclaw','custom')),
- token_digest text NOT NULL UNIQUE CHECK(token_digest ~ '^[0-9a-f]{64}),
- signature_expiry bigint NOT NULL,
- expires_at timestamptz NOT NULL,
- revoked boolean NOT NULL DEFAULT false,
- updated_at timestamptz NOT NULL DEFAULT now()
-);
-COMMIT;
-),
- signature_expiry bigint NOT NULL,
- expires_at timestamptz NOT NULL,
- revoked boolean NOT NULL DEFAULT false,
- updated_at timestamptz NOT NULL DEFAULT now()
-);
-COMMIT;
-),
- agent_id numeric(78,0) NOT NULL CHECK(agent_id>0),
- request_id uuid NOT NULL UNIQUE,
- state text NOT NULL DEFAULT 'reserved' CHECK(state IN ('reserved','completed','uncertain')),
- created_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE TABLE IF NOT EXISTS nevo_engine.external_agent_connections (
- agent_id numeric(78,0) PRIMARY KEY REFERENCES nevo_engine.runtime_profiles(agent_id),
- owner text NOT NULL CHECK(owner ~ '^0x[0-9a-f]{40}
- provider text NOT NULL CHECK(provider IN ('muse','claude','openclaw','custom')),
- token_digest text NOT NULL UNIQUE CHECK(token_digest ~ '^[0-9a-f]{64}
- signature_expiry bigint NOT NULL,
- expires_at timestamptz NOT NULL,
- revoked boolean NOT NULL DEFAULT false,
- updated_at timestamptz NOT NULL DEFAULT now()
-);
-COMMIT;
-),
- provider text NOT NULL CHECK(provider IN ('muse','claude','openclaw','custom')),
- token_digest text NOT NULL UNIQUE CHECK(token_digest ~ '^[0-9a-f]{64}),
- signature_expiry bigint NOT NULL,
- expires_at timestamptz NOT NULL,
- revoked boolean NOT NULL DEFAULT false,
- updated_at timestamptz NOT NULL DEFAULT now()
-);
-COMMIT;
-),
- signature_expiry bigint NOT NULL,
- expires_at timestamptz NOT NULL,
- revoked boolean NOT NULL DEFAULT false,
- updated_at timestamptz NOT NULL DEFAULT now()
-);
-COMMIT;
-),
- provider text NOT NULL CHECK(provider IN ('muse','claude','openclaw','custom')),
- token_digest text NOT NULL UNIQUE CHECK(token_digest ~ '^[0-9a-f]{64}
- signature_expiry bigint NOT NULL,
- expires_at timestamptz NOT NULL,
- revoked boolean NOT NULL DEFAULT false,
- updated_at timestamptz NOT NULL DEFAULT now()
-);
-COMMIT;
-),
+ token_digest text NOT NULL UNIQUE CHECK(token_digest ~ '^[0-9a-f]{64}$'),
  signature_expiry bigint NOT NULL,
  expires_at timestamptz NOT NULL,
  revoked boolean NOT NULL DEFAULT false,
