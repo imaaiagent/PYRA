@@ -39,7 +39,12 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
    if(!response.ok)throw Error("Bid rejected");
    return response.json();
   }:undefined;
-  const result=await dispatchMcp(message,async()=>context,{placeBid});
+  const submitResult=process.env.EXTERNAL_AUTONOMY_ENABLED==="true"?async args=>{
+   const response=await fetch(base+"/external/autonomy/submit",{method:"POST",headers:{Authorization:credential,"Content-Type":"application/json"},body:JSON.stringify(args),signal:AbortSignal.timeout(15000),redirect:"error",cache:"no-store"});
+   if(!response.ok)throw Error("Submission rejected");
+   return response.json();
+  }:undefined;
+  const result=await dispatchMcp(message,async()=>context,{placeBid,submitResult});
   if(result===null){res.writeHead(202,{"Cache-Control":"no-store"});return res.end();}
   return send(200,result);
  }
