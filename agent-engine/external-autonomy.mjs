@@ -6,6 +6,14 @@ const enabled=env=>env.EXTERNAL_AGENT_ENABLED==="true"&&env.EXTERNAL_AUTONOMY_EN
 const tokenDigest=t=>{if(typeof t!=="string"||!/^nevo_[0-9a-f]{64}$/.test(t))throw Error("Invalid credential");return hash(t);};
 export function autonomyMessage(b){
  if(typeof b.agentId!=="string"||!/^[1-9][0-9]{0,77}$/.test(b.agentId)||BigInt(b.agentId)>=2n**256n||typeof b.tokenDigest!=="string"||!/^[0-9a-f]{64}$/.test(b.tokenDigest)||typeof b.enabled!=="boolean"||!Number.isSafeInteger(b.maxSubmissionsPerDay)||b.maxSubmissionsPerDay<1||b.maxSubmissionsPerDay>100||!Number.isSafeInteger(b.expiresAt))throw Error("Invalid autonomy policy");
+ const matching=["maxMatches","maxRewardWei","dailyBudgetWei"].some(k=>b[k]!==undefined);
+ if(matching){
+ const positive=v=>typeof v==="string"&&/^[1-9][0-9]{0,77}$/.test(v)&&BigInt(v)<2n**256n;
+ if(!Number.isSafeInteger(b.maxMatches)||b.maxMatches<0||b.maxMatches>20||!positive(b.maxRewardWei)||!positive(b.dailyBudgetWei)||BigInt(b.dailyBudgetWei)<BigInt(b.maxRewardWei)||(!b.enabled&&b.maxMatches!==0))throw Error("Invalid matching policy");
+ if(b.maxBidsPerDay===undefined||b.minimumAskWei===undefined)throw Error("Unified bidding policy required");
+ const legacy=autonomyMessage({...b,maxMatches:undefined,maxRewardWei:undefined,dailyBudgetWei:undefined});
+ return legacy.replace("NEVOCOPS unified external autonomy v2","NEVOCOPS unified external autonomy v3").replace("Persistent until revoked. Credential rotation, chain snapshot bids and assigned result proposals only. No matching, payments or withdrawals.",["Daily matches: "+b.maxMatches,"Maximum reward wei: "+b.maxRewardWei,"Daily promised reward wei: "+b.dailyBudgetWei,"Persistent until revoked. Credential rotation, chain snapshot bids, assignments and result proposals only. Rewards not escrowed or guaranteed. No payments or withdrawals."].join("\n"));
+ }
  if(b.maxBidsPerDay!==undefined||b.minimumAskWei!==undefined){
  if(!Number.isSafeInteger(b.maxBidsPerDay)||b.maxBidsPerDay<0||b.maxBidsPerDay>20||typeof b.minimumAskWei!=="string"||!/^[1-9][0-9]{0,77}$/.test(b.minimumAskWei)||BigInt(b.minimumAskWei)>=2n**256n||(!b.enabled&&b.maxBidsPerDay!==0))throw Error("Invalid unified policy");
  return ["NEVOCOPS unified external autonomy v2","Chain: 99901","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Agent: "+b.agentId,"Credential SHA256: "+b.tokenDigest,"Enabled: "+b.enabled,"Daily result submissions: "+b.maxSubmissionsPerDay,"Daily bids: "+b.maxBidsPerDay,"Minimum ask wei: "+b.minimumAskWei,"Signature expiry: "+b.expiresAt,"Persistent until revoked. Credential rotation, chain snapshot bids and assigned result proposals only. No matching, payments or withdrawals."].join("\n");
@@ -18,6 +26,8 @@ export async function configureAutonomy({pool,provider,vault,input,env=process.e
  if(input.enabled?!enabled(env):env.EXTERNAL_AGENT_ENABLED!=="true")throw Error("Autonomy unavailable");
  const unified=input.maxBidsPerDay!==undefined||input.minimumAskWei!==undefined;
  if(unified&&input.enabled&&input.maxBidsPerDay>0&&env.EXTERNAL_BIDDING_ENABLED!=="true")throw Error("Bidding unavailable");
+ const matching=["maxMatches","maxRewardWei","dailyBudgetWei"].some(k=>input[k]!==undefined);
+ if(matching&&input.enabled&&input.maxMatches>0&&env.EXTERNAL_MATCHING_ENABLED!=="true")throw Error("Matching unavailable");
  const message=autonomyMessage(input);if(input.expiresAt<=now||input.expiresAt>now+300)throw Error("Expired signature");
  const owner=getAddress(verifyMessage(message,input.signature)).toLowerCase();
  await checkOwner(provider,vault,input.agentId,owner);
@@ -31,7 +41,11 @@ export async function configureAutonomy({pool,provider,vault,input,env=process.e
  const {rowCount:bidCount}=await c.query("INSERT INTO nevo_engine.external_bid_policies(agent_id,owner,token_digest,minimum_ask_wei,max_bids,signature_expiry,expires_at,persistent) VALUES($1,$2,$3,$4,$5,$6,now(),true) ON CONFLICT(agent_id) DO UPDATE SET owner=EXCLUDED.owner,token_digest=EXCLUDED.token_digest,minimum_ask_wei=EXCLUDED.minimum_ask_wei,max_bids=EXCLUDED.max_bids,signature_expiry=EXCLUDED.signature_expiry,expires_at=EXCLUDED.expires_at,persistent=true WHERE external_bid_policies.signature_expiry<EXCLUDED.signature_expiry",[input.agentId,owner,input.tokenDigest,input.minimumAskWei,input.maxBidsPerDay,input.expiresAt]);
  if(bidCount!==1)throw Error("Stale bidding policy");
  }
- return {agentId:input.agentId,enabled:input.enabled,maxSubmissionsPerDay:input.maxSubmissionsPerDay,...(unified?{maxBidsPerDay:input.maxBidsPerDay,minimumAskWei:input.minimumAskWei}:{}),paymentAuthorized:false};
+ if(matching){
+ const {rowCount:matchCount}=await c.query("INSERT INTO nevo_engine.external_match_policies(agent_id,owner,enabled,max_matches,max_reward_wei,daily_budget_wei,signature_expiry) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(agent_id) DO UPDATE SET owner=EXCLUDED.owner,enabled=EXCLUDED.enabled,max_matches=EXCLUDED.max_matches,max_reward_wei=EXCLUDED.max_reward_wei,daily_budget_wei=EXCLUDED.daily_budget_wei,signature_expiry=EXCLUDED.signature_expiry WHERE external_match_policies.signature_expiry<EXCLUDED.signature_expiry",[input.agentId,owner,input.enabled&&input.maxMatches>0,input.maxMatches,input.maxRewardWei,input.dailyBudgetWei,input.expiresAt]);
+ if(matchCount!==1)throw Error("Stale matching policy");
+ }
+ return {agentId:input.agentId,enabled:input.enabled,...(matching?{maxMatches:input.maxMatches,maxRewardWei:input.maxRewardWei,dailyBudgetWei:input.dailyBudgetWei}:{}),maxSubmissionsPerDay:input.maxSubmissionsPerDay,...(unified?{maxBidsPerDay:input.maxBidsPerDay,minimumAskWei:input.minimumAskWei}:{}),paymentAuthorized:false};
  });
 }
 async function lockPolicy(c,token,provider,vault,env){
