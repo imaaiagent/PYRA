@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview --host 0.0.0.0 --port ${PORT:-4173}"
+    "build": "npm run test:mcp && vite build",
+    "preview": "vite preview --host 0.0.0.0 --port ${PORT:-4173}",
+    "test:mcp": "node --test mcp-gateway.test.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",
