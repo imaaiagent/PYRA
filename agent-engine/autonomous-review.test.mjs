@@ -36,3 +36,20 @@ test("disabled gate never reads database; batch size bounded",async()=>{
  const f=fixture();assert.equal(await runAutonomousReviews({...f.args,env:{}}),0);assert.equal(f.calls.length,0);
  await assert.rejects(runAutonomousReviews({...f.args,limit:21}));assert.equal(f.calls.length,0);
 });
+
+test("opt-in preparation copies only verified result and leaves approval and payment untouched",async()=>{
+ const f=fixture();f.args.env.EXTERNAL_PREPARE_VERIFIED_RESULTS_ENABLED="true";
+ assert.equal(await runAutonomousReviews(f.args),1);
+ const writes=f.calls.filter(x=>/^(INSERT|UPDATE|DELETE)/.test(x.sql));assert.equal(writes.length,2);
+ assert.match(writes[1].sql,/SET result=\$2::jsonb WHERE id=\$1 AND status='pending' AND result IS NULL/);
+ const result=JSON.parse(writes[1].args[1]);assert.equal(result.paymentAuthorized,false);
+ assert.equal(result.digest,createHash("sha256").update(JSON.stringify(result.result)).digest("hex"));
+ assert.equal(result.result.blockNumber,100);
+ assert.ok(!writes.some(x=>/payment_intents|approval_signature|SET status/.test(x.sql)));
+});
+test("opt-in preparation rejects invalid evidence and wrong owner",async()=>{
+ for(const options of [{wrongHash:true},{wrongOwner:true}]){
+ const f=fixture(options);f.args.env.EXTERNAL_PREPARE_VERIFIED_RESULTS_ENABLED="true";
+ await runAutonomousReviews(f.args);assert.ok(!f.calls.some(x=>x.sql.startsWith("UPDATE")));
+ }
+});
