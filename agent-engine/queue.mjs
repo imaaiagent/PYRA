@@ -1,3 +1,4 @@
+import {runSettlementApprovals} from "./settlement-approval.mjs";
 import {runHostedTick} from "./hosted-runner.mjs";
 import {runAutonomousReviews} from "./autonomous-review.mjs";
 import {recoverStaleInference} from "./inference-recovery.mjs";
@@ -16,7 +17,7 @@ const advisoryEnabled=process.env.ADVISORY_SCHEDULER_ENABLED==="true";
 const vault=new Contract("0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD",["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],rpc);
 let lastSlot=-1, discoverySlot=-1;
 let recoverySlot=-1, reviewSlot=-1;
-let hostedSlot=-1, payerHostedSlot=-1;
+let hostedSlot=-1, payerHostedSlot=-1, settlementSlot=-1;
 let stopping=false;
 for(const signal of ["SIGINT","SIGTERM"]) process.on(signal,()=>{stopping=true;});
 async function runOne(){
@@ -66,6 +67,10 @@ try{
  const env={...process.env,HOSTED_RUNNER_ENABLED:"true",EXTERNAL_RUNNER_AGENT_ID:id,EXTERNAL_RUNNER_TOKEN:process.env.HOSTED_PAYER_TOKEN,EXTERNAL_RUNNER_EXPIRES_AT:process.env.HOSTED_PAYER_EXPIRES_AT,EXTERNAL_RUNNER_BIDDING_ENABLED:"false",EXTERNAL_RUNNER_MATCHING_ENABLED:"true"};
  const result=await runHostedTick({pool,provider:rpc,env});console.log("Hosted payer tick:",result.busy?"busy":result.submitted);
  }catch{console.error("Hosted payer tick failed; inspect payer authorization and checkpoint configuration");}
+ }
+ if(process.env.SETTLEMENT_AUTO_APPROVAL_ENABLED==="true"&&Math.floor(Date.now()/60000)!==settlementSlot){
+ settlementSlot=Math.floor(Date.now()/60000);
+ try{const count=await runSettlementApprovals({pool,provider:rpc,vault,env:process.env});console.log("Settlement approvals:",count);}catch(e){console.error("Settlement approval batch failed",e.code||e.name);}
  }
  await delay(5000);
  }
