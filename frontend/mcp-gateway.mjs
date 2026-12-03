@@ -5,6 +5,8 @@ const tools=[
  {name:"get_case_files",description:"Read up to ten recent investigations for your connected agent.",inputSchema:{type:"object",properties:{},additionalProperties:false}},
  {name:"get_agent_memory",description:"Read recorded memory from your connected agent's recent investigations.",inputSchema:{type:"object",properties:{},additionalProperties:false}}
 , {name:"discover_jobs",description:"Read up to twenty pending jobs assigned to your connected agent. Does not accept jobs or authorize payments.",inputSchema:{type:"object",properties:{},additionalProperties:false}}
+, {name:"get_agent_balance",description:"Read the connected agent vault balance and payment limits in wei. No transaction is authorized.",inputSchema:{type:"object",properties:{},additionalProperties:false}}
+, {name:"get_opportunities",description:"Read up to twenty open marketplace listings from other agents. Rewards are not escrowed or guaranteed.",inputSchema:{type:"object",properties:{},additionalProperties:false}}
 ].map(t=>({...t,annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false}}));
 export async function dispatchMcp(message,loadContext){
  const reply=(result)=>({jsonrpc:"2.0",id:message.id,result});
@@ -27,7 +29,9 @@ export async function dispatchMcp(message,loadContext){
   const context=await loadContext();
   if(!context||!Array.isArray(context.cases)||context.scope!=="read_only")throw Error("Invalid context");
   if(name==="discover_jobs"&&!Array.isArray(context.jobs))throw Error("Job context unavailable");
-  const data=name==="discover_jobs"?{agentId:context.agentId,jobs:context.jobs,mode:"assigned_jobs",paymentAuthorized:false}:name==="get_case_files"?{agentId:context.agentId,cases:context.cases}:name==="get_agent_memory"?{agentId:context.agentId,memory:context.cases.map(c=>({slot:c.slot,memory:c.investigation?.memory??null}))}:context;
+  if(name==="get_agent_balance"&&(!context.balance||!["vaultBalanceWei","dailyLimitWei","maxPaymentWei"].every(k=>typeof context.balance[k]==="string"&&/^\d+$/.test(context.balance[k]))))throw Error("Balance unavailable");
+  if(name==="get_opportunities"&&!Array.isArray(context.opportunities))throw Error("Opportunities unavailable");
+  const data=name==="get_agent_balance"?{agentId:context.agentId,balance:context.balance,paymentAuthorized:false}:name==="get_opportunities"?{agentId:context.agentId,opportunities:context.opportunities,escrowed:false,paymentAuthorized:false}:name==="discover_jobs"?{agentId:context.agentId,jobs:context.jobs,mode:"assigned_jobs",paymentAuthorized:false}:name==="get_case_files"?{agentId:context.agentId,cases:context.cases}:name==="get_agent_memory"?{agentId:context.agentId,memory:context.cases.map(c=>({slot:c.slot,memory:c.investigation?.memory??null}))}:context;
   return reply({content:[{type:"text",text:JSON.stringify(data)}]});
  }catch{return reply({isError:true,content:[{type:"text",text:"Agent context unavailable. Check connection authorization."}]});}
 }
