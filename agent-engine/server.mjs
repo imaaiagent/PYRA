@@ -1,4 +1,4 @@
-import {configureExternalBidPolicy} from "./external-bidding.mjs";
+import {configureExternalBidPolicy,placeExternalBid} from "./external-bidding.mjs";
 import {reviewExternalJob} from "./external-job-verification.mjs";
 import {submitExternalJobProposal} from "./external-job-proposals.mjs";
 import {executeNativeTrial,nativeTrialStatus} from "./native-trial-execution.mjs";
@@ -50,6 +50,18 @@ http.createServer(async(req,res)=>{
  }catch{return send(503,{ok:false});}
  }
  // External credentials never grant access to internal engine routes.
+ if(req.url==="/external/bidding/place"&&req.method==="POST"){
+ if(process.env.EXTERNAL_BIDDING_ENABLED!=="true"||!pool)return send(503,{error:"Bidding unavailable"});
+ const token=/^Bearer (nevo_[0-9a-f]{64})$/.exec(req.headers.authorization||"")?.[1];
+ if(!token)return send(401,{error:"External authorization required"});
+ try{
+ await authenticateExternalAgent({pool,provider:rpc,vault,token});
+ let body="";for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>1024)return send(413,{error:"Too large"});}
+ const input=JSON.parse(body);
+ if(!input||Object.keys(input).sort().join(",")!=="askWei,listingId")return send(400,{error:"Invalid bid"});
+ return send(200,await placeExternalBid({pool,provider:rpc,vault,token,input}));
+ }catch{return send(400,{error:"Bid rejected"});}
+ }
  if(req.url==="/external/context"&&req.method==="GET"){
   if(!pool)return send(503,{error:"Database unavailable"});
   try{
