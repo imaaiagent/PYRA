@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {sealHostedState,unsealHostedState,runHostedTick} from "./hosted-runner.mjs";
+import {sealHostedState,unsealHostedState,runHostedTick,matchHostedOpportunity} from "./hosted-runner.mjs";
 const key="ab".repeat(32),token="nevo_"+"a".repeat(64),state={agentId:"1",token,expiresAt:Math.floor(Date.now()/1000)+7200,pending:{}};
 test("hosted checkpoint is randomized, authenticated and bound to agent",()=>{
  const a=sealHostedState(state,key,"1"),b=sealHostedState(state,key,"1");
@@ -35,4 +35,15 @@ test("bootstrap encrypted state survives restart without bootstrap token",async(
 });
 test("failure releases advisory lock and discards connection",async()=>{
  const f=fixture({fail:true});await assert.rejects(runHostedTick(f.args));assert.ok(f.calls.at(-1).includes("pg_advisory_unlock"));assert.deepEqual(f.releases,[true]);
+});
+
+test("hosted matching selects only payer-owned listings and uses delegated endpoint",async()=>{
+ const candidate={listing_id:"12345678-1234-4234-8234-123456789abc",worker_agent:"2"};
+ const client={async query(sql,args){assert.deepEqual(args,["1"]);assert.ok(sql.includes("l.payer_agent=$1"));assert.ok(sql.includes("m.enabled"));assert.ok(sql.includes("LIMIT 1"));return {rows:[candidate]};}};
+ const call=async(t,name,args)=>{assert.equal(t,token);assert.equal(name,"match_job");assert.deepEqual(args,{listingId:candidate.listing_id,workerAgent:"2"});return {listingId:candidate.listing_id,jobId:"job",state:"matched",paymentAuthorized:false,escrowed:false};};
+ assert.equal(await matchHostedOpportunity({client,state,call}),true);
+});
+test("hosted matching skips empty selection and rejects payment-authorized response",async()=>{
+ assert.equal(await matchHostedOpportunity({client:{query:async()=>({rows:[]})},state,call:async()=>{throw Error("Unexpected call");}}),false);
+ await assert.rejects(matchHostedOpportunity({client:{query:async()=>({rows:[{listing_id:"listing",worker_agent:"2"}]})},state,call:async()=>({listingId:"listing",jobId:"job",state:"matched",paymentAuthorized:true,escrowed:false})}),/Invalid matching receipt/);
 });
