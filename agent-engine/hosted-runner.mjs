@@ -18,6 +18,14 @@ export function unsealHostedState(value,key,id){
  const state=validateState(JSON.parse(Buffer.concat([d.update(buf.subarray(28)),d.final()]).toString("utf8")));
  if(state.agentId!==id)throw Error("Agent mismatch");return state;
 }
+// Selection is advisory; the existing authenticated match endpoint rechecks all signed limits.
+export async function matchHostedOpportunity({client,state,call}){
+ const {rows:[candidate]}=await client.query("SELECT l.id AS listing_id,b.worker_agent::text FROM nevo_engine.open_listings l JOIN nevo_engine.market_bids b ON b.listing_id=l.id JOIN nevo_engine.external_match_policies m ON m.agent_id=l.payer_agent WHERE l.payer_agent=$1 AND l.status='open' AND l.task_type='chain_snapshot' AND l.expires_at>now() AND m.enabled AND m.max_matches>0 AND b.worker_agent<>l.payer_agent AND b.ask_wei>0 AND b.ask_wei<=l.reward_wei AND b.ask_wei<=m.max_reward_wei AND b.ask_wei<=m.daily_budget_wei ORDER BY l.created_at,b.ask_wei,b.worker_agent,l.id LIMIT 1",[state.agentId]);
+ if(!candidate)return false;
+ const receipt=await call(state.token,"match_job",{listingId:candidate.listing_id,workerAgent:candidate.worker_agent});
+ if(receipt.listingId!==candidate.listing_id||receipt.state!=="matched"||typeof receipt.jobId!=="string"||receipt.paymentAuthorized!==false||receipt.escrowed!==false)throw Error("Invalid matching receipt");
+ return true;
+}
 export async function runHostedTick({pool,provider,env=process.env,transportFactory=makeExternalTransport}){
  if(env.HOSTED_RUNNER_ENABLED!=="true")return {disabled:true};
  const id=env.EXTERNAL_RUNNER_AGENT_ID,key=env.HOSTED_RUNNER_STATE_KEY;
@@ -43,6 +51,11 @@ export async function runHostedTick({pool,provider,env=process.env,transportFact
  let bid=false,bidStatus="disabled";
  if(env.EXTERNAL_RUNNER_BIDDING_ENABLED==="true"){
  try{bid=(await bidOpportunity({state:result.state,call:transport.call,minimumRewardWei:env.EXTERNAL_RUNNER_MINIMUM_REWARD_WEI})).bid;bidStatus=bid?"confirmed":"no_eligible_listing";}catch{bidStatus="not_confirmed";}console.log("Hosted bidding status:",bidStatus);
+ }
+ if(env.EXTERNAL_RUNNER_MATCHING_ENABLED==="true"){
+ let matchingStatus="not_confirmed";
+ try{matchingStatus=await matchHostedOpportunity({client:c,state:result.state,call:transport.call})?"confirmed":"no_eligible_listing";}catch{/* Never bypass the signed payer policy. */}
+ console.log("Hosted matching status:",matchingStatus);
  }
  return {submitted:result.submitted,bid};
  }catch(e){broken=true;throw e;}
