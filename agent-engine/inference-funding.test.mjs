@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {Wallet} from "ethers";
-import {fundingMessage,verifyFunding,creditVerifiedFunding,inferenceBudgetMessage,configureInferenceBudget,fundingAvailability,claimPublicFunding} from "./inference-funding.mjs";
+import {fundingMessage,verifyFunding,creditVerifiedFunding,inferenceBudgetMessage,configureInferenceBudget,fundingAvailability,claimPublicFunding,prepareFundingDeposit} from "./inference-funding.mjs";
 const owner=Wallet.createRandom(),recipient=Wallet.createRandom(),other=Wallet.createRandom();
 const txHash="0x"+"11".repeat(32),blockHash="0x"+"22".repeat(32);
 async function fixture(){
@@ -138,4 +138,37 @@ test("public signed claim delegates to verified atomic credit and rejects duplic
  const g=await creditFixture({duplicate:true});g.options.env={...publicEnv};
  await assert.rejects(claimPublicFunding(g.options),/already credited/);
  assert.equal(g.calls.at(-2).sql,"ROLLBACK");
+});
+
+function depositFixture(){
+ const env={...publicEnv,INFERENCE_DIRECT_DEPOSIT_ENABLED:"true"};
+ const input={agentId:"1",sender:owner.address,amountWei:"1000"};
+ const provider={getNetwork:async()=>({chainId:99901n}),getBlock:async()=>({number:100}),getCode:async()=>"0x"};
+ const vault={agents:async(id,opts)=>{assert.equal(id,"1");assert.equal(opts.blockTag,100);return {owner:owner.address};}};
+ const pool={query:async(sql,args)=>{assert.match(sql,/^SELECT owner/);assert.deepEqual(args,["1"]);return {rows:[{owner:owner.address}]};}};
+ return {env,input,provider,vault,pool};
+}
+test("deposit preflight returns owner-bound review without payment authorization",async()=>{
+ const f=depositFixture();f.input.recipient=other.address;
+ assert.deepEqual(await prepareFundingDeposit(f),{agentId:"1",sender:owner.address.toLowerCase(),recipient:recipient.address.toLowerCase(),amountWei:"1000",chainId:99901,minConfirmations:12,blockNumber:100,paymentAuthorized:false,broadcast:false});
+});
+test("direct deposit gate and invalid amount fail before external access",async()=>{
+ const f=depositFixture();const forbidden=new Proxy({},{get(){throw Error("Unexpected external access");}});
+ await assert.rejects(prepareFundingDeposit({...f,env:publicEnv,provider:forbidden,pool:forbidden}),/Direct deposit disabled/);
+ for(const amountWei of ["0","-1","1.5","01",(2n**256n).toString()])await assert.rejects(prepareFundingDeposit({...f,input:{...f.input,amountWei},provider:forbidden,pool:forbidden}),/Invalid deposit amount/);
+});
+test("deposit preflight rejects wrong chain, inactive funding and contract recipient",async()=>{
+ const f=depositFixture();f.provider.getNetwork=async()=>({chainId:1n});
+ await assert.rejects(prepareFundingDeposit(f),/Wrong chain/);
+ f.provider.getNetwork=async()=>({chainId:99901n});f.env.INFERENCE_FUNDING_START_BLOCK="101";
+ await assert.rejects(prepareFundingDeposit(f),/Funding not active/);
+ f.env.INFERENCE_FUNDING_START_BLOCK="99";f.provider.getCode=async()=>"0x6000";
+ await assert.rejects(prepareFundingDeposit(f),/Invalid funding recipient/);
+});
+test("deposit preflight rejects wallet and runtime owner mismatch",async()=>{
+ const f=depositFixture();f.input.sender=other.address;
+ await assert.rejects(prepareFundingDeposit(f),/Agent owner mismatch/);
+ f.input.sender=owner.address;f.pool.query=async()=>({rows:[{owner:other.address}]});
+ await assert.rejects(prepareFundingDeposit(f),/Agent owner mismatch/);
+ f.pool.query=async()=>({rows:[]});await assert.rejects(prepareFundingDeposit(f),/Agent owner mismatch/);
 });
