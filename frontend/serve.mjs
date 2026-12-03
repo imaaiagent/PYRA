@@ -19,6 +19,15 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
  try {
  const url=new URL(req.url,"http://localhost");
  if(url.pathname.startsWith("/api/")){
+ if(url.pathname==="/api/external/context"&&req.method==="GET"){
+  if(!base)return send(503,{error:"Not configured"});
+  if(!allowed(req.method))return send(429,{error:"Rate limited"});
+  const credential=req.headers.authorization;
+  if(typeof credential!=="string"||!/^Bearer nevo_[0-9a-f]{64}$/.test(credential))return send(401,{error:"External authorization required"});
+  const upstream=await fetch(base+"/external/context",{headers:{Authorization:credential},signal:AbortSignal.timeout(10000),redirect:"error"});
+  return send(upstream.status,await upstream.json());
+ }
+
  if(req.method==="POST"&&!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||""))return send(415,{error:"JSON required"});
  if(req.method==="GET"&&/^\/api\/runtime\/(?:cases|inference)\/[1-9][0-9]{0,77}$/.test(url.pathname)){
  if(!base||!token)return send(503,{error:"Not configured"});if(!allowed(req.method))return send(429,{error:"Rate limited"});
@@ -26,7 +35,7 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
  return send(upstream.status,await upstream.json());
  }
  if(["/api/decision-history","/api/marketplace","/api/reputation","/api/open-listings","/api/bid-recommendations","/api/economy","/api/treasury","/api/distribution/history","/api/agents","/api/runtime","/api/runtime/inference/funding"].includes(url.pathname)&&req.method==="GET"){if(!base||!token)return send(503,{error:"Not configured"});if(!allowed(req.method))return send(429,{error:"Rate limited"});const upstream=await readUpstream(url.pathname.slice(4));return send(upstream.status,upstream.data);}
- if(["/api/signed-jobs","/api/market/list","/api/market/bid","/api/market/match","/api/market/rank","/api/runtime/configure","/api/runtime/inference/budget","/api/runtime/inference/claim","/api/runtime/inference/deposit-preflight"].includes(url.pathname)&&req.method==="POST"){
+ if(["/api/signed-jobs","/api/market/list","/api/market/bid","/api/market/match","/api/market/rank","/api/runtime/configure","/api/runtime/inference/budget","/api/runtime/inference/claim","/api/runtime/inference/deposit-preflight","/api/external/configure"].includes(url.pathname)&&req.method==="POST"){
  if(!base||!token)return send(503,{error:"Not configured"});
  if(!allowed(req.method))return send(429,{error:"Rate limited"});
  const parts=[];let bytes=0;for await(const chunk of req){bytes+=chunk.length;if(bytes>4096)return send(413,{error:"Too large"});parts.push(chunk);}const raw=Buffer.concat(parts).toString("utf8");const parsed=JSON.parse(raw);if(!parsed||Array.isArray(parsed)||typeof parsed!=="object")return send(400,{error:"JSON object required"});
