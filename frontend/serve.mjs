@@ -39,6 +39,8 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
   return send(200,result);
  }
  if(url.pathname.startsWith("/api/")){
+ if(["/api/external/context","/api/external/configure"].includes(url.pathname)&&process.env.EXTERNAL_MCP_ENABLED!=="true")return send(503,{error:"External agent connections unavailable"});
+
  if(url.pathname==="/api/external/context"&&req.method==="GET"){
   if(!base)return send(503,{error:"Not configured"});
   if(!allowed(req.method))return send(429,{error:"Rate limited"});
