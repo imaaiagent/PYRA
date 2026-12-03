@@ -90,6 +90,55 @@ function BudgetConfiguration({agentId,onSaved}){
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
  </form>;
 }
+function DirectDeposit({agentId,recipient,onHash,disabled=false}){
+ const [amount,setAmount]=useState(""),[quote,setQuote]=useState(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(""),[submitted,setSubmitted]=useState(false);
+ async function preflight(){
+  if(!window.ethereum)throw Error("Connect MetaMask");
+  if(!/^\d+(?:\.\d{1,18})?$/.test(amount))throw Error("Enter a valid HYPE amount");
+  const amountWei=parseEther(amount).toString();
+  if(BigInt(amountWei)<=0n||BigInt(amountWei)>=2n**256n)throw Error("Invalid deposit amount");
+  const provider=new BrowserProvider(window.ethereum);await provider.send("eth_requestAccounts",[]);
+  if((await provider.getNetwork()).chainId!==99901n)throw Error("Switch to Elysium");
+  const signer=await provider.getSigner(),sender=(await signer.getAddress()).toLowerCase();
+  const response=await fetch("/api/runtime/inference/deposit-preflight",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({agentId,sender,amountWei}),signal:AbortSignal.timeout(20000),cache:"no-store"});
+  if(!response.ok)throw Error("Deposit preflight rejected. Verify funding availability and agent ownership. No transfer initiated.");
+  const data=await response.json();
+  if(data.agentId!==agentId||data.sender!==sender||data.recipient!==recipient||!/^0x[0-9a-f]{40}$/.test(data.recipient)||data.amountWei!==amountWei||data.chainId!==99901||data.paymentAuthorized!==false||data.broadcast!==false||!Number.isSafeInteger(data.minConfirmations)||data.minConfirmations<12)throw Error("Invalid deposit preflight");
+  return {provider,signer,data};
+ }
+ async function review(e){
+  e.preventDefault();if(busy||disabled||submitted)return;setBusy(true);setQuote(null);setMessage("");
+  try{const {data}=await preflight();setQuote(data);}
+  catch(e){setMessage(e.message);}finally{setBusy(false);}
+ }
+ async function send(){
+  if(busy||disabled||submitted||!quote)return;setBusy(true);setMessage("");
+  let requested=false;
+  try{
+   const {provider,signer,data}=await preflight();
+   if(data.sender!==quote.sender||data.recipient!==quote.recipient||data.amountWei!==quote.amountWei||data.minConfirmations!==quote.minConfirmations)throw Error("Deposit details changed. Review again.");
+   if((await provider.getNetwork()).chainId!==99901n||(await signer.getAddress()).toLowerCase()!==data.sender)throw Error("Wallet changed. Review again.");
+   requested=true;
+   const tx=await signer.sendTransaction({to:data.recipient,value:BigInt(data.amountWei),chainId:99901,data:"0x"});
+   setSubmitted(true);setQuote(null);onHash(tx.hash);
+   setMessage("Transaction submitted: "+tx.hash+". Save this hash. Wait for "+data.minConfirmations+" confirmations, then sign the claim below. Credit has not been added yet.");
+  }catch(e){
+   setQuote(null);
+   if(requested&&e.code!=="ACTION_REJECTED"){setSubmitted(true);setMessage("Transfer outcome unknown. Check wallet transaction history before taking any further action. Do not send again.");}
+   else setMessage(e.code==="ACTION_REJECTED"?"Wallet request rejected. No deposit confirmed.":e.message);
+  }finally{setBusy(false);}
+ }
+ return <section className="nevo-panel" aria-label="Direct inference deposit">
+  <h3>Fund inference account</h3>
+  <p>Native HYPE on Elysium only. Deposits are prepaid inference credit, not vault capital or gas balance. No automatic withdrawal is available. Gas is paid by your wallet.</p>
+  <form className="nevo-form" onSubmit={review}>
+   <label>Deposit amount (HYPE)<input required inputMode="decimal" value={amount} disabled={busy||disabled||submitted} onChange={e=>{setAmount(e.target.value);setQuote(null);}}/></label>
+   <button type="submit" disabled={busy||disabled||submitted}>Review deposit</button>
+  </form>
+  {quote&&<div className="nevo-panel"><p>Agent #{agentId} · {fmt(quote.amountWei)}</p><p>Recipient: <code>{quote.recipient}</code></p><p>Sender: <code>{quote.sender}</code></p><p>Network: Elysium · {quote.minConfirmations} confirmations required before claim.</p><button type="button" disabled={busy||disabled||submitted} onClick={send}>Confirm in wallet</button><button type="button" disabled={busy} onClick={()=>setQuote(null)}>Cancel review</button></div>}
+  {message&&<p role="status" style={{overflowWrap:"anywhere"}}>{message}</p>}
+ </section>;
+}
 function FundingClaim({agentId,onSaved}){
  const [availability,setAvailability]=useState(null),[txHash,setTxHash]=useState(""),[busy,setBusy]=useState(false),[message,setMessage]=useState("");
  async function check(){
@@ -128,6 +177,7 @@ function FundingClaim({agentId,onSaved}){
    <label>Deposit transaction hash<input required value={txHash} onChange={e=>setTxHash(e.target.value)} disabled={busy}/></label>
    <button type="submit" disabled={busy}>{busy?"Verifying claim…":"Sign and verify claim"}</button>
   </form>}
+  {availability?.enabled&&availability.directDepositEnabled===true&&<DirectDeposit key={agentId+":"+availability.recipient} agentId={agentId} recipient={availability.recipient} disabled={busy} onHash={setTxHash}/>}
   <button type="button" disabled={busy} onClick={check}>Check funding availability</button>
   {message&&<p role="status">{message}</p>}
  </section>;
