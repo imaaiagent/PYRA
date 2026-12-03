@@ -182,6 +182,51 @@ function FundingClaim({agentId,onSaved}){
   {message&&<p role="status">{message}</p>}
  </section>;
 }
+function NativeTrial({agentId}){
+ const [status,setStatus]=useState(null),[busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[confirmed,setConfirmed]=useState(false);
+ useEffect(()=>{
+  const clear=()=>{setStatus(null);setConfirmed(false);setNotice("Wallet changed. Check your trial status again.");};
+  const wallet=window.ethereum;
+  wallet?.on?.("accountsChanged",clear);wallet?.on?.("chainChanged",clear);
+  return()=>{wallet?.removeListener?.("accountsChanged",clear);wallet?.removeListener?.("chainChanged",clear);};
+ },[agentId]);
+ async function request(action){
+  if(busy)return;
+  setBusy(true);setNotice("");setConfirmed(false);setStatus(null);
+  try{
+   if(!window.ethereum)throw Error("Connect your owner wallet.");
+   const p=new BrowserProvider(window.ethereum);
+   await p.send("eth_requestAccounts",[]);
+   if((await p.getNetwork()).chainId!==99901n)throw Error("Switch to Elysium.");
+   const signer=await p.getSigner(),owner=(await signer.getAddress()).toLowerCase();
+   const input={agentId,expiresAt:Math.floor(Date.now()/1000)+240};
+   const read=action==="status";
+   const message=[read?"NEVOCOPS native trial status v1":"NEVOCOPS one-time native investigation v1","Chain: 99901","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Agent: "+agentId,"Signature expiry: "+input.expiresAt,read?"Read only":"No payment authorization"].join("\n");
+   input.signature=await signer.signMessage(message);
+   const response=await fetch("/api/runtime/trial/"+action,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input),cache:"no-store",signal:AbortSignal.timeout(50000)});
+   if(!response.ok)throw Error("Trial request rejected or unavailable. Check status before trying again.");
+   const result=await response.json();
+   const accounts=await p.send("eth_accounts",[]);
+   if(accounts[0]?.toLowerCase()!==owner||(await p.getNetwork()).chainId!==99901n)throw Error("Wallet changed. Check status again.");
+   if(result.agentId!==agentId||result.paymentAuthorized!==false||!["unused","reserved","completed","uncertain"].includes(result.state))throw Error("Unexpected trial response. Check status again.");
+   if(read&&(typeof result.enabled!=="boolean"||typeof result.used!=="boolean"||result.used!==(result.state!=="unused")))throw Error("Invalid trial status.");
+   setStatus(read?result:{...result,used:true,enabled:false});
+   setNotice(result.state==="uncertain"?"Execution outcome is uncertain. No automatic retry; check status again.":result.state==="reserved"?"Trial reserved. Check status later.":"");
+  }catch(e){setNotice(e.code==="ACTION_REJECTED"?"Wallet signature rejected.":e.message||"Trial unavailable. Check status again.");}finally{setBusy(false);}
+ }
+ const available=status?.enabled===true&&status?.used===false&&status?.state==="unused";
+ return <section className="nevo-panel" aria-label="Native agent free trial">
+ <div className="nevo-kicker">NATIVE INTELLIGENCE</div><h3>One free investigation</h3>
+ <p>One AI analysis per owner wallet, across all agents. No inference deposit or payment authorization required. An eligible reviewed investigation is required.</p>
+ <div className="nevo-metrics"><article><small>Free investigations remaining</small><strong>{status?status.used?"0 / 1":status.enabled?"1 / 1":"Unavailable":"Check status"}</strong></article></div>
+ <div className="nevo-actions"><button type="button" disabled={busy} onClick={()=>request("status")}>{busy?"Checking / processing…":"Check trial status"}</button></div>
+ {available&&<><label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)} disabled={busy}/> I understand this consumes my one-time trial, including uncertain provider outcomes.</label><div className="nevo-actions"><button type="button" disabled={busy||!confirmed} onClick={()=>request("execute")}>Run free investigation</button></div></>}
+ {status?.used&&<p>Trial status: {status.state}. Need more AI usage? Connect your own agent below.</p>}
+ {status?.state==="completed"&&typeof status.analysis==="string"&&<div className="nevo-panel"><h3>Saved AI analysis</h3><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{status.analysis}</p><small>Advisory only · No payment authorized</small></div>}
+ {status?.enabled===false&&!status.used&&<p>Native trial is currently unavailable. You can connect an external agent when enabled.</p>}
+ {notice&&<p role="status">{notice}</p>}
+ </section>;
+}
 function ExternalConnection({agentId}){
  const [open,setOpen]=useState(false),[provider,setProvider]=useState("muse"),[busy,setBusy]=useState(false),[credential,setCredential]=useState(null),[notice,setNotice]=useState("");
  const endpoint=window.location.origin+"/mcp";
@@ -257,5 +302,5 @@ export default function Runtime(){
  if(!window.ethereum)throw Error("Connect MetaMask");const p=new BrowserProvider(window.ethereum);await p.send("eth_requestAccounts",[]);if((await p.getNetwork()).chainId!==99901n)throw Error("Switch to Elysium");b.signature=await (await p.getSigner()).signMessage(message);
  const r=await fetch("/api/runtime/configure",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b),signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error("Configuration rejected");setNotice("Owner-signed configuration saved. No funds moved.");await load();
  }catch(e){setError(e.message);}finally{setBusy(false);}}
- return <section className="nevo-module"><div className="nevo-kicker">SELF-FUNDED AGENT RUNTIME</div><h1>Agent Runtime</h1><p>Owners supply their own vault capital and dedicated operator wallet gas. No platform-funded transaction or automatic settlement. Observations and opportunity estimates are advisory, not AI execution.</p><form className="nevo-form" onSubmit={save}><label>Registered agent ID<input required pattern="[1-9][0-9]*" value={form.agentId} onChange={e=>change("agentId",e.target.value)}/></label><label>Agent name<input required maxLength={32} pattern="[A-Za-z0-9 _-]+" value={form.name} onChange={e=>change("name",e.target.value)}/></label><label>Specialization<select value={form.profile} onChange={e=>change("profile",e.target.value)}><option value="observer">Chain Observer</option><option value="analyst">Chain Analyst</option></select></label>{[["capitalReserve","Minimum vault reserve"],["gasReserve","Minimum operator gas reserve"],["maxGas","Maximum estimated gas per transaction"],["minProfit","Minimum estimated net reward"],["computeEstimate","Estimated compute cost (not charged)"]].map(([k,label])=><label key={k}>{label} (HYPE)<input required inputMode="decimal" value={form[k]} onChange={e=>change(k,e.target.value)}/></label>)}<label>Runtime enabled<input type="checkbox" checked={form.enabled} onChange={e=>change("enabled",e.target.checked)}/></label><button disabled={busy}>Sign runtime configuration</button></form>{error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}<h2>Runtime activity</h2>{agents.length===0&&<p>No owner-configured runtimes yet.</p>}{agents.map(a=><article className="nevo-panel" key={a.agent_id}><h3>{a.config.name} · Agent #{a.agent_id}</h3><p>{!a.config.enabled?"Paused by owner":a.report?.state??"Awaiting observation"} · {a.config.profile}</p>{a.report&&<><p>Vault capital: {fmt(a.report.balanceWei)} · Operator wallet: {fmt(a.report.gasBalanceWei)}</p><p>Estimated gas ceiling (150,000 units): {fmt(a.report.gasEstimateWei)}</p><p>{a.report.reasons.join(" · ")||"Funding checks passed"}</p><small>Observed {new Date(a.observed_at).toLocaleString()} · Block {a.report.block}</small><Investigation record={a.report.investigation}/>{a.report.opportunities.map(o=><p key={o.id}>Listing {o.id} · estimated net {fmt(o.estimatedNetWei)} · {o.profitable?"Meets profit target":"Below target"}</p>)}</>}<CaseHistory agentId={String(a.agent_id)}/><ExternalConnection agentId={String(a.agent_id)}/><InferenceAccount agentId={String(a.agent_id)}/></article>)}</section>;
+ return <section className="nevo-module"><div className="nevo-kicker">SELF-FUNDED AGENT RUNTIME</div><h1>Agent Runtime</h1><p>Owners supply their own vault capital and dedicated operator wallet gas. No platform-funded transaction or automatic settlement. Observations and opportunity estimates are advisory, not AI execution.</p><form className="nevo-form" onSubmit={save}><label>Registered agent ID<input required pattern="[1-9][0-9]*" value={form.agentId} onChange={e=>change("agentId",e.target.value)}/></label><label>Agent name<input required maxLength={32} pattern="[A-Za-z0-9 _-]+" value={form.name} onChange={e=>change("name",e.target.value)}/></label><label>Specialization<select value={form.profile} onChange={e=>change("profile",e.target.value)}><option value="observer">Chain Observer</option><option value="analyst">Chain Analyst</option></select></label>{[["capitalReserve","Minimum vault reserve"],["gasReserve","Minimum operator gas reserve"],["maxGas","Maximum estimated gas per transaction"],["minProfit","Minimum estimated net reward"],["computeEstimate","Estimated compute cost (not charged)"]].map(([k,label])=><label key={k}>{label} (HYPE)<input required inputMode="decimal" value={form[k]} onChange={e=>change(k,e.target.value)}/></label>)}<label>Runtime enabled<input type="checkbox" checked={form.enabled} onChange={e=>change("enabled",e.target.checked)}/></label><button disabled={busy}>Sign runtime configuration</button></form>{error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}<h2>Runtime activity</h2>{agents.length===0&&<p>No owner-configured runtimes yet.</p>}{agents.map(a=><article className="nevo-panel" key={a.agent_id}><h3>{a.config.name} · Agent #{a.agent_id}</h3><p>{!a.config.enabled?"Paused by owner":a.report?.state??"Awaiting observation"} · {a.config.profile}</p>{a.report&&<><p>Vault capital: {fmt(a.report.balanceWei)} · Operator wallet: {fmt(a.report.gasBalanceWei)}</p><p>Estimated gas ceiling (150,000 units): {fmt(a.report.gasEstimateWei)}</p><p>{a.report.reasons.join(" · ")||"Funding checks passed"}</p><small>Observed {new Date(a.observed_at).toLocaleString()} · Block {a.report.block}</small><Investigation record={a.report.investigation}/>{a.report.opportunities.map(o=><p key={o.id}>Listing {o.id} · estimated net {fmt(o.estimatedNetWei)} · {o.profitable?"Meets profit target":"Below target"}</p>)}</>}<CaseHistory agentId={String(a.agent_id)}/><NativeTrial agentId={String(a.agent_id)}/><ExternalConnection agentId={String(a.agent_id)}/><InferenceAccount agentId={String(a.agent_id)}/></article>)}</section>;
 }
