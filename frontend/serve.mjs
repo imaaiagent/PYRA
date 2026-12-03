@@ -34,7 +34,12 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
   if(!upstream.ok)return send(upstream.status===401?401:503,{error:"External context unavailable"});
   const context=await upstream.json();
   if(context.scope!=="read_only"||!Array.isArray(context.cases))return send(502,{error:"Invalid external context"});
-  const result=await dispatchMcp(message,async()=>context);
+  const placeBid=process.env.EXTERNAL_BIDDING_ENABLED==="true"?async args=>{
+   const response=await fetch(base+"/external/bidding/place",{method:"POST",headers:{Authorization:credential,"Content-Type":"application/json"},body:JSON.stringify(args),signal:AbortSignal.timeout(15000),redirect:"error",cache:"no-store"});
+   if(!response.ok)throw Error("Bid rejected");
+   return response.json();
+  }:undefined;
+  const result=await dispatchMcp(message,async()=>context,{placeBid});
   if(result===null){res.writeHead(202,{"Cache-Control":"no-store"});return res.end();}
   return send(200,result);
  }
