@@ -147,4 +147,6 @@ CREATE TABLE IF NOT EXISTS nevo_engine.external_agent_connections (
  revoked boolean NOT NULL DEFAULT false,
  updated_at timestamptz NOT NULL DEFAULT now()
 );
+ALTER TABLE nevo_engine.native_trial_claims ADD COLUMN IF NOT EXISTS analysis text;
+ALTER TABLE nevo_engine.native_trial_claims ADD COLUMN IF NOT EXISTS completed_at timestamptz;
 COMMIT;
