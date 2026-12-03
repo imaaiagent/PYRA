@@ -1,0 +1,31 @@
+// Stateless, JSON-only MCP transport; all data calls use the scoped external token.
+const versions=["2025-03-26","2025-06-18","2025-11-25"];
+const tools=[
+ {name:"get_agent_context",description:"Read your connected NEVOCOPS agent context.",inputSchema:{type:"object",properties:{},additionalProperties:false}},
+ {name:"get_case_files",description:"Read up to ten recent investigations for your connected agent.",inputSchema:{type:"object",properties:{},additionalProperties:false}},
+ {name:"get_agent_memory",description:"Read recorded memory from your connected agent's recent investigations.",inputSchema:{type:"object",properties:{},additionalProperties:false}}
+].map(t=>({...t,annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false}}));
+export async function dispatchMcp(message,loadContext){
+ const reply=(result)=>({jsonrpc:"2.0",id:message.id,result});
+ const error=(code,text,id=null)=>({jsonrpc:"2.0",id,error:{code,message:text}});
+ if(!message||Array.isArray(message)||message.jsonrpc!=="2.0"||typeof message.method!=="string")return error(-32600,"Invalid Request");
+ const hasId=Object.hasOwn(message,"id");
+ if(hasId&&typeof message.id!=="string"&&!Number.isSafeInteger(message.id))return error(-32600,"Invalid Request");
+ if(!hasId)return null;
+ if(message.method==="initialize"){
+  const requested=message.params?.protocolVersion;
+  if(typeof requested!=="string")return error(-32602,"Invalid params",message.id);
+  return reply({protocolVersion:versions.includes(requested)?requested:versions.at(-1),capabilities:{tools:{}},serverInfo:{name:"nevocops",version:"0.1.0"}});
+ }
+ if(message.method==="ping")return reply({});
+ if(message.method==="tools/list")return reply({tools});
+ if(message.method!=="tools/call")return error(-32601,"Method not found",message.id);
+ const {name,arguments:args={}}=message.params||{};
+ if(!tools.some(t=>t.name===name)||!args||typeof args!=="object"||Array.isArray(args)||Object.keys(args).length)return error(-32602,"Invalid tool or arguments",message.id);
+ try{
+  const context=await loadContext();
+  if(!context||!Array.isArray(context.cases)||context.scope!=="read_only")throw Error("Invalid context");
+  const data=name==="get_case_files"?{agentId:context.agentId,cases:context.cases}:name==="get_agent_memory"?{agentId:context.agentId,memory:context.cases.map(c=>({slot:c.slot,memory:c.investigation?.memory??null}))}:context;
+  return reply({content:[{type:"text",text:JSON.stringify(data)}]});
+ }catch{return reply({isError:true,content:[{type:"text",text:"Agent context unavailable. Check connection authorization."}]});}
+}
