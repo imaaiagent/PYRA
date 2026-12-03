@@ -52,7 +52,8 @@ http.createServer(async(req,res)=>{
    const token=/^Bearer (nevo_[0-9a-f]{64})$/.exec(req.headers.authorization||"")?.[1];
    const identity=await authenticateExternalAgent({pool,provider:rpc,vault,token});
    const {rows}=await pool.query("SELECT a.slot::text,a.report->'investigation' AS investigation FROM nevo_engine.runtime_activity a JOIN nevo_engine.runtime_profiles p ON p.agent_id=a.agent_id JOIN nevo_engine.external_agent_connections c ON c.agent_id=p.agent_id WHERE a.agent_id=$1 AND lower(p.owner)=c.owner AND c.revoked=false AND c.expires_at>now() AND c.token_digest=$2 AND a.created_at>=p.updated_at ORDER BY a.slot DESC LIMIT 10",[identity.agentId,createHash('sha256').update(token).digest('hex')]);
-   return send(200,{...identity,cases:rows,inferenceProvided:false});
+   const {rows:jobs}=await pool.query("SELECT j.id,j.payer_agent::text,j.worker_agent::text,j.reward_wei::text,j.task->>'type' AS task_type,j.status,j.created_at FROM nevo_engine.jobs j JOIN nevo_engine.external_agent_connections c ON c.agent_id=j.worker_agent JOIN nevo_engine.runtime_profiles p ON p.agent_id=c.agent_id WHERE j.worker_agent=$1 AND c.token_digest=$2 AND c.revoked=false AND c.expires_at>now() AND lower(p.owner)=c.owner AND j.status='pending' AND j.result IS NULL ORDER BY j.created_at DESC,j.id LIMIT 20",[identity.agentId,createHash('sha256').update(token).digest('hex')]);
+   return send(200,{...identity,cases:rows,jobs,inferenceProvided:false});
   }catch{return send(401,{error:"External context unavailable"});}
  }
  const inferenceMatch=/^\/runtime\/inference\/([1-9][0-9]{0,77})$/.exec(req.url);
