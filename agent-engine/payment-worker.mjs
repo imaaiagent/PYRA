@@ -1,3 +1,4 @@
+import {loadSettlementOperators} from "./settlement-operators.mjs";
 import pg from "pg";
 import { JsonRpcProvider, Wallet } from "ethers";
 import { stagePayment, recoverPayment } from "./payment-store.mjs";
@@ -17,16 +18,12 @@ try{
  if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
  const signer=enabled?new Wallet(process.env.OPERATOR_PRIVATE_KEY,provider):null;
  if(enabled&&signer.address.toLowerCase()!=="0x614d46db9e4799d93e22a6c8b4b199294ed8b936")throw Error("Wrong test operator");
- const operators=new Map();
+ let operators=new Map();
  if(delegated){
- const configured=JSON.parse(process.env.SETTLEMENT_OPERATOR_KEYS_JSON||"{}");
- if(!configured||Array.isArray(configured)||typeof configured!=="object"||Object.keys(configured).length<1||Object.keys(configured).length>10)throw Error("Explicit pilot operator keys required");
- for(const [id,key] of Object.entries(configured)){
- if(!/^[1-9][0-9]{0,77}$/.test(id)||BigInt(id)>=2n**256n||typeof key!=="string"||!/^0x[0-9a-fA-F]{64}$/.test(key))throw Error("Invalid pilot operator configuration");
- operators.set(id,new Wallet(key,provider));
+ try{operators=loadSettlementOperators(process.env.SETTLEMENT_OPERATOR_KEYS_JSON,provider);}
+ catch(e){console.error("Pilot signer configuration rejected; read-only recovery:",e.message); }
  }
- }
- console.log(delegated?"Pilot settlement execution enabled":enabled?"Test payment execution enabled":"Read-only payment monitoring");
+ console.log(delegated&&operators.size>0?"Pilot settlement execution enabled":enabled?"Test payment execution enabled":"Read-only payment monitoring");
  while(!stop){
  try{
  const {rows}=await pool.query("SELECT j.id,j.payer_agent::text,j.approval_signature IS NOT NULL AS manual,p.status AS payment_status FROM nevo_engine.jobs j LEFT JOIN nevo_engine.payment_intents p ON p.job_id=j.id WHERE j.status='approved' AND ($1::uuid IS NULL OR (j.id=$1::uuid AND j.payer_agent=1 AND j.worker_agent=2 AND j.reward_wei=100000000000000)) AND (p.status IN ('signed','submitted','uncertain') OR (p.status IS NULL AND (($2::boolean AND j.approval_signature IS NOT NULL) OR ($3::boolean AND j.approval_signature IS NULL AND j.payer_agent=ANY($4::numeric[]))))) ORDER BY CASE WHEN p.status IS NOT NULL THEN 0 ELSE 1 END,j.created_at LIMIT 20",[enabled?testJob:null,enabled,delegated,[...operators.keys()]]);
