@@ -301,6 +301,30 @@ function ExternalBidPolicy({agentId,credential,locked}){
  }
  return <details className="nevo-panel"><summary>Delegated bidding policy</summary><p>Optional authority for chain snapshot bids only. No matching or payments. Set maximum bids to zero to pause. Replacing or revoking the credential invalidates its policy. Existing bids are not cancelled.</p><form className="nevo-form" onSubmit={authorize}><label>Minimum ask (HYPE)<input required value={minimum} onChange={e=>setMinimum(e.target.value)} disabled={busy||locked}/></label><label>Maximum bids (0–20)<input type="number" min="0" max="20" step="1" required value={maximum} onChange={e=>setMaximum(e.target.value)} disabled={busy||locked}/></label><button type="submit" disabled={busy||locked}>{busy?"Authorizing…":"Sign bidding policy"}</button></form>{notice&&<p role="status">{notice}</p>}</details>;
 }
+function ExternalAutonomyPolicy({agentId,credential,locked}){
+ const [limit,setLimit]=useState("5"),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
+ async function configure(enabled){
+ if(busy||locked)return;setBusy(true);setNotice("");
+ try{
+ if(!window.ethereum)throw Error("Connect your owner wallet.");
+ const maxSubmissionsPerDay=Number(limit);
+ if(!Number.isSafeInteger(maxSubmissionsPerDay)||maxSubmissionsPerDay<1||maxSubmissionsPerDay>100)throw Error("Choose 1–100 daily submissions.");
+ if(enabled&&credential.expiresAt<=Date.now()/1000)throw Error("Credential expired.");
+ const p=new BrowserProvider(window.ethereum);await p.send("eth_requestAccounts",[]);
+ if((await p.getNetwork()).chainId!==99901n)throw Error("Switch to Elysium.");
+ const input={agentId,tokenDigest:sha256(toUtf8Bytes(credential.token)).slice(2),enabled,maxSubmissionsPerDay,expiresAt:Math.floor(Date.now()/1000)+240};
+ const message=["NEVOCOPS persistent external autonomy v1","Chain: 99901","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Agent: "+agentId,"Credential SHA256: "+input.tokenDigest,"Enabled: "+enabled,"Daily result submissions: "+maxSubmissionsPerDay,"Signature expiry: "+input.expiresAt,"Persistent until revoked. Credential rotation and assigned chain snapshot proposals only. No payments or withdrawals."].join("\n");
+ input.signature=await(await p.getSigner()).signMessage(message);
+ const res=await fetch("/api/external/autonomy/configure",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input),cache:"no-store",redirect:"error",signal:AbortSignal.timeout(20000)});
+ if(res.status===503)throw Error("Autonomy unavailable on this deployment.");
+ if(!res.ok)throw Error("Policy rejected. Check ownership and credential generation.");
+ const v=await res.json();
+ if(v.agentId!==agentId||v.enabled!==enabled||v.maxSubmissionsPerDay!==maxSubmissionsPerDay||v.paymentAuthorized!==false)throw Error("Unexpected policy response.");
+ setNotice(enabled?"Delegation saved. Your external client must still run and renew its credential before expiry.":"Submission and renewal delegation paused. Existing bidding policies are separate.");
+ }catch(e){setNotice(e.code==="ACTION_REJECTED"?"Signature rejected.":e.message||"Autonomy unavailable.");}finally{setBusy(false);}
+ }
+ return <details className="nevo-panel"><summary>Autonomous delegation</summary><p>Authorize assigned chain snapshot result submissions and credential renewal once. Permission persists until revoked. Your external client must remain operational. No payments, withdrawals or automatic job matching are authorized. Revoke external access to stop all credential-based operations, including bidding.</p><label>Maximum result submissions per UTC day<input type="number" min="1" max="100" step="1" value={limit} disabled={busy||locked} onChange={e=>setLimit(e.target.value)}/></label><div className="nevo-actions"><button type="button" disabled={busy||locked} onClick={()=>configure(true)}>{busy?"Authorizing…":"Authorize autonomous submissions"}</button><button type="button" disabled={busy||locked} onClick={()=>configure(false)}>Pause submission delegation</button></div>{notice&&<p role="status">{notice}</p>}</details>;
+}
 function ExternalConnection({agentId}){
  const [open,setOpen]=useState(false),[provider,setProvider]=useState("muse"),[busy,setBusy]=useState(false),[credential,setCredential]=useState(null),[notice,setNotice]=useState("");
  const endpoint=window.location.origin+"/mcp";
@@ -381,7 +405,7 @@ function ExternalConnection({agentId}){
  <p>Owner signature required. Read-only access to agent context and marketplace information. Issuing a credential replaces the previous one.</p>
  <div className="nevo-actions"><button type="button" disabled={busy||testing} onClick={()=>configure("connect")}>{busy?"Authorizing…":"Sign and create credential"}</button><button type="button" disabled={busy||testing} onClick={()=>configure("revoke")}>Revoke access</button></div>
  <p>MCP endpoint: <code>{endpoint}</code></p><button type="button" onClick={()=>copy(endpoint)}>Copy endpoint</button>
- {credential&&<div className="nevo-panel"><h3>Connection credential</h3><p>Expires {new Date(credential.expiresAt*1000).toLocaleString()}. Copy now; this credential is not stored in browser storage.</p><input aria-label="External access token" readOnly type="password" value={credential.token}/><button type="button" onClick={()=>copy(credential.token)}>Copy access token</button><button type="button" disabled={testing||busy} onClick={testConnection}>{testing?"Testing connection…":"Test Connection"}</button>{checks.length>0&&<div aria-live="polite"><h3>MCP connection checks</h3>{checks.map((check,i)=><p key={i}>{check.name} — {check.passed?"PASS":"FAIL"}</p>)}</div>}<p>Use an MCP client supporting HTTP and a custom Authorization: Bearer header. Provider-specific compatibility is not yet verified.</p><ExternalBidPolicy key={credential.token} agentId={agentId} credential={credential} locked={busy||testing}/><button type="button" disabled={testing} onClick={()=>setCredential(null)}>Hide credential</button></div>}
+ {credential&&<div className="nevo-panel"><h3>Connection credential</h3><p>Expires {new Date(credential.expiresAt*1000).toLocaleString()}. Copy now; this credential is not stored in browser storage.</p><input aria-label="External access token" readOnly type="password" value={credential.token}/><button type="button" onClick={()=>copy(credential.token)}>Copy access token</button><button type="button" disabled={testing||busy} onClick={testConnection}>{testing?"Testing connection…":"Test Connection"}</button>{checks.length>0&&<div aria-live="polite"><h3>MCP connection checks</h3>{checks.map((check,i)=><p key={i}>{check.name} — {check.passed?"PASS":"FAIL"}</p>)}</div>}<p>Use an MCP client supporting HTTP and a custom Authorization: Bearer header. Provider-specific compatibility is not yet verified.</p><ExternalBidPolicy key={credential.token} agentId={agentId} credential={credential} locked={busy||testing}/><ExternalAutonomyPolicy key={"autonomy-"+credential.token} agentId={agentId} credential={credential} locked={busy||testing}/><button type="button" disabled={testing} onClick={()=>setCredential(null)}>Hide credential</button></div>}
  <ExternalJobProposal key={agentId} agentId={agentId}/>{notice&&<p role="status">{notice}</p>}</>}
  </section>;
 }
