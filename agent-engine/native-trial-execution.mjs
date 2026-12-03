@@ -18,7 +18,7 @@ export async function executeNativeTrial({pool,provider,vault,input,env=process.
   if(!response.ok)throw Error("Provider unavailable");
   const data=await response.json(),analysis=data.choices?.[0]?.message?.content;
   if(typeof analysis!=="string"||!analysis.trim())throw Error("No analysis");
-  const result=await pool.query("UPDATE nevo_engine.native_trial_claims SET state='completed' WHERE request_id=$1 AND state='reserved'",[reservation.requestId]);
+  const result=await pool.query("UPDATE nevo_engine.native_trial_claims SET state='completed',analysis=$2,completed_at=now() WHERE request_id=$1 AND state='reserved'",[reservation.requestId,analysis.slice(0,2000)]);
   if(result.rowCount!==1)throw Error("Trial settlement unavailable");
   return {...reservation,state:"completed",analysis:analysis.slice(0,2000),paymentAuthorized:false};
  }catch{
