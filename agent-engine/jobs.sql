@@ -218,4 +218,10 @@ CREATE TABLE IF NOT EXISTS nevo_engine.external_match_usage (
  promised_wei numeric(78,0) NOT NULL CHECK(promised_wei>=0),
  PRIMARY KEY(agent_id,usage_day)
 );
+-- Encrypted checkpoint for the explicitly provisioned hosted pilot runner.
+CREATE TABLE IF NOT EXISTS nevo_engine.hosted_runner_state (
+ agent_id numeric(78,0) PRIMARY KEY,
+ sealed_state text NOT NULL CHECK(length(sealed_state)<=45000000),
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
 COMMIT;
