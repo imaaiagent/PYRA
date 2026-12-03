@@ -1,3 +1,4 @@
+import {checkBillingHealth} from "./billing-health.mjs";
 import {randomUUID} from "node:crypto";
 import {reserveInference,resolveInference} from "./inference-ledger.mjs";
 import {inferenceQuote,reservationQuote} from "./inference-pricing.mjs";
@@ -14,6 +15,8 @@ export async function analyzeFundedCase({pool,agentId,slot,investigation,env=pro
  const maxInputTokens=8192,maxOutputTokens=250;
  let maxCostWei;
  try{maxCostWei=reservationQuote({...rates,maxInputTokens,maxOutputTokens}).costWei;}catch{return disabled("tariff_unavailable");}
+ const health=await checkBillingHealth({pool,env});
+ if(!health.allowed)return disabled(health.reason);
  const requestId=randomUUID();
  try{
  const reservation=await ledger.reserveInference(pool,{agentId,slot,requestId,maxCostWei});
