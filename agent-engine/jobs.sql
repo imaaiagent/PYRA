@@ -169,4 +169,20 @@ CREATE TABLE IF NOT EXISTS nevo_engine.external_bid_policies (
  signature_expiry bigint NOT NULL,
  expires_at timestamptz NOT NULL
 );
+-- Persistent owner delegation, bound to a particular external credential generation.
+CREATE TABLE IF NOT EXISTS nevo_engine.external_autonomy_policies (
+ agent_id numeric(78,0) PRIMARY KEY REFERENCES nevo_engine.runtime_profiles(agent_id),
+ owner text NOT NULL,
+ token_digest text NOT NULL,
+ enabled boolean NOT NULL,
+ max_submissions_per_day integer NOT NULL CHECK(max_submissions_per_day BETWEEN 1 AND 100),
+ signature_expiry bigint NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS nevo_engine.external_autonomy_usage (
+ agent_id numeric(78,0) NOT NULL REFERENCES nevo_engine.runtime_profiles(agent_id),
+ usage_day date NOT NULL,
+ submissions integer NOT NULL DEFAULT 0 CHECK(submissions>=0),
+ PRIMARY KEY(agent_id,usage_day)
+);
 COMMIT;
