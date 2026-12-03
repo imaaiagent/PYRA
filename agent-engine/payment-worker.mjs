@@ -1,4 +1,4 @@
-import {loadSettlementOperators} from "./settlement-operators.mjs";
+import {loadSettlementOperatorsFromEnv} from "./settlement-operators.mjs";
 import pg from "pg";
 import { JsonRpcProvider, Wallet } from "ethers";
 import { stagePayment, recoverPayment } from "./payment-store.mjs";
@@ -20,7 +20,7 @@ try{
  if(enabled&&signer.address.toLowerCase()!=="0x614d46db9e4799d93e22a6c8b4b199294ed8b936")throw Error("Wrong test operator");
  let operators=new Map();
  if(delegated){
- try{operators=loadSettlementOperators(process.env.SETTLEMENT_OPERATOR_KEYS_JSON,provider);}
+ try{operators=loadSettlementOperatorsFromEnv(process.env,provider);}
  catch(e){console.error("Pilot signer configuration rejected; read-only recovery:",e.message); }
  }
  console.log(delegated&&operators.size>0?"Pilot settlement execution enabled":enabled?"Test payment execution enabled":"Read-only payment monitoring");
