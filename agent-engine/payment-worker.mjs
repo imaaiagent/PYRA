@@ -1,3 +1,4 @@
+import {walletReportPaymentEnabled} from "./wallet-report-pilot.mjs";
 import {loadSettlementOperatorsFromEnv} from "./settlement-operators.mjs";
 import pg from "pg";
 import { JsonRpcProvider, Wallet } from "ethers";
@@ -8,6 +9,7 @@ if (!process.env.DATABASE_URL) throw Error("DATABASE_URL required");
 const enabled=process.env.PAYMENT_EXECUTION_ENABLED==="true";
 const delegated=settlementExecutionEnabled(process.env);
 const testJob=process.env.PAYMENT_TEST_JOB_ID;
+const reportJob=delegated&&walletReportPaymentEnabled(process.env)?process.env.WALLET_REPORT_PAYMENT_JOB_ID:null;
 if(enabled&&delegated)throw Error("Choose exactly one payment execution mode");
 if(enabled&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(testJob||""))throw Error("Explicit test job required");
 const pool=new pg.Pool({connectionString:process.env.DATABASE_URL,max:2});
@@ -26,11 +28,11 @@ try{
  console.log(delegated&&operators.size>0?"Pilot settlement execution enabled":enabled?"Test payment execution enabled":"Read-only payment monitoring");
  while(!stop){
  try{
- const {rows}=await pool.query("SELECT j.id,j.payer_agent::text,j.approval_signature IS NOT NULL AS manual,p.status AS payment_status FROM nevo_engine.jobs j LEFT JOIN nevo_engine.payment_intents p ON p.job_id=j.id WHERE j.status='approved' AND ($1::uuid IS NULL OR (j.id=$1::uuid AND j.payer_agent=1 AND j.worker_agent=2 AND j.reward_wei=100000000000000)) AND (p.status IN ('signed','submitted','uncertain') OR (p.status IS NULL AND (($2::boolean AND j.approval_signature IS NOT NULL) OR ($3::boolean AND j.approval_signature IS NULL AND j.payer_agent=ANY($4::numeric[]))))) ORDER BY CASE WHEN p.status IS NOT NULL THEN 0 ELSE 1 END,j.created_at LIMIT 20",[enabled?testJob:null,enabled,delegated,[...operators.keys()]]);
+ const {rows}=await pool.query("SELECT j.id,j.payer_agent::text,j.approval_signature IS NOT NULL AS manual,j.task->>'type' AS task_type,p.status AS payment_status FROM nevo_engine.jobs j LEFT JOIN nevo_engine.payment_intents p ON p.job_id=j.id WHERE j.status='approved' AND ($1::uuid IS NULL OR (j.id=$1::uuid AND j.payer_agent=1 AND j.worker_agent=2 AND j.reward_wei=100000000000000)) AND (p.status IN ('signed','submitted','uncertain') OR (p.status IS NULL AND (($2::boolean AND j.approval_signature IS NOT NULL) OR ($3::boolean AND j.approval_signature IS NULL AND j.payer_agent=ANY($4::numeric[])) OR ($5::uuid IS NOT NULL AND j.id=$5::uuid AND j.task->>'type'='wallet_balance_report' AND j.approval_signature IS NOT NULL AND j.payer_agent=ANY($4::numeric[]))))) ORDER BY CASE WHEN p.status IS NOT NULL THEN 0 ELSE 1 END,j.created_at LIMIT 20",[enabled?testJob:null,enabled,delegated,[...operators.keys()],reportJob]);
  for(const job of rows){
  if(stop)break;
  try{
- const authorizedSigner=job.manual?(enabled?signer:null):(delegated?operators.get(job.payer_agent):null);
+ const authorizedSigner=job.task_type==="wallet_balance_report"?(job.manual&&job.id===reportJob?operators.get(job.payer_agent):null):job.manual?(enabled?signer:null):(delegated?operators.get(job.payer_agent):null);
  if(!job.payment_status){if(!authorizedSigner)continue;await stagePayment(pool,provider,authorizedSigner,job.id,{delegated:!job.manual,env:process.env});}
  await recoverPayment(pool,provider,job.id,{broadcast:Boolean(authorizedSigner)&&!stop,delegated:!job.manual,env:process.env});
  }catch(e){console.error("Payment job error",job.id,e.code||e.name);}
