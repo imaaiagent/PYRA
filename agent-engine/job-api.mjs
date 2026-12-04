@@ -1,7 +1,9 @@
+import {walletReportApprovalMessage,validateReportApproval} from "./wallet-report-pilot.mjs";
 import { randomUUID } from "node:crypto";
 import { verifyMessage, getAddress } from "ethers";
 const uint=v=>{if(typeof v!=="string"||! /^[1-9][0-9]{0,77}$/.test(v)||BigInt(v)>=2n**256n)throw Error("Invalid integer");return v;};
 export function approvalMessage(job){
+ if(job.task?.type==="wallet_balance_report")return walletReportApprovalMessage(job);
  return ["NEVOCOPS job payment approval","Chain: 99901","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Job: "+job.id,"Payer: "+job.payer_agent,"Worker: "+job.worker_agent,"Reward wei: "+job.reward_wei,"Result digest: "+job.result.digest].join("\n");
 }
 export async function createJob(pool,body){
@@ -20,6 +22,7 @@ export async function approveJob(pool,vault,provider,id,signature){
  if(!job||job.status!=="pending"||!job.result?.digest)throw Error("Job not ready");
  const agent=await vault.agents(job.payer_agent);
  if(getAddress(verifyMessage(approvalMessage(job),signature))!==getAddress(agent.owner))throw Error("Owner signature required");
+ if(job.task?.type==="wallet_balance_report")await validateReportApproval({job,provider,vault,signature,requirePayment:true});
  await c.query("UPDATE nevo_engine.jobs SET status='approved', approval_signature=$2, approved_at=now() WHERE id=$1",[id,signature]);
  await c.query("COMMIT");return {id,status:"approved"};
  }catch(e){await c.query("ROLLBACK").catch(()=>{});throw e;}finally{c.release();}
