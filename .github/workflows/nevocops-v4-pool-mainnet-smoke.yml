@@ -8,7 +8,7 @@ permissions:
 jobs:
   v4-state-rpc:
     runs-on: ubuntu-latest
-    timeout-minutes: 7
+    timeout-minutes: 9
     defaults:
       run:
         working-directory: agent-engine
@@ -22,3 +22,5 @@ jobs:
         run: node smoke-v4-pool-mainnet.mjs
       - name: Discover pool from token address and verify full report
         run: node smoke-v4-discovery-mainnet.mjs
+      - name: Verify bounded historical V4 swap volume
+        run: node smoke-v4-volume-mainnet.mjs
