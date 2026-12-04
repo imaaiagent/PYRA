@@ -4,7 +4,7 @@
 .nevo-shell button,.nevo-shell input,.nevo-shell select{color:#f5f5f5}.nevo-shell .nevo-actions button:first-child{background:#f5f5f5;color:#090909;border-color:#f5f5f5}.nevo-shell a{color:#f5f5f5}.nevo-shell ::selection{background:#f5f5f5;color:#090909}.nevo-shell button:focus-visible,.nevo-shell input:focus-visible,.nevo-shell select:focus-visible{outline-color:#fff}
 
 /* Legacy NEVOCOPS product design, connected to the current mainnet API. */
-:root{--nv-bg:#0b0b0c;--nv-surface:#111112;--nv-raised:#161618;--nv-line:#212124;--nv-text:#f4f4f5;--nv-muted:#a1a1aa;--nv-dim:#71717a}
+:root{--nv-bg:#090909;--nv-surface:#111112;--nv-raised:#161618;--nv-line:#212124;--nv-text:#f4f4f5;--nv-muted:#a1a1aa;--nv-dim:#71717a}
 body,.nevo-shell{background:var(--nv-bg);color:var(--nv-text);font-size:14px;line-height:1.5}
 .nevo-header{position:sticky;top:0;z-index:40;background:rgba(11,11,12,.94);backdrop-filter:blur(12px);padding:14px max(24px,calc((100% - 1140px)/2));gap:18px;justify-content:space-between;border-color:var(--nv-line)}
 .nevo-header .nevo-brand{display:flex;align-items:center;gap:9px;flex-shrink:0;letter-spacing:0}
