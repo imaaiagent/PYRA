@@ -11,4 +11,5 @@ export function tokenResearchTaskLines(task){
 }
 export function assertPayableTask(job){
  if(job?.task?.type===TOKEN_RESEARCH_TASK)throw Error("Token research settlement disabled");
+ if(job?.task?.type==="v2_pool_report")throw Error("Pool research settlement disabled");
 }
