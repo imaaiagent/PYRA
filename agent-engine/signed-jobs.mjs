@@ -1,13 +1,15 @@
+import {normalizeWalletBalanceTask,WALLET_BALANCE_TASK} from "./wallet-balance-report.mjs";
+import {assertPilotParticipants,walletReportTaskLines} from "./wallet-report-pilot.mjs";
 import {verifyMessage,getAddress,ZeroAddress} from "ethers";
 const uint=v=>{if(typeof v!=="string"||! /^[1-9][0-9]{0,77}$/.test(v)||BigInt(v)>=2n**256n)throw Error("Invalid integer");return v;};
 export function creationMessage(body){
  const {id,payer,worker,rewardWei,expiresAt}=body;
  if(typeof id!=="string"||! /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id))throw Error("Invalid job ID");
  uint(payer);uint(worker);uint(rewardWei);
- if(payer===worker||!Number.isSafeInteger(expiresAt)||body.task?.type!=="chain_snapshot")throw Error("Invalid job");
- return ["NEVOCOPS assigned job creation (not payment approval)","Chain: 99901","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Job: "+id,"Payer: "+payer,"Worker: "+worker,"Reward wei: "+rewardWei,"Task: chain_snapshot","Expires unix seconds: "+expiresAt].join("\n");
+ if(payer===worker||!Number.isSafeInteger(expiresAt)||!["chain_snapshot",WALLET_BALANCE_TASK].includes(body.task?.type))throw Error("Invalid job");
+ return ["NEVOCOPS assigned job creation (not payment approval)","Chain: 99901","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Job: "+id,"Payer: "+payer,"Worker: "+worker,"Reward wei: "+rewardWei,...(body.task.type===WALLET_BALANCE_TASK?walletReportTaskLines(body.task):["Task: chain_snapshot"]),"Expires unix seconds: "+expiresAt].join("\n");
 }
-export async function createSignedJob(pool,vault,provider,body,now=Math.floor(Date.now()/1000)){
+export async function createSignedJob(pool,vault,provider,body,now=Math.floor(Date.now()/1000),env=process.env){
  const message=creationMessage(body);
  if(body.expiresAt<=now||body.expiresAt>now+300)throw Error("Expired or excessive validity");
  if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
@@ -16,7 +18,14 @@ export async function createSignedJob(pool,vault,provider,body,now=Math.floor(Da
  if(!block)throw Error("Missing block");
  const [payer,worker]=await Promise.all([vault.agents(body.payer,{blockTag:block.number}),vault.agents(body.worker,{blockTag:block.number})]);
  if(signer!==getAddress(payer.owner)||worker.owner===ZeroAddress||BigInt(body.rewardWei)>payer.balance)throw Error("Invalid owner, worker or balance");
- const {rowCount}=await pool.query("INSERT INTO nevo_engine.jobs(id,payer_agent,worker_agent,reward_wei,task) VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO NOTHING",[body.id,body.payer,body.worker,body.rewardWei,JSON.stringify({type:"chain_snapshot"})]);
+ const task=body.task.type===WALLET_BALANCE_TASK?normalizeWalletBalanceTask(body.task):{type:"chain_snapshot"};
+ if(task.type===WALLET_BALANCE_TASK){
+  assertPilotParticipants(payer,worker,env);
+  if(!Number.isSafeInteger(block.number)||block.number-task.toBlock+1<12)throw Error("Report blocks must be confirmed");
+  const {rows:[connection]}=await pool.query("SELECT EXISTS(SELECT 1 FROM nevo_engine.external_agent_connections WHERE agent_id=$1) AS connected",[body.worker]);
+  if(connection?.connected!==false)throw Error("Wallet reports require a native worker");
+ }
+ const {rowCount}=await pool.query("INSERT INTO nevo_engine.jobs(id,payer_agent,worker_agent,reward_wei,task) VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO NOTHING",[body.id,body.payer,body.worker,body.rewardWei,JSON.stringify(task)]);
  if(rowCount!==1)throw Error("Job ID already used");
  return {id:body.id,status:"pending",escrowed:false,paymentAuthorized:false};
 }
