@@ -1,0 +1,22 @@
+name: NEVOCOPS token research mainnet smoke
+on:
+  push:
+    branches: [nevocops-mainnet]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  token-rpc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: agent-engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - name: Verify token supply report and reject modified evidence on Elysium
+        run: node smoke-token-supply-mainnet.mjs
