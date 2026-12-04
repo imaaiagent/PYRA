@@ -1,13 +1,13 @@
+import {PacedProvider} from "./smoke-paced-rpc.mjs";
 import assert from "node:assert/strict";
-import {JsonRpcProvider} from "ethers";
 import {executeJob} from "./worker.mjs";
 import {verifyWalletBalanceReport} from "./wallet-balance-report.mjs";
 // Read-only mainnet smoke: use the public vault contract, not personal wallets.
 // No signer, database, credentials, approval, or transaction.
 const rpc="https://rpc.elysium.kinetiq.xyz";
 const address="0xd22c2f4a5cc681397a37aa29fb8ad0ce23b661dd";
-const worker=new JsonRpcProvider(rpc,undefined,{cacheTimeout:-1});
-const verifier=new JsonRpcProvider(rpc,undefined,{cacheTimeout:-1});
+const worker=new PacedProvider(rpc,undefined,{cacheTimeout:-1,batchMaxCount:1});
+const verifier=new PacedProvider(rpc,undefined,{cacheTimeout:-1,batchMaxCount:1});
 try{
  assert.equal((await worker.getNetwork()).chainId,99901n);
  assert.notEqual(await worker.getCode(address),"0x","Vault contract must exist");
