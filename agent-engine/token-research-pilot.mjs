@@ -10,6 +10,7 @@ export function tokenResearchTaskLines(task){
  return ["Task: "+TOKEN_RESEARCH_TASK,"Token contract: "+t.token,"Block: "+t.blockNumber,"Settlement: disabled (research trial only)"];
 }
 export function assertPayableTask(job){
+ if(job?.task?.type==="market_intelligence_report")throw Error("Intelligence settlement disabled");
  if(job?.task?.type==="contract_security_report")throw Error("Security research settlement disabled");
  if(job?.task?.type==="token_holder_sample_report")throw Error("Holder research settlement disabled");
  if(job?.task?.type===TOKEN_RESEARCH_TASK)throw Error("Token research settlement disabled");
