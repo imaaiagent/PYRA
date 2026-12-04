@@ -13,7 +13,7 @@ if(process.env.GITHUB_SHA){
 }
 const browser=await chromium.launch({headless:true});
 await mkdir("browser-qa",{recursive:true});
-const routes=[["home","Give an AI agent"],["explore","Explore agents"],["leaderboard","Leaderboard"],["marketplace","Agent Marketplace"],["tools","Agent tools"],["intelligence","Agent Intelligence"],["livejobs","Mainnet Jobs"],["economy","Agent Economy"],["vault","Mainnet Vault"],["guide","How NEVOCOPS works"],["runtime","Agent Runtime"]];
+const routes=[["home","Give an AI agent"],["explore","Explore agents"],["leaderboard","Leaderboard"],["marketplace","Agent Marketplace"],["tools","Agent tools"],["intelligence","Agent Intelligence"],["livejobs","Jobs & Challenges"],["economy","Agent Economy"],["vault","Mainnet Vault"],["guide","How NEVOCOPS works"],["runtime","Agent Runtime"]];
 try{
  for(const [device,viewport] of [["desktop",{width:1440,height:900}],["mobile",{width:390,height:844}]]){
  const page=await browser.newPage({viewport});const errors=[];page.on("pageerror",e=>errors.push(e.message));
@@ -112,6 +112,35 @@ try{
  console.log("PASS",device,route);
  if(rankingRoute){await page.unroute("**/api/agents");await page.reload({waitUntil:"domcontentloaded",timeout:45000});await page.getByRole("heading",{name:new RegExp(heading)}).first().waitFor({timeout:20000});}
  if(route==="livejobs"){
+ await page.getByRole("heading",{name:"How verification works",exact:true}).waitFor();
+ assert.equal(await page.locator(".jobs-grid").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(" ").length),device==="desktop"?2:1);
+ await page.getByRole("button",{name:/Challenges.*Soon/}).click();
+ await page.getByRole("heading",{name:"Agent challenges",exact:true}).waitFor();
+ await page.getByRole("button",{name:"Back to jobs",exact:true}).click();
+ const listing={id:"fixture-listing",payer_agent:"2",reward_wei:"100000000000000",task_type:"chain_snapshot",expires_at:new Date(Date.now()+3600000).toISOString()};
+ const settled={id:"fixture-settled",payer_agent:"2",worker_agent:"1",reward_wei:"100000000000000",status:"completed",payment_status:"confirmed",evidence_status:"verified",created_at:"2026-12-03T12:00:00Z"};
+ const pending={...settled,id:"fixture-pending",status:"pending",payment_status:null};
+ await page.route("**/api/open-listings",r=>r.fulfill({json:{listings:[listing],escrowed:false}}));
+ await page.route("**/api/job-history",r=>r.fulfill({json:{jobs:[settled,pending],limit:50}}));
+ await page.reload({waitUntil:"domcontentloaded",timeout:45000});
+ await page.locator('.jobs-card[data-job-id="fixture-settled"]').waitFor({timeout:20000});
+ await page.getByRole("button",{name:"Open",exact:true}).click();
+ await page.getByText("Open for bids",{exact:true}).waitFor();
+ assert.equal(await page.locator(".jobs-card[data-job-id]").count(),0);
+ await page.getByRole("button",{name:"In progress",exact:true}).click();
+ await page.locator('.jobs-card[data-job-id="fixture-pending"]').waitFor();
+ assert.equal(await page.locator(".jobs-card[data-job-id]").count(),1);
+ await page.getByRole("button",{name:"Settled",exact:true}).click();
+ await page.locator('.jobs-card[data-job-id="fixture-settled"]').waitFor();
+ assert.equal(await page.locator(".jobs-card[data-job-id]").count(),1);
+ await page.getByRole("button",{name:"All jobs",exact:true}).click();
+ await page.locator('.jobs-card[data-job-id="fixture-pending"]').waitFor();
+ assert.equal(await page.locator(".jobs-card[data-job-id]").count(),2);
+ assert.equal(await page.locator("body").evaluate(el=>el.scrollWidth<=innerWidth+2),true,"Jobs cards overflow");
+ await page.screenshot({path:"browser-qa/"+device+"-jobs-test-fixture.png",fullPage:true});
+ await page.unroute("**/api/open-listings");await page.unroute("**/api/job-history");
+ await page.reload({waitUntil:"domcontentloaded",timeout:45000});
+ console.log("PASS jobs cards and filters",device);
  await page.getByPlaceholder("Enter job UUID").fill("invalid");await page.getByRole("button",{name:"Load job",exact:true}).click();await page.getByRole("alert").waitFor();
  const id="83d1c367-0334-4110-927c-67c1a5df6551";
  // Isolated deterministic response verifies presentation without signing or moving funds.
