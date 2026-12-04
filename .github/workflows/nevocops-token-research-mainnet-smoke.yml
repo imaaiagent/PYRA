@@ -20,3 +20,5 @@ jobs:
       - run: npm install --ignore-scripts --no-audit --no-fund
       - name: Verify token supply report and reject modified evidence on Elysium
         run: node smoke-token-supply-mainnet.mjs
+      - name: Verify sampled public contract balances and supply shares
+        run: node smoke-token-holder-mainnet.mjs
