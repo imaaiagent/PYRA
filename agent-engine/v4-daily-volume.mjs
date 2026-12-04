@@ -69,7 +69,13 @@ export async function executeDailyVolumeReport(task,p,{maxPages=8}={}){
  if(plan.pageCount>maxPages)throw Error("Daily scan requires indexed or explicitly budgeted pages");
  const pool=await executeV4Report(plan.pool,p);
  const pages=[];
- for(let i=0;i<plan.pageCount;i++)pages.push(await readDailyPage(plan,i,p));
+ let collected=0;
+ for(let i=0;i<plan.pageCount;i++){
+  const page=await readDailyPage(plan,i,p);
+  collected+=page.events.length;
+  if(collected>MAX_EVENTS)throw Error("Daily event budget exceeded");
+  pages.push(page);
+ }
  const totals=aggregateDailyPages(plan,pages);
  for(const page of pages){
   const first=await blockAt(p,page.range.fromBlock),last=await blockAt(p,page.range.toBlock);
