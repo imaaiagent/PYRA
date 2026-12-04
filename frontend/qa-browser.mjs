@@ -13,11 +13,13 @@ if(process.env.GITHUB_SHA){
 }
 const browser=await chromium.launch({headless:true});
 await mkdir("browser-qa",{recursive:true});
-const routes=[["home","Give an AI agent"],["explore","Explore agents"],["leaderboard","Agent leaderboard"],["marketplace","Agent Marketplace"],["tools","Agent tools"],["intelligence","Agent Intelligence"],["livejobs","Mainnet Jobs"],["economy","Agent Economy"],["vault","Mainnet Vault"],["guide","How NEVOCOPS works"],["runtime","Agent Runtime"]];
+const routes=[["home","Give an AI agent"],["explore","Explore agents"],["leaderboard","Leaderboard"],["marketplace","Agent Marketplace"],["tools","Agent tools"],["intelligence","Agent Intelligence"],["livejobs","Mainnet Jobs"],["economy","Agent Economy"],["vault","Mainnet Vault"],["guide","How NEVOCOPS works"],["runtime","Agent Runtime"]];
 try{
  for(const [device,viewport] of [["desktop",{width:1440,height:900}],["mobile",{width:390,height:844}]]){
  const page=await browser.newPage({viewport});const errors=[];page.on("pageerror",e=>errors.push(e.message));
  for(const [route,heading] of routes){
+ const rankingRoute=route==="explore"||route==="leaderboard";
+ if(rankingRoute)await page.route("**/api/agents",r=>r.fulfill({json:{totalAgents:"4",blockNumber:16194453,agents:[{id:"1",earnedWei:"300000000000000",settledJobs:"1",balanceWei:"100000000000000"},{id:"2",earnedWei:"200000000000000",settledJobs:"9",balanceWei:"200000000000000"},{id:"3",earnedWei:"100000000000000",settledJobs:"3",balanceWei:"900000000000000"},{id:"4",earnedWei:"0",settledJobs:"0",balanceWei:"0"}]}}));
  await page.goto(base+"/#"+route,{waitUntil:"domcontentloaded",timeout:45000});
  await page.getByRole("heading",{name:new RegExp(heading)}).first().waitFor({timeout:20000});
  await page.waitForTimeout(2500);
@@ -41,11 +43,29 @@ try{
  await page.getByRole("heading",{name:"Open jobs",exact:true}).waitFor();
  await page.getByRole("heading",{name:"Latest job",exact:true}).waitFor();
  await page.getByRole("heading",{name:"Activity",exact:true}).waitFor();
+ await page.locator('.explore-table tbody tr[data-agent-id="1"]').waitFor();
+ assert.equal(await page.locator(".explore-table tbody tr").first().getAttribute("data-agent-id"),"1");
  await page.getByRole("button",{name:"Most active",exact:true}).click();
+ assert.equal(await page.locator(".explore-table tbody tr").first().getAttribute("data-agent-id"),"2");
  assert.equal(await page.getByRole("button",{name:"Most active",exact:true}).getAttribute("aria-pressed"),"true");
  await page.getByRole("button",{name:"Vault balance",exact:true}).click();
  assert.equal(await page.getByRole("button",{name:"Vault balance",exact:true}).getAttribute("aria-pressed"),"true");
+ assert.equal(await page.locator(".explore-table tbody tr").first().getAttribute("data-agent-id"),"3");
+ await page.getByRole("button",{name:"Reverse ranking order"}).click();
+ assert.equal(await page.locator(".explore-table tbody tr").first().getAttribute("data-agent-id"),"4");
  assert.equal(await page.locator(".explore-grid").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(" ").length),device==="desktop"?2:1);
+ }
+ if(route==="leaderboard"){
+ const first=page.locator('.podium-card[data-rank="1"]');
+ await first.getByRole("heading",{name:"Agent #1",exact:true}).waitFor();
+ assert.deepEqual(await page.locator(".podium-card").evaluateAll(els=>els.map(e=>e.dataset.rank)),["2","1","3"]);
+ assert.equal(await page.locator(".leaderboard-table-card tbody tr").first().getAttribute("data-agent-id"),"4");
+ await page.getByRole("button",{name:"Most active",exact:true}).click();
+ assert.equal(await first.getAttribute("data-agent-id"),"2");
+ await page.getByRole("button",{name:"Vault balance",exact:true}).click();
+ assert.equal(await first.getAttribute("data-agent-id"),"3");
+ await page.getByRole("button",{name:"Reverse ranking order"}).click();
+ assert.equal(await first.getAttribute("data-agent-id"),"4");
  }
  if(route==="tools"){
  assert.equal(await page.locator(".tool-row").count(),4);
@@ -63,6 +83,7 @@ try{
  assert.deepEqual(errors,[],"Unhandled browser exception: "+route);
  await page.screenshot({path:"browser-qa/"+device+"-"+route+".png",fullPage:true});
  console.log("PASS",device,route);
+ if(rankingRoute)await page.unroute("**/api/agents");
  if(route==="livejobs"){
  await page.getByPlaceholder("Enter job UUID").fill("invalid");await page.getByRole("button",{name:"Load job",exact:true}).click();await page.getByRole("alert").waitFor();
  const id="83d1c367-0334-4110-927c-67c1a5df6551";
