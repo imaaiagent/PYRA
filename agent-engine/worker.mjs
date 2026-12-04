@@ -1,3 +1,4 @@
+import {executeV4VolumeReport,V4_VOLUME_TASK} from "./v4-swap-volume.mjs";
 import {executeV4TokenReport,V4_TOKEN_TASK} from "./v4-token-resolver.mjs";
 import {executeV4Report,V4_RESEARCH_TASK} from "./v4-pool-report.mjs";
 import {executePoolReport,POOL_RESEARCH_TASK} from "./v2-pool-report.mjs";
@@ -5,6 +6,7 @@ import {executeTokenSupplyReport,TOKEN_RESEARCH_TASK} from "./token-supply-repor
 import {executeWalletBalanceReport,WALLET_BALANCE_TASK} from "./wallet-balance-report.mjs";
 import { createHash } from "node:crypto";
 export async function executeJob(task, provider, options) {
+ if(task?.type===V4_VOLUME_TASK)return executeV4VolumeReport(task,provider);
  if(task?.type===V4_TOKEN_TASK)return executeV4TokenReport(task,provider);
  if(task?.type===V4_RESEARCH_TASK)return executeV4Report(task,provider);
  if(task?.type===POOL_RESEARCH_TASK)return executePoolReport(task,provider,options);
