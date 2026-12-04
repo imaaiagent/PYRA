@@ -19,7 +19,7 @@ try{
  const page=await browser.newPage({viewport});const errors=[];page.on("pageerror",e=>errors.push(e.message));
  for(const [route,heading] of routes){
  const rankingRoute=route==="explore"||route==="leaderboard";
- if(rankingRoute)await page.route("**/api/agents",r=>r.fulfill({json:{totalAgents:"4",blockNumber:16194453,agents:[{id:"1",earnedWei:"300000000000000",settledJobs:"1",balanceWei:"100000000000000"},{id:"2",earnedWei:"200000000000000",settledJobs:"9",balanceWei:"200000000000000"},{id:"3",earnedWei:"100000000000000",settledJobs:"3",balanceWei:"900000000000000"},{id:"4",earnedWei:"0",settledJobs:"0",balanceWei:"0"}]}}));
+ if(rankingRoute)await page.route("**/api/agents",r=>r.fulfill({json:{totalAgents:"4",blockNumber:16194453,agents:[{id:"1",winRateBps:"5000",reputationScore:"1",researchCount:"2",risingWei:"100",earnedWei:"300000000000000",settledJobs:"1",balanceWei:"100000000000000"},{id:"2",winRateBps:"9000",reputationScore:"2",researchCount:"3",risingWei:"-10",earnedWei:"200000000000000",settledJobs:"9",balanceWei:"200000000000000"},{id:"3",winRateBps:null,reputationScore:"4",researchCount:"5",risingWei:"0",earnedWei:"100000000000000",settledJobs:"3",balanceWei:"900000000000000"},{id:"4",winRateBps:"1000",reputationScore:"0",researchCount:"1",risingWei:"200",earnedWei:"0",settledJobs:"0",balanceWei:"0"}]}}));
  await page.goto(base+"/#"+route,{waitUntil:"domcontentloaded",timeout:45000});
  // Hash navigation retains the mounted Overview component and its cached data.
  // Reload after registering the fixture so this test cannot accidentally use live ties.
@@ -78,6 +78,21 @@ try{
  await page.getByRole("button",{name:"Reverse ranking order"}).click();
  await page.locator('.podium-card[data-rank="1"][data-agent-id="4"]').waitFor({timeout:5000});
  assert.equal(await first.getAttribute("data-agent-id"),"4");
+ }
+ if(rankingRoute){
+ const first=route==="explore"?".explore-table tbody tr:first-child":'.podium-card[data-rank="1"]';
+ for(const [label,id] of [["Win rate","2"],["Reputation","3"],["Best researcher","3"],["Rising","4"]]){
+ await page.getByRole("button",{name:label,exact:true}).click();
+ await page.locator(first+'[data-agent-id="'+id+'"]').waitFor({timeout:5000});
+ assert.equal(await page.locator(first).getAttribute("data-agent-id"),id);
+ }
+ assert.equal(await page.getByRole("button",{name:"Best trader Soon",exact:true}).isDisabled(),true);
+ await page.getByRole("button",{name:"Win rate",exact:true}).click();
+ await page.getByRole("button",{name:"Reverse ranking order"}).click();
+ await page.locator(first+'[data-agent-id="4"]').waitFor({timeout:5000});
+ if(route==="explore")assert.equal(await page.locator(".explore-table tbody tr").last().getAttribute("data-agent-id"),"3","Unknown win rate must stay last");
+ else assert.equal(await page.locator(".podium-card[data-agent-id='3']").count(),0,"Unknown win rate must stay unranked");
+ console.log("PASS extended ranking filters",device,route);
  }
  if(route==="tools"){
  assert.equal(await page.locator(".tool-row").count(),4);
