@@ -37,7 +37,6 @@ export async function executeIntelligenceReport(task,p){
  const launch=checked(await executeV4TokenReport({type:"v4_token_launch_report",token,blockNumber:n},p),"v4_token_launch_report",before.hash);
  const holders=t.holderAddresses.length?checked(await executeHolderSample({type:"token_holder_sample_report",token,blockNumber:n,addresses:t.holderAddresses},p),"token_holder_sample_report",before.hash):null;
  if(holders&&(holders.result.supplyDigest!==supply.digest||holders.result.totalSupplyRaw!==supply.result.totalSupplyRaw))throw Error("Intelligence supply evidence mismatch");
- if(supply.result.runtimeCodeBytes!==undefined&&supply.result.runtimeCodeBytes!==security.result.runtimeCodeBytes)throw Error("Intelligence bytecode length mismatch");
  const markets=[];
  for(const candidate of launch.result.reports){
   const state=checked(candidate.report,"v4_pool_report",before.hash);
