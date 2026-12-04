@@ -27,6 +27,14 @@ try{
   attempts++;
   const [token,quoteToken,reserves]=await Promise.all([pair.token0({blockTag:blockNumber}),pair.token1({blockTag:blockNumber}),pair.getReserves({blockTag:blockNumber})]);
   if(reserves[0]===0n||reserves[1]===0n){console.log("Skip empty pair",pool);continue;}
+  // ERC-20 decimals is optional. A pool can be real while its token metadata
+  // cannot support a decimal-adjusted quote. Skip only explicit call reverts.
+  let metadataSupported=true;
+  for(const address of [token,quoteToken]){
+   try{await new Contract(address,["function decimals() view returns(uint8)"],worker).decimals({blockTag:blockNumber});}
+   catch(e){if(e.code!=="CALL_EXCEPTION")throw e;console.log("Skip token with unavailable decimals",pool,address);metadataSupported=false;break;}
+  }
+  if(!metadataSupported)continue;
   const task={type:"v2_pool_report",factory,pool,token:token.toLowerCase(),quoteToken:quoteToken.toLowerCase(),blockNumber};
   const report=await executeJob(task,worker,options);
   if(report.result.priceStatus!=="available"){console.log("Skip unavailable quote",pool,report.result.priceStatus);continue;}
