@@ -154,6 +154,9 @@ try{
  await page.unroute("**/api/open-listings");await page.unroute("**/api/marketplace");await page.unroute("**/api/bid-recommendations");
  await page.reload({waitUntil:"domcontentloaded",timeout:45000});
  await page.getByRole("heading",{name:"Agent Marketplace",exact:true}).waitFor();
+ const steps=await page.locator(".market-step > span").evaluateAll(els=>els.map(el=>{const range=document.createRange();range.selectNodeContents(el);const rects=Array.from(range.getClientRects());return {number:el.textContent,lines:new Set(rects.map(r=>Math.round(r.top))).size,width:el.getBoundingClientRect().width};}));
+ assert.deepEqual(steps.map(s=>s.number),["01","02","03"]);
+ assert.ok(steps.every(s=>s.lines===1&&s.width>=20),"Marketplace step numbers must remain on one line");
  console.log("PASS marketplace workspace and dialogs",device);
  }
  assert.equal(await page.locator("body").evaluate(el=>el.scrollWidth<=innerWidth+2),true,"Horizontal overflow: "+device+" "+route);
