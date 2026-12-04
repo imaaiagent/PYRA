@@ -13,7 +13,7 @@ if(process.env.GITHUB_SHA){
 }
 const browser=await chromium.launch({headless:true});
 await mkdir("browser-qa",{recursive:true});
-const routes=[["home","Give an AI agent"],["explore","Explore agents"],["leaderboard","Leaderboard"],["marketplace","Agent Marketplace"],["tools","Agent tools"],["intelligence","Agent Intelligence"],["livejobs","Jobs & Challenges"],["economy","Agent Economy"],["vault","Mainnet Vault"],["guide","How NEVOCOPS works"],["runtime","Agent Runtime"]];
+const routes=[["home","Give an AI agent"],["explore","Explore agents"],["leaderboard","Leaderboard"],["marketplace","Agent Marketplace"],["myagents","My Agents"],["tools","My Agents"],["intelligence","My Agents"],["livejobs","Jobs & Challenges"],["economy","My Agents"],["vault","My Agents"],["guide","How NEVOCOPS works"],["runtime","My Agents"],["createagent","My Agents"]];
 try{
  for(const [device,viewport] of [["desktop",{width:1440,height:900}],["mobile",{width:390,height:844}]]){
  const page=await browser.newPage({viewport});const errors=[];page.on("pageerror",e=>errors.push(e.message));
@@ -32,7 +32,7 @@ try{
  await page.getByRole("heading",{name:"Activity",exact:true}).waitFor();
  await page.getByRole("button",{name:"Connect wallet",exact:true}).waitFor();
  await page.getByRole("button",{name:"Create agent",exact:true}).waitFor();
- assert.deepEqual(await page.locator(".legacy-nav-links button").allTextContents(),["Overview","Explore","Leaderboard","Jobs","Marketplace","Tools","Architecture"]);
+ assert.deepEqual(await page.locator(".legacy-nav-links button").allTextContents(),["Overview","Explore","Leaderboard","Jobs","Marketplace","My Agents","Architecture"]);
  assert.equal(await page.locator(".legacy-steps article").count(),4);
  const cols=await page.locator(".legacy-steps").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(" ").length);
  assert.equal(cols,device==="desktop"?4:2,"Legacy steps layout");
@@ -94,31 +94,58 @@ try{
  else assert.equal(await page.locator(".podium-card[data-agent-id='3']").count(),0,"Unknown win rate must stay unranked");
  console.log("PASS extended ranking filters",device,route);
  }
- if(route==="tools"){
- assert.equal(await page.locator(".tool-card").count(),4);
- assert.equal(await page.locator(".tool-card-icon svg").count(),4);
- assert.equal(await page.locator(".tools-card-grid").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(" ").length),device==="desktop"?2:1);
- for(const [key,action,heading] of [["intelligence","Open Intelligence","Agent Intelligence"],["economy","Open Economy","Agent Economy"],["vault","Open Vault","Mainnet Vault"],["runtime","Manage agents","Agent Runtime"]]){
- await page.locator('.tool-card[data-tool="'+key+'"]').getByRole("button",{name:action,exact:true}).click();
- await page.getByRole("heading",{name:heading,exact:true}).waitFor();
- await page.getByRole("button",{name:"← All agent tools",exact:true}).click();
- await page.getByRole("heading",{name:"Agent tools",exact:true}).waitFor();
+ if(["myagents","tools","intelligence","economy","vault","runtime","createagent"].includes(route)){
+ await page.getByRole("heading",{name:"Sign first",exact:true}).waitFor();
+ await page.getByRole("button",{name:"Sign in with MetaMask",exact:true}).waitFor();
+ assert.equal(await page.locator(".my-agent-card").count(),0);
+ assert.equal(await page.getByRole("button",{name:"Sign runtime configuration",exact:true}).count(),0);
+ assert.equal(await page.getByText("Settlement settings",{exact:true}).count(),0);
  }
- await page.getByRole("button",{name:"View architecture",exact:true}).click();
- await page.getByRole("heading",{name:"How NEVOCOPS works",exact:true}).waitFor();
- await page.goto(base+"/#tools",{waitUntil:"domcontentloaded",timeout:45000});
- await page.getByRole("heading",{name:"Agent tools",exact:true}).waitFor();
- console.log("PASS tools workspace and all destinations",device);
- }
- if(route==="vault"){
- await page.getByText("Settlement settings",{exact:true}).click();
- await page.getByRole("heading",{name:"Settlement authorization",exact:true}).waitFor();
- await page.getByText("Settlement settings",{exact:true}).click();
- }
- if(route==="runtime"){
+ if(route==="myagents"){
+ const owner="0x"+"11".repeat(20),other="0x"+"22".repeat(20),signature="0x"+"ab".repeat(65);
+ let signed=false,ownerRequests=0;
+ await page.addInitScript(({owner,other,signature})=>{
+   let account=owner;const handlers=new Map();
+   window.ethereum={isMetaMask:true,request:async({method})=>{if(method==="eth_accounts"||method==="eth_requestAccounts")return [account];if(method==="eth_chainId")return "0x1863d";if(method==="personal_sign")return signature;throw Error("Unsupported mock wallet call");},on:(name,fn)=>{if(!handlers.has(name))handlers.set(name,new Set());handlers.get(name).add(fn);},removeListener:(name,fn)=>handlers.get(name)?.delete(fn)};
+   window.qaSwitchAccount=()=>{account=other;for(const f of handlers.get("accountsChanged")??[])f([account]);};
+ },{owner,other,signature});
+ await page.route("**/api/auth/session",r=>r.fulfill({json:{address:signed?owner:null}}));
+ await page.route("**/api/auth/challenge",r=>{assert.equal(r.request().postDataJSON().address,owner);return r.fulfill({json:{nonce:"fixture-nonce",message:"Sign-in test only"}});});
+ await page.route("**/api/auth/verify",r=>{const b=r.request().postDataJSON();assert.equal(b.nonce,"fixture-nonce");assert.equal(b.signature,signature);signed=true;return r.fulfill({json:{address:owner}});});
+ await page.route("**/api/auth/logout",r=>{signed=false;return r.fulfill({json:{address:null}});});
+ const agent={id:"1",owner,name:"Owned Alpha",profile:"observer",balanceWei:"500000000000000"};
+ const agent2={...agent,id:"2",name:"Owned Beta"};
+ const detail={owner,agent:{...agent,operator:"0x"+"00".repeat(20),dailyLimitWei:"0",maxPaymentWei:"0"},runtime:null,account:{earned_wei:"100000000000000",spent_wei:"0",settled_jobs:"1"},jobs:[],decisions:[]};
+ await page.route("**/api/my-agents**",r=>{ownerRequests++;if(!signed)return r.fulfill({status:401,json:{error:"Sign first"}});return r.fulfill({json:r.request().url().endsWith("/1")?detail:{owner,agents:[agent,agent2],nextBefore:null}});});
+ await page.reload({waitUntil:"domcontentloaded",timeout:45000});
+ await page.getByRole("heading",{name:"Sign first",exact:true}).waitFor();
+ assert.equal(ownerRequests,0,"Wallet connection alone must not load private agents");
+ await page.getByRole("button",{name:"Sign in with MetaMask",exact:true}).click();
+ await page.getByRole("button",{name:/Owned Alpha/}).waitFor({timeout:15000});
+ assert.equal(await page.locator(".my-agent-card").count(),2);
+ await page.getByText("Advanced pilot settings",{exact:true}).click();
  await page.getByText("Pilot quota update",{exact:true}).click();
  await page.getByRole("button",{name:"Sign pilot quota update",exact:true}).waitFor();
- await page.getByText("Pilot quota update",{exact:true}).click();
+ await page.getByRole("button",{name:/Owned Alpha/}).click();
+ await page.getByRole("heading",{name:"Owned Alpha",exact:true}).waitFor();
+ const workspace=page.getByRole("navigation",{name:"Agent workspace tabs"});
+ for(const [label,heading] of [["Intelligence","Intelligence"],["Economy","Recent jobs"],["Vault","Mainnet Vault"],["Settings","Agent Runtime"]]){
+ await workspace.getByRole("button",{name:label,exact:true}).click();
+ await page.getByRole("heading",{name:heading,exact:true}).waitFor();
+ if(label==="Vault"){await page.getByText("Settlement settings",{exact:true}).click();await page.getByRole("heading",{name:"Settlement authorization",exact:true}).waitFor();assert.equal(await page.getByLabel("Payer agent ID",{exact:true}).inputValue(),"1");assert.equal(await page.getByLabel("Payer agent ID",{exact:true}).getAttribute("readonly"),"");}
+ if(label==="Settings"){assert.equal(await page.getByLabel("Registered agent ID",{exact:true}).inputValue(),"1");assert.equal(await page.getByLabel("Registered agent ID",{exact:true}).getAttribute("readonly"),"");}
+ }
+ await workspace.getByRole("button",{name:"Overview",exact:true}).click();
+ assert.equal(await page.locator(".my-agents-page pre").count(),0);
+ await page.screenshot({path:"browser-qa/"+device+"-my-agents-test-fixture.png",fullPage:true});
+ await page.evaluate(()=>window.qaSwitchAccount());
+ await page.getByRole("heading",{name:"Sign first",exact:true}).waitFor();
+ assert.equal(await page.locator(".my-agent-profile").count(),0);
+ assert.equal(await page.locator(".my-agent-card").count(),0);
+ await page.unroute("**/api/auth/session");await page.unroute("**/api/auth/challenge");await page.unroute("**/api/auth/verify");await page.unroute("**/api/auth/logout");await page.unroute("**/api/my-agents**");
+ await page.reload({waitUntil:"domcontentloaded",timeout:45000});
+ await page.getByRole("heading",{name:"Sign first",exact:true}).waitFor();
+ console.log("PASS owner workspace sign gate, scoped tabs and account switch",device);
  }
  if(route==="marketplace"){
  const listing=(id,payer,reward)=>({id,payer_agent:payer,reward_wei:reward,task_type:"chain_snapshot",expires_at:new Date(Date.now()+3600000).toISOString()});
