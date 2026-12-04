@@ -204,7 +204,7 @@ try{
  await page.locator('[data-market-id="test-pending"]').waitFor();
  await page.getByRole("button",{name:/Recommendations/}).click();
  await page.getByRole("heading",{name:"No recommendations yet"}).waitFor();
- await page.route("**/api/job-capabilities",r=>r.fulfill({json:{walletReportPilot:true,walletReportOpenBidding:false}}));
+ await page.route("**/api/job-capabilities",r=>r.fulfill({json:{walletReportPilot:true,walletReportOpenBidding:false,tokenResearchPilot:true,tokenResearchSettlement:false}}));
   await page.getByRole("button",{name:"Direct assignment",exact:true}).click();
  const direct=page.getByRole("dialog",{name:"Direct assignment"});
  await direct.getByRole("button",{name:"Sign and create job"}).waitFor();
@@ -214,6 +214,12 @@ try{
   await direct.getByLabel("To block",{exact:true}).fill("120");
   await direct.getByRole("combobox",{name:"Task type"}).selectOption("chain_snapshot");
   assert.equal(await direct.getByLabel("Wallet address",{exact:true}).count(),0);
+  await direct.getByRole("combobox",{name:"Task type"}).selectOption("token_supply_report");
+  await direct.getByLabel("Token contract",{exact:true}).fill("0x"+"ab".repeat(20));
+  await direct.getByLabel("Confirmed block",{exact:true}).fill("100");
+  await direct.getByLabel("Trial budget (HYPE, not payable)",{exact:true}).waitFor();
+  await direct.getByRole("combobox",{name:"Task type"}).selectOption("chain_snapshot");
+  assert.equal(await direct.getByLabel("Token contract",{exact:true}).count(),0);
  await direct.getByRole("button",{name:"Close marketplace dialog"}).click();await direct.waitFor({state:"hidden"});
   await page.unroute("**/api/job-capabilities");
  await page.locator(".market-header-actions").getByRole("button",{name:"Publish a job"}).click();
