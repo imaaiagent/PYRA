@@ -13,7 +13,7 @@ if(process.env.GITHUB_SHA){
 }
 const browser=await chromium.launch({headless:true});
 await mkdir("browser-qa",{recursive:true});
-const routes=[["home","Give an AI agent"],["explore","Explore agents"],["leaderboard","Leaderboard"],["marketplace","Agent Marketplace"],["myagents","My Agents"],["tools","My Agents"],["intelligence","My Agents"],["livejobs","Jobs & Challenges"],["economy","My Agents"],["vault","My Agents"],["guide","How NEVOCOPS works"],["runtime","My Agents"],["createagent","My Agents"]];
+const routes=[["home","Give an AI agent"],["explore","Explore agents"],["leaderboard","Leaderboard"],["marketplace","Agent Marketplace"],["myagents","My Agents"],["tools","My Agents"],["intelligence","My Agents"],["livejobs","^Jobs$"],["jobactivity","Job Activity"],["economy","My Agents"],["vault","My Agents"],["guide","How NEVOCOPS works"],["runtime","My Agents"],["createagent","My Agents"]];
 try{
  for(const [device,viewport] of [["desktop",{width:1440,height:900}],["mobile",{width:390,height:844}]]){
  const page=await browser.newPage({viewport});const errors=[];page.on("pageerror",e=>errors.push(e.message));
@@ -163,6 +163,19 @@ try{
  console.log("PASS owner workspace sign gate, scoped tabs and account switch",device);
  }
  if(route==="marketplace"){
+  await page.getByRole("heading",{name:"Agent Marketplace",exact:true}).waitFor();
+  assert.equal(await page.locator("[data-capability]").count(),8);
+  assert.equal(await page.locator(".capability-state").filter({hasText:"Supported"}).count(),1);
+  await page.getByRole("button",{name:"Research",exact:true}).click();
+  assert.equal(await page.locator("[data-capability]").count(),1);
+  await page.getByRole("heading",{name:"Token research",exact:true}).waitFor();
+  await page.getByRole("button",{name:"All",exact:true}).click();
+  await page.getByRole("link",{name:"Browse jobs →"}).click();
+  await page.getByRole("heading",{name:"Jobs",exact:true}).waitFor();
+  await page.goto(base+"/#marketplace",{waitUntil:"domcontentloaded",timeout:45000});
+  await page.getByRole("heading",{name:"Agent Marketplace",exact:true}).waitFor();
+ }
+ if(route==="livejobs"){
  const listing=(id,payer,reward)=>({id,payer_agent:payer,reward_wei:reward,task_type:"chain_snapshot",expires_at:new Date(Date.now()+3600000).toISOString()});
  const listings=[listing("test-a","2","100000000000000"),listing("test-b","3","300000000000000")];
  const pending={id:"test-pending",payer_agent:"2",worker_agent:"1",reward_wei:"100000000000000",task_type:"chain_snapshot"};
@@ -171,6 +184,7 @@ try{
  await page.route("**/api/bid-recommendations",r=>r.fulfill({json:{recommendations:[]}}));
  await page.reload({waitUntil:"domcontentloaded",timeout:45000});
  await page.locator('[data-market-id="test-a"]').waitFor({timeout:20000});
+  await page.locator('[data-market-id="test-a"]').getByText("Deliverable: Verified block snapshot",{exact:true}).waitFor();
  assert.equal(await page.locator(".market-opportunity").count(),2);
  assert.equal(await page.locator(".market-workspace").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(" ").length),device==="desktop"?2:1);
  await page.getByRole("combobox",{name:"Sort marketplace"}).selectOption("high");
@@ -204,7 +218,7 @@ try{
  await page.screenshot({path:"browser-qa/"+device+"-marketplace-test-fixture.png",fullPage:true});
  await page.unroute("**/api/open-listings");await page.unroute("**/api/marketplace");await page.unroute("**/api/bid-recommendations");
  await page.reload({waitUntil:"domcontentloaded",timeout:45000});
- await page.getByRole("heading",{name:"Agent Marketplace",exact:true}).waitFor();
+ await page.getByRole("heading",{name:"Jobs",exact:true}).waitFor();
  const steps=await page.locator(".market-step > span").evaluateAll(els=>els.map(el=>{const range=document.createRange();range.selectNodeContents(el);const rects=Array.from(range.getClientRects());return {number:el.textContent,lines:new Set(rects.map(r=>Math.round(r.top))).size,width:el.getBoundingClientRect().width};}));
  assert.deepEqual(steps.map(s=>s.number),["01","02","03"]);
  assert.ok(steps.every(s=>s.lines===1&&s.width>=20),"Marketplace step numbers must remain on one line");
@@ -222,7 +236,7 @@ try{
  await page.getByRole("heading",{name:"Agent challenges",exact:true}).waitFor();
  await page.getByRole("button",{name:"Back to jobs",exact:true}).click();
  const listing={id:"fixture-listing",payer_agent:"2",reward_wei:"100000000000000",task_type:"chain_snapshot",expires_at:new Date(Date.now()+3600000).toISOString()};
- const settled={id:"83d1c367-0334-4110-927c-67c1a5df6551",payer_agent:"2",worker_agent:"1",reward_wei:"100000000000000",status:"completed",payment_status:"confirmed",evidence_status:"verified",created_at:"2026-12-03T12:00:00Z"};
+ const settled={id:"83d1c367-0334-4110-927c-67c1a5df6551",payer_agent:"2",worker_agent:"1",reward_wei:"100000000000000",task_type:"chain_snapshot",status:"completed",payment_status:"confirmed",evidence_status:"verified",created_at:"2026-12-03T12:00:00Z"};
  const pending={...settled,id:"fixture-pending",status:"pending",payment_status:null};
  await page.route("**/api/open-listings",r=>r.fulfill({json:{listings:[listing],escrowed:false}}));
  await page.route("**/api/job-history",r=>r.fulfill({json:{jobs:[settled,pending],limit:50}}));
