@@ -25,11 +25,16 @@ async function read(p,t,method){
  if(ABI.encodeFunctionResult(method,[decoded]).toLowerCase()!==response.toLowerCase())throw Error("Noncanonical token response: "+method);
  return decoded;
 }
+function metadataUnavailable(e){
+ // Transport failures are not missing metadata; propagate instead of guessing.
+ if(e?.info?.error?.code===-32017||/rate limit|too many requests|429/i.test([e?.message,e?.info?.error?.message].join(" ")))return false;
+ return (e?.code==="CALL_EXCEPTION"&&(!e.info?.error||/execution reverted|revert(?:ed)?$/i.test(e.info.error.message??"")))||/^Noncanonical token response:|^Invalid token response:/.test(e?.message??"");
+}
 async function optionalMetadata(p,t,method){
  try{const value=await read(p,t,method);
   if(typeof value!=="string"||value.length<1||value.length>128||/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value))return null;
   return value;
- }catch{return null;}
+ }catch(e){if(metadataUnavailable(e))return null;throw e;}
 }
 // Metadata is optional under ERC-20. Missing metadata stays null; supply never does.
 export async function executeTokenSupplyReport(task,provider){
@@ -42,7 +47,7 @@ export async function executeTokenSupplyReport(task,provider){
  if(typeof code!=="string"||code.length>131074||!/^0x(?:[0-9a-f]{2})+$/i.test(code))throw Error("Token contract code unavailable");
  const supply=await read(provider,t,"totalSupply");
  if(typeof supply!=="bigint"||supply<0n||supply>=2n**256n)throw Error("Invalid token supply");
- const [name,symbol,decimals]=await Promise.all([optionalMetadata(provider,t,"name"),optionalMetadata(provider,t,"symbol"),read(provider,t,"decimals").then(v=>typeof v==="bigint"&&v>=0n&&v<=255n?Number(v):null).catch(()=>null)]);
+ const [name,symbol,decimals]=await Promise.all([optionalMetadata(provider,t,"name"),optionalMetadata(provider,t,"symbol"),read(provider,t,"decimals").then(v=>typeof v==="bigint"&&v>=0n&&v<=255n?Number(v):null).catch(e=>{if(metadataUnavailable(e))return null;throw e;})]);
  const after=await blockAt(provider,t.blockNumber);
  if(before.hash!==after.hash||before.timestamp!==after.timestamp)throw Error("Canonical block changed");
  const result={...t,chainId:99901,blockHash:before.hash,timestamp:before.timestamp,contractCodeSha256:hash(Buffer.from(code.slice(2),"hex")),name,symbol,decimals,totalSupplyRaw:String(supply)};
