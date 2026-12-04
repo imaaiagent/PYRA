@@ -21,6 +21,9 @@ try{
  const rankingRoute=route==="explore"||route==="leaderboard";
  if(rankingRoute)await page.route("**/api/agents",r=>r.fulfill({json:{totalAgents:"4",blockNumber:16194453,agents:[{id:"1",earnedWei:"300000000000000",settledJobs:"1",balanceWei:"100000000000000"},{id:"2",earnedWei:"200000000000000",settledJobs:"9",balanceWei:"200000000000000"},{id:"3",earnedWei:"100000000000000",settledJobs:"3",balanceWei:"900000000000000"},{id:"4",earnedWei:"0",settledJobs:"0",balanceWei:"0"}]}}));
  await page.goto(base+"/#"+route,{waitUntil:"domcontentloaded",timeout:45000});
+ // Hash navigation retains the mounted Overview component and its cached data.
+ // Reload after registering the fixture so this test cannot accidentally use live ties.
+ if(rankingRoute)await page.reload({waitUntil:"domcontentloaded",timeout:45000});
  await page.getByRole("heading",{name:new RegExp(heading)}).first().waitFor({timeout:20000});
  await page.waitForTimeout(2500);
  if(route==="home"){
@@ -43,28 +46,37 @@ try{
  await page.getByRole("heading",{name:"Open jobs",exact:true}).waitFor();
  await page.getByRole("heading",{name:"Latest job",exact:true}).waitFor();
  await page.getByRole("heading",{name:"Activity",exact:true}).waitFor();
- await page.locator('.explore-table tbody tr[data-agent-id="1"]').waitFor();
+ await page.locator('.explore-table tbody tr[data-agent-id="4"]').waitFor({timeout:20000});
+ assert.equal(await page.locator(".explore-table tbody tr").count(),4,"Ranking fixture must be loaded");
+ await page.locator('.explore-table tbody tr:first-child[data-agent-id="1"]').waitFor({timeout:5000});
  assert.equal(await page.locator(".explore-table tbody tr").first().getAttribute("data-agent-id"),"1");
  await page.getByRole("button",{name:"Most active",exact:true}).click();
+ await page.locator('.explore-table tbody tr:first-child[data-agent-id="2"]').waitFor({timeout:5000});
  assert.equal(await page.locator(".explore-table tbody tr").first().getAttribute("data-agent-id"),"2");
  assert.equal(await page.getByRole("button",{name:"Most active",exact:true}).getAttribute("aria-pressed"),"true");
  await page.getByRole("button",{name:"Vault balance",exact:true}).click();
  assert.equal(await page.getByRole("button",{name:"Vault balance",exact:true}).getAttribute("aria-pressed"),"true");
+ await page.locator('.explore-table tbody tr:first-child[data-agent-id="3"]').waitFor({timeout:5000});
  assert.equal(await page.locator(".explore-table tbody tr").first().getAttribute("data-agent-id"),"3");
  await page.getByRole("button",{name:"Reverse ranking order"}).click();
+ await page.locator('.explore-table tbody tr:first-child[data-agent-id="4"]').waitFor({timeout:5000});
  assert.equal(await page.locator(".explore-table tbody tr").first().getAttribute("data-agent-id"),"4");
  assert.equal(await page.locator(".explore-grid").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(" ").length),device==="desktop"?2:1);
  }
  if(route==="leaderboard"){
  const first=page.locator('.podium-card[data-rank="1"]');
+ await page.locator('.leaderboard-table-card tbody tr[data-agent-id="4"]').waitFor({timeout:20000});
  await first.getByRole("heading",{name:"Agent #1",exact:true}).waitFor();
  assert.deepEqual(await page.locator(".podium-card").evaluateAll(els=>els.map(e=>e.dataset.rank)),["2","1","3"]);
  assert.equal(await page.locator(".leaderboard-table-card tbody tr").first().getAttribute("data-agent-id"),"4");
  await page.getByRole("button",{name:"Most active",exact:true}).click();
+ await page.locator('.podium-card[data-rank="1"][data-agent-id="2"]').waitFor({timeout:5000});
  assert.equal(await first.getAttribute("data-agent-id"),"2");
  await page.getByRole("button",{name:"Vault balance",exact:true}).click();
+ await page.locator('.podium-card[data-rank="1"][data-agent-id="3"]').waitFor({timeout:5000});
  assert.equal(await first.getAttribute("data-agent-id"),"3");
  await page.getByRole("button",{name:"Reverse ranking order"}).click();
+ await page.locator('.podium-card[data-rank="1"][data-agent-id="4"]').waitFor({timeout:5000});
  assert.equal(await first.getAttribute("data-agent-id"),"4");
  }
  if(route==="tools"){
@@ -81,9 +93,9 @@ try{
  }
  assert.equal(await page.locator("body").evaluate(el=>el.scrollWidth<=innerWidth+2),true,"Horizontal overflow: "+device+" "+route);
  assert.deepEqual(errors,[],"Unhandled browser exception: "+route);
- await page.screenshot({path:"browser-qa/"+device+"-"+route+".png",fullPage:true});
+ await page.screenshot({path:"browser-qa/"+device+"-"+route+(rankingRoute?"-test-fixture":"")+".png",fullPage:true});
  console.log("PASS",device,route);
- if(rankingRoute)await page.unroute("**/api/agents");
+ if(rankingRoute){await page.unroute("**/api/agents");await page.reload({waitUntil:"domcontentloaded",timeout:45000});await page.getByRole("heading",{name:new RegExp(heading)}).first().waitFor({timeout:20000});}
  if(route==="livejobs"){
  await page.getByPlaceholder("Enter job UUID").fill("invalid");await page.getByRole("button",{name:"Load job",exact:true}).click();await page.getByRole("alert").waitFor();
  const id="83d1c367-0334-4110-927c-67c1a5df6551";
