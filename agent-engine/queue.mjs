@@ -1,3 +1,5 @@
+import {walletReportPilotEnabled,assertPilotParticipants} from "./wallet-report-pilot.mjs";
+import {verifyWalletBalanceReport} from "./wallet-balance-report.mjs";
 import {runSettlementApprovals} from "./settlement-approval.mjs";
 import {runHostedTick} from "./hosted-runner.mjs";
 import {runAutonomousReviews} from "./autonomous-review.mjs";
@@ -20,14 +22,16 @@ let recoverySlot=-1, reviewSlot=-1;
 let hostedSlot=-1, payerHostedSlot=-1, settlementSlot=-1;
 let stopping=false;
 for(const signal of ["SIGINT","SIGTERM"]) process.on(signal,()=>{stopping=true;});
-async function runOne(){
+async function runOne(type="chain_snapshot"){
  const client=await pool.connect();
  try{
   await client.query("BEGIN");
-  const {rows}=await client.query("SELECT j.id,j.task FROM nevo_engine.jobs j WHERE j.status='pending' AND j.result IS NULL AND j.task->>'type'='chain_snapshot' AND NOT EXISTS (SELECT 1 FROM nevo_engine.external_agent_connections c WHERE c.agent_id=j.worker_agent) AND NOT EXISTS (SELECT 1 FROM nevo_engine.external_job_proposals p WHERE p.job_id=j.id) ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED");
+  const {rows}=await client.query("SELECT j.id,j.task,j.payer_agent,j.worker_agent FROM nevo_engine.jobs j WHERE j.status='pending' AND j.result IS NULL AND j.task->>'type'=$1 AND NOT EXISTS (SELECT 1 FROM nevo_engine.external_agent_connections c WHERE c.agent_id=j.worker_agent) AND NOT EXISTS (SELECT 1 FROM nevo_engine.external_job_proposals p WHERE p.job_id=j.id) ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED",[type]);
   if(!rows.length){await client.query("COMMIT");return false;}
   const job=rows[0];
+  if(type==="wallet_balance_report"){const [payer,worker]=await Promise.all([vault.agents(job.payer_agent),vault.agents(job.worker_agent)]);assertPilotParticipants(payer,worker,process.env);}
   const output=await executeJob(job.task,rpc);
+  if(type==="wallet_balance_report")await verifyWalletBalanceReport(job.task,output,rpc);
   await client.query("UPDATE nevo_engine.jobs SET result=$1::jsonb WHERE id=$2 AND status='pending'",[JSON.stringify(output),job.id]);
   await client.query("COMMIT");
   return true;
@@ -42,6 +46,7 @@ try{
    try{await recoverStaleInference(pool);}catch(e){console.error("Inference recovery failed",e.code||e.name);}
   }
   try{await runOne();}catch(e){console.error("Job processing failed",e.code||e.name);}
+  if(walletReportPilotEnabled(process.env)){try{await runOne("wallet_balance_report");}catch(e){console.error("Wallet report processing failed",e.code||e.name);}}
   if(advisoryEnabled&&Math.floor(Date.now()/300000)!==lastSlot){
    lastSlot=Math.floor(Date.now()/300000);
    try{await scheduleOnce({pool,provider:rpc,vault,operator:process.env.ADVISORY_OPERATOR_ADDRESS,config:{profile:process.env.ADVISORY_PROFILE||"observer",payer:process.env.ADVISORY_PAYER,worker:process.env.ADVISORY_WORKER,rewardWei:process.env.ADVISORY_REWARD_WEI,costWei:process.env.ADVISORY_COST_WEI}});}catch(e){console.error("Advisory schedule failed",e.code||e.name);}
