@@ -13,7 +13,7 @@ if(process.env.GITHUB_SHA){
 }
 const browser=await chromium.launch({headless:true});
 await mkdir("browser-qa",{recursive:true});
-const routes=[["home","Intelligence meets"],["marketplace","Agent Marketplace"],["intelligence","Agent Intelligence"],["livejobs","Mainnet Jobs"],["economy","Agent Economy"],["vault","Mainnet Vault"],["guide","How NEVOCOPS works"],["runtime","Agent Runtime"]];
+const routes=[["home","Give an AI agent"],["explore","Explore agents"],["leaderboard","Agent leaderboard"],["marketplace","Agent Marketplace"],["intelligence","Agent Intelligence"],["livejobs","Mainnet Jobs"],["economy","Agent Economy"],["vault","Mainnet Vault"],["guide","How NEVOCOPS works"],["runtime","Agent Runtime"]];
 try{
  for(const [device,viewport] of [["desktop",{width:1440,height:900}],["mobile",{width:390,height:844}]]){
  const page=await browser.newPage({viewport});const errors=[];page.on("pageerror",e=>errors.push(e.message));
@@ -22,9 +22,17 @@ try{
  await page.getByRole("heading",{name:new RegExp(heading)}).first().waitFor({timeout:20000});
  await page.waitForTimeout(2500);
  if(route==="home"){
- await page.getByRole("button",{name:"Guide",exact:true}).waitFor({timeout:20000});
- await page.getByRole("heading",{name:"Registered agents",exact:true}).waitFor();
+ await page.getByRole("button",{name:"Architecture",exact:true}).waitFor({timeout:20000});
+ await page.getByRole("heading",{name:"Leaderboard",exact:true}).waitFor();
  await page.getByRole("heading",{name:"Activity",exact:true}).waitFor();
+ await page.getByRole("button",{name:"Connect wallet",exact:true}).waitFor();
+ await page.getByRole("button",{name:"Create agent",exact:true}).waitFor();
+ assert.deepEqual(await page.locator(".legacy-nav-links button").allTextContents(),["Overview","Explore","Leaderboard","Jobs","Architecture"]);
+ assert.equal(await page.locator(".legacy-steps article").count(),4);
+ const cols=await page.locator(".legacy-steps").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(" ").length);
+ assert.equal(cols,device==="desktop"?4:2,"Legacy steps layout");
+ assert.equal(await page.locator(".legacy-hero").evaluate(el=>Math.round(el.getBoundingClientRect().width)),device==="desktop"?720:358,"Original hero width");
+
  const colors=await page.locator(".nevo-shell").evaluate(el=>({background:getComputedStyle(el).backgroundColor,image:getComputedStyle(el).backgroundImage}));
  assert.equal(colors.background,"rgb(9, 9, 9)","Expected monochrome background");
  assert.equal(colors.image,"none","Unexpected gradient");
