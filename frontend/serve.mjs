@@ -1,3 +1,4 @@
+import {walletAuth,sessionOwner} from "./wallet-auth.mjs";
 import {dispatchMcp} from "./mcp-gateway.mjs";
 import http from 'node:http';
 import {readFile,stat} from 'node:fs/promises';
@@ -21,6 +22,14 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
  const url=new URL(req.url,"http://localhost");
  const publicPreview=process.env.NEVOCOPS_PUBLIC_PREVIEW==="true";
  if(url.pathname==="/api/access-mode"&&req.method==="GET")return send(200,{mode:publicPreview?"public_preview":"pilot"});
+ if(/^\/api\/auth\/(?:challenge|verify|session|logout)$/.test(url.pathname)){if(!allowed(req.method))return send(429,{error:"Rate limited"});return await walletAuth(req,res,send,url.pathname);}
+ if(req.method==="GET"&&/^\/api\/my-agents(?:\/[1-9][0-9]{0,77})?$/.test(url.pathname)){
+  const owner=sessionOwner(req);if(!owner)return send(401,{error:"Sign first"});
+  const before=url.searchParams.get("before");if(before!==null&&(!/^[1-9][0-9]{0,77}$/.test(before)||url.pathname!=="/api/my-agents"))return send(400,{error:"Invalid cursor"});
+  if(!base||!token)return send(503,{error:"Not configured"});if(!allowed(req.method))return send(429,{error:"Rate limited"});
+  const upstream=await fetch(base+url.pathname.slice(4),{headers:{Authorization:"Bearer "+token,"X-Nevo-Owner":owner,...(before?{"X-Nevo-Before":before}:{})},signal:AbortSignal.timeout(15000),redirect:"error",cache:"no-store"});
+  return send(upstream.status,await upstream.json());
+ }
  if(publicPreview&&(url.pathname==="/mcp"||(url.pathname.startsWith("/api/")&&(req.method!=="GET"||!["/api/economy","/api/job-history","/api/agents","/api/open-listings"].includes(url.pathname)))))return send(403,{error:"Public preview is read-only"});
 
  if(url.pathname==="/mcp"){
@@ -86,9 +95,11 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
  }
 
  if(req.method==="POST"&&!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||""))return send(415,{error:"JSON required"});
+ if(req.method==="GET"&&["/api/runtime","/api/decision-history"].includes(url.pathname))return send(sessionOwner(req)?404:401,{error:sessionOwner(req)?"Use My Agents":"Sign first"});
  if(req.method==="GET"&&/^\/api\/runtime\/(?:cases|inference)\/[1-9][0-9]{0,77}$/.test(url.pathname)){
+ const owner=sessionOwner(req);if(!owner)return send(401,{error:"Sign first"});
  if(!base||!token)return send(503,{error:"Not configured"});if(!allowed(req.method))return send(429,{error:"Rate limited"});
- const upstream=await fetch(base+url.pathname.slice(4),{headers:{Authorization:"Bearer "+token},signal:AbortSignal.timeout(10000),redirect:"error"});
+ const upstream=await fetch(base+url.pathname.slice(4),{headers:{Authorization:"Bearer "+token,"X-Nevo-Owner":owner},signal:AbortSignal.timeout(10000),redirect:"error",cache:"no-store"});
  return send(upstream.status,await upstream.json());
  }
  if(["/api/job-history","/api/decision-history","/api/marketplace","/api/reputation","/api/open-listings","/api/bid-recommendations","/api/economy","/api/treasury","/api/distribution/history","/api/agents","/api/runtime","/api/runtime/inference/funding"].includes(url.pathname)&&req.method==="GET"){if(!base||!token)return send(503,{error:"Not configured"});if(!allowed(req.method))return send(429,{error:"Rate limited"});const upstream=await readUpstream(url.pathname.slice(4));return send(upstream.status,upstream.data);}
