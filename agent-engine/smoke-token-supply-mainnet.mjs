@@ -1,12 +1,13 @@
+import {PacedProvider} from "./smoke-paced-rpc.mjs";
 import assert from "node:assert/strict";
-import {JsonRpcProvider,formatUnits} from "ethers";
+import {formatUnits} from "ethers";
 import {executeJob} from "./worker.mjs";
 import {verifyTokenSupplyReport} from "./token-supply-report.mjs";
 // Public contract fixture, not a wallet. No signer, payment, or database.
 const token="0xfcdb11bf9c4addc3ad9ead52c80c3a01cf426610";
 const rpc="https://rpc.elysium.kinetiq.xyz";
-const worker=new JsonRpcProvider(rpc,undefined,{cacheTimeout:-1});
-const verifier=new JsonRpcProvider(rpc,undefined,{cacheTimeout:-1});
+const worker=new PacedProvider(rpc,undefined,{cacheTimeout:-1,batchMaxCount:1});
+const verifier=new PacedProvider(rpc,undefined,{cacheTimeout:-1,batchMaxCount:1});
 try{
  assert.equal((await worker.getNetwork()).chainId,99901n);
  const head=await worker.getBlockNumber();
