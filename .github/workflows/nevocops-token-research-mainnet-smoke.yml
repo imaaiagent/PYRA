@@ -8,7 +8,7 @@ permissions:
 jobs:
   token-rpc:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 7
     defaults:
       run:
         working-directory: agent-engine
@@ -22,3 +22,5 @@ jobs:
         run: node smoke-token-supply-mainnet.mjs
       - name: Verify sampled public contract balances and supply shares
         run: node smoke-token-holder-mainnet.mjs
+      - name: Verify read-only contract security observations
+        run: node smoke-contract-security-mainnet.mjs
