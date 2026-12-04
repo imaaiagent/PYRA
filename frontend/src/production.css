@@ -32,3 +32,22 @@ body,.nevo-shell{background:var(--nv-bg);color:var(--nv-text);font-size:14px;lin
 .nevo-facts{display:grid;grid-template-columns:minmax(100px,1fr) 2fr;gap:0;margin:8px 0}.nevo-facts dt,.nevo-facts dd{margin:0;padding:10px 0;border-bottom:1px solid var(--nv-line);min-width:0;overflow-wrap:anywhere}.nevo-facts dt{color:var(--nv-muted)}.nevo-terms p{font-size:12px;border-bottom:1px solid var(--nv-line);padding:6px 0}.nevo-settings summary{cursor:pointer;font-weight:600}.nevo-empty,.nevo-muted{color:var(--nv-muted)}.nevo-empty{text-align:center;padding:16px}.nevo-panel[id],#job-inspector{scroll-margin-top:95px}
 @media(max-width:850px){.nevo-header{padding:12px 24px}.nevo-header nav{order:3;width:100%;overflow:auto;flex-wrap:nowrap}.nevo-main{padding:0 20px 48px}.nevo-hero .nevo-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:600px){.nevo-home-grid{grid-template-columns:1fr}.nevo-hero{padding:44px 0 28px}.nevo-module{padding:0}.nevo-module .nevo-panel{padding:14px}.nevo-facts{grid-template-columns:1fr}.nevo-facts dt{border:0;padding-bottom:2px}.nevo-facts dd{padding-top:0}.nevo-feed-row .nevo-number{font-size:11px}}
+
+/* Original landing composition: 720px hero, 1140px content, four steps. */
+.legacy-page{max-width:1140px;padding:0 24px 80px}
+.legacy-nav button{white-space:nowrap}
+.legacy-nav .legacy-brand{color:#f4f4f5}
+.legacy-nav-right{min-width:0}
+.legacy-wallet-error{max-width:1140px;margin:0 auto;padding:0 24px 8px;font-size:12px}
+.legacy-card{min-width:0;min-height:405px}
+.legacy-home-grid{align-items:stretch}
+.legacy-card h2{line-height:1.5}
+.legacy-card button:hover:not(:disabled),.legacy-nav button:hover:not(:disabled){border-color:transparent!important}
+.legacy-card .legacy-feed-row{min-width:0}
+.legacy-stat-value{overflow-wrap:anywhere}
+.legacy-tools{display:flex;gap:6px;flex-wrap:wrap;margin:24px 0 0}
+.legacy-tools button[aria-current]{background:#f4f4f5;color:#090909}
+.legacy-page .nevo-disclosure{margin:36px auto 0}
+.legacy-page .legacy-hero button:first-child:hover{background:#dedee0;color:#090909}
+@media(max-width:900px){.legacy-nav .legacy-nav-inner{height:auto!important;min-height:60px;flex-wrap:wrap;gap:10px!important;padding:10px 24px!important}.legacy-nav .legacy-nav-links{order:3;width:100%;overflow-x:auto}.legacy-nav .legacy-nav-right{gap:6px!important}.legacy-nav .legacy-nav-right button{font-size:12px!important;padding:7px 9px!important}.legacy-steps{grid-template-columns:repeat(2,minmax(0,1fr))!important}.legacy-card{min-height:300px}.legacy-stat-value{font-size:18px!important}}
+@media(max-width:600px){.legacy-page{padding:0 16px 48px}.legacy-nav .legacy-nav-inner{padding:10px 16px!important}.legacy-hero{padding:44px 0 32px!important}.legacy-hero h1{font-size:clamp(32px,9vw,44px)!important}.legacy-hero p{font-size:14px!important}.legacy-hero-stats{grid-template-columns:repeat(2,minmax(0,1fr))!important;margin-top:32px!important}.legacy-home-grid{grid-template-columns:1fr!important}.legacy-steps{gap:10px!important}.legacy-card{min-height:240px}.legacy-stat-value{font-size:16px!important}.legacy-feed-row{gap:6px!important}.legacy-feed-row button{font-size:10px!important}.legacy-hero button{font-size:13px!important;padding:10px 13px!important}}
