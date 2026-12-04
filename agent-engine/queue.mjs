@@ -1,3 +1,5 @@
+import {tokenResearchPilotEnabled,assertTokenResearchParticipants} from "./token-research-pilot.mjs";
+import {verifyTokenSupplyReport} from "./token-supply-report.mjs";
 import {walletReportPilotEnabled,assertPilotParticipants} from "./wallet-report-pilot.mjs";
 import {verifyWalletBalanceReport} from "./wallet-balance-report.mjs";
 import {runSettlementApprovals} from "./settlement-approval.mjs";
@@ -30,8 +32,10 @@ async function runOne(type="chain_snapshot"){
   if(!rows.length){await client.query("COMMIT");return false;}
   const job=rows[0];
   if(type==="wallet_balance_report"){const [payer,worker]=await Promise.all([vault.agents(job.payer_agent),vault.agents(job.worker_agent)]);assertPilotParticipants(payer,worker,process.env);}
+  if(type==="token_supply_report"){const [payer,worker]=await Promise.all([vault.agents(job.payer_agent),vault.agents(job.worker_agent)]);assertTokenResearchParticipants(payer,worker,process.env);}
   const output=await executeJob(job.task,rpc);
   if(type==="wallet_balance_report")await verifyWalletBalanceReport(job.task,output,rpc);
+  if(type==="token_supply_report")await verifyTokenSupplyReport(job.task,output,rpc);
   await client.query("UPDATE nevo_engine.jobs SET result=$1::jsonb WHERE id=$2 AND status='pending'",[JSON.stringify(output),job.id]);
   await client.query("COMMIT");
   return true;
@@ -46,6 +50,7 @@ try{
    try{await recoverStaleInference(pool);}catch(e){console.error("Inference recovery failed",e.code||e.name);}
   }
   try{await runOne();}catch(e){console.error("Job processing failed",e.code||e.name);}
+  if(tokenResearchPilotEnabled(process.env)){try{await runOne("token_supply_report");}catch(e){console.error("Token research processing failed",e.code||e.name);}}
   if(walletReportPilotEnabled(process.env)){try{await runOne("wallet_balance_report");}catch(e){console.error("Wallet report processing failed",e.code||e.name);}}
   if(advisoryEnabled&&Math.floor(Date.now()/300000)!==lastSlot){
    lastSlot=Math.floor(Date.now()/300000);
