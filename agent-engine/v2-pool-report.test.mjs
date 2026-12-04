@@ -14,7 +14,9 @@ function fixture({reverse=false,empty=false,mismatch=false,wrongPair=false,wrong
  return {getNetwork:async()=>({chainId:99901n}),getBlockNumber:async()=>120,getBlock:async n=>({number:n,hash:"0x"+"a".repeat(64),timestamp:1700000000}),getCode:async()=> "0x6000",
  send:async (method,[call,tag])=>{
   assert.equal(method,"eth_call");assert.equal(tag,"0x64");
-  const f=abi.getFunction(call.data),args=abi.decodeFunctionData(f,call.data);
+  const f=abi.getFunction(call.data.slice(0,10));
+  assert.ok(f,"Unexpected ABI selector");
+  const args=abi.decodeFunctionData(f,call.data);
   let v;
   switch(f.name){
    case "factory":assert.equal(call.to,task.pool);v=[wrongFactory?a("5"):task.factory];break;
