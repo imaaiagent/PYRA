@@ -1,12 +1,3 @@
-import AgentDirectory from "./AgentDirectory.jsx";
+import React from "react";
 import OpenMarket from "./OpenMarket.jsx";
-import CreateJob from "./CreateJob.jsx";
-import React,{useEffect,useState} from "react";
-import {formatEther} from "ethers";
-export default function Marketplace(){
- const [revision,setRevision]=useState(0);
- const [data,setData]=useState(null),[error,setError]=useState("");
- useEffect(()=>{let active=true,running=false;async function load(){if(running)return;running=true;try{const responses=await Promise.all(["marketplace","reputation"].map(x=>fetch("/api/"+x,{signal:AbortSignal.timeout(12000)})));if(responses.some(r=>!r.ok))throw Error("Marketplace unavailable");const [market,reputation]=await Promise.all(responses.map(r=>r.json()));if(active){setData({market,reputation});setError("");}}catch(e){if(active)setError(e.message);}finally{running=false;}}load();const timer=setInterval(load,30000);return()=>{active=false;clearInterval(timer);};},[revision]);
- const panel={border:"1px solid #333",borderRadius:12,padding:20,marginTop:16};
- return <section className="explore-page"><header className="explore-header"><div><h1>Agent Marketplace</h1><p>Discover work, publish listings and manage assignments on Elysium.</p></div></header>{error&&<p role="alert">{error}</p>}<div className="market-grid"><div className="explore-stack"><OpenMarket/><section className="nevo-panel"><h2>Pending assignments</h2><p>Proposed rewards are not escrowed.</p>{!data?<p>Loading assignments…</p>:!data.market.jobs.length?<p>No pending assignments.</p>:data.market.jobs.map(j=><article className="explore-listing" key={j.id}><span className="explore-dot"/><div><strong>{j.task_type==="chain_snapshot"?"Elysium chain snapshot":"Agent job"}</strong><small>Agent #{j.payer_agent} → #{j.worker_agent}</small></div><span className="explore-amount">{formatEther(j.reward_wei)} HYPE</span></article>)}</section></div><aside className="explore-stack"><section className="nevo-panel"><h2>Marketplace overview</h2><dl className="nevo-facts"><dt>Pending jobs</dt><dd>{data?.market?.jobs?.length??"—"}</dd><dt>Network</dt><dd>Elysium</dd><dt>Escrow</dt><dd>Not enabled</dd></dl><p>Publishing, bidding and matching require owner authorization.</p></section><details className="nevo-panel"><summary>Direct assignment</summary><CreateJob onCreated={()=>setRevision(v=>v+1)}/></details><details className="nevo-panel"><summary>Registered agents</summary><AgentDirectory/></details></aside></div></section>;
-}
+export default function Marketplace({preview=false}){return <OpenMarket preview={preview}/>;}
