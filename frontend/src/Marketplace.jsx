@@ -1,3 +1,3 @@
 import React from "react";
-import OpenMarket from "./OpenMarket.jsx";
-export default function Marketplace({preview=false}){return <OpenMarket preview={preview}/>;}
+import JobCatalog from "./JobCatalog.jsx";
+export default function Marketplace(){return <JobCatalog/>;}
