@@ -44,18 +44,21 @@ export function summarizeSwaps(events,tokenIs0){
  }
  return {swapCount:events.length,uniqueTransactions:transactions.size,buySwaps:buys,sellSwaps:sells,unclassifiedSwaps:other,tokenVolumeRaw:String(tokenVolume),quoteVolumeRaw:String(quoteVolume),buyQuoteVolumeRaw:String(buyQuote),sellQuoteVolumeRaw:String(sellQuote)};
 }
-export async function executeV4VolumeReport(task,p){
- const t=normalizeVolumeTask(task),end=t.pool.blockNumber;
- const pool=await executeV4Report(t.pool,p);
- const first=await canonical(p,t.fromBlock),last=await canonical(p,end);
- if(last.hash!==pool.result.blockHash)throw Error("Inconsistent pool block");
+export async function collectV4SwapPage({poolId,fromBlock,toBlock},p){
+ const end=toBlock;
+ if(!hash(poolId)||!block(fromBlock)||!block(end)||end<fromBlock||end-fromBlock+1>MAX_BLOCKS)throw Error("Invalid swap page range");
+ poolId=poolId.toLowerCase();
+ if((await p.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ const head=await p.getBlockNumber();
+ if(!block(head)||head-end+1<12)throw Error("Insufficient confirmations");
+ const first=await canonical(p,fromBlock),last=await canonical(p,end);
  const events=[],seen=new Set(),blocks=new Map();
- for(let start=t.fromBlock;start<=end;start+=CHUNK){
+ for(let start=fromBlock;start<=end;start+=CHUNK){
   const stop=Math.min(end,start+CHUNK-1);
-  const logs=await p.getLogs({address:V4_MANAGER,fromBlock:start,toBlock:stop,topics:[SWAP_TOPIC,t.pool.poolId]});
+  const logs=await p.getLogs({address:V4_MANAGER,fromBlock:start,toBlock:stop,topics:[SWAP_TOPIC,poolId]});
   if(!Array.isArray(logs)||events.length+logs.length>MAX_EVENTS)throw Error("Volume event limit exceeded; narrow range");
   for(const log of logs){
-   const e=decodeSwap(log,t.pool.poolId);
+   const e=decodeSwap(log,poolId);
    if(e.blockNumber<start||e.blockNumber>stop)throw Error("Swap outside requested range");
    const key=e.blockNumber+":"+e.logIndex;
    if(seen.has(key))throw Error("Duplicate V4 swap log");seen.add(key);
@@ -66,8 +69,15 @@ export async function executeV4VolumeReport(task,p){
  }
  events.sort((a,b)=>a.blockNumber-b.blockNumber||a.logIndex-b.logIndex);
  for(const [n,b] of blocks){const c=await canonical(p,n);if(c.hash!==b.hash||c.timestamp!==b.timestamp)throw Error("Canonical swap block changed");}
- const f=await canonical(p,t.fromBlock),l=await canonical(p,end);
+ const f=await canonical(p,fromBlock),l=await canonical(p,end);
  if(f.hash!==first.hash||f.timestamp!==first.timestamp||l.hash!==last.hash||l.timestamp!==last.timestamp)throw Error("Canonical volume boundary changed");
+ return {events,first,last};
+}
+export async function executeV4VolumeReport(task,p){
+ const t=normalizeVolumeTask(task),end=t.pool.blockNumber;
+ const pool=await executeV4Report(t.pool,p);
+ const {events,first,last}=await collectV4SwapPage({poolId:t.pool.poolId,fromBlock:t.fromBlock,toBlock:end},p);
+ if(last.hash!==pool.result.blockHash)throw Error("Inconsistent pool block");
  const tokenIs0=t.pool.token===t.pool.currency0;
  const result={...t,chainId:99901,fromBlockHash:first.hash,toBlockHash:last.hash,fromTimestamp:first.timestamp,toTimestamp:last.timestamp,tokenDecimals:tokenIs0?pool.result.currency0Decimals:pool.result.currency1Decimals,quoteDecimals:tokenIs0?pool.result.currency1Decimals:pool.result.currency0Decimals,quoteToken:pool.result.quoteToken,...summarizeSwaps(events,tokenIs0),eventDigest:digest(events),coverage:"single_pool_bounded_blocks",volumeKind:"core_swap_deltas_excludes_unclassified_and_hook_settlement",paymentAuthorized:false};
  return {result,digest:digest(result),paymentAuthorized:false};
