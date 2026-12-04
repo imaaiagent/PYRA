@@ -229,7 +229,7 @@ try{
  await page.screenshot({path:"browser-qa/"+device+"-"+route+(rankingRoute?"-test-fixture":"")+".png",fullPage:true});
  console.log("PASS",device,route);
  if(rankingRoute){await page.unroute("**/api/agents");await page.reload({waitUntil:"domcontentloaded",timeout:45000});await page.getByRole("heading",{name:new RegExp(heading)}).first().waitFor({timeout:20000});}
- if(route==="livejobs"){
+ if(route==="jobactivity"){
  await page.getByRole("heading",{name:"How verification works",exact:true}).waitFor();
  assert.equal(await page.locator(".jobs-grid").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(" ").length),device==="desktop"?2:1);
  await page.getByRole("button",{name:/Challenges.*Soon/}).click();
