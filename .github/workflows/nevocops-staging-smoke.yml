@@ -26,7 +26,7 @@ jobs:
           }
           if(revision!==process.env.GITHUB_SHA)throw Error("Expected deployed commit "+process.env.GITHUB_SHA+" but saw "+revision);
           console.log("PASS deployed revision",revision);
-          const paths=["/health","/api/economy","/api/agents","/api/treasury","/api/distribution/history","/api/marketplace","/api/reputation","/api/decision-history","/api/open-listings","/api/bid-recommendations","/api/runtime"];
+          const paths=["/health","/api/economy","/api/agents","/api/treasury","/api/distribution/history","/api/marketplace","/api/reputation","/api/open-listings","/api/bid-recommendations"];
           let failed=[];
           for(let attempt=1;attempt<=4;attempt++){
             failed=[];
@@ -43,6 +43,12 @@ jobs:
           }
           if(failed.length)throw Error("Unavailable endpoints: "+failed.join(", "));
           const checks=[
+            ["unsigned owner dashboard","/api/my-agents",{method:"GET"},401],
+            ["unsigned agent detail","/api/my-agents/1",{method:"GET"},401],
+            ["unsigned private runtime","/api/runtime",{method:"GET"},401],
+            ["unsigned case history","/api/runtime/cases/1",{method:"GET"},401],
+            ["unsigned inference account","/api/runtime/inference/1",{method:"GET"},401],
+            ["unsigned intelligence history","/api/decision-history",{method:"GET"},401],
             ["unknown route","/api/does-not-exist",{method:"GET"},404],
             ["invalid job ID","/api/live-jobs/invalid",{method:"GET"},404],
             ["missing content type","/api/signed-jobs",{method:"POST",body:"{}"},415],
