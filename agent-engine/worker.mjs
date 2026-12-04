@@ -1,3 +1,4 @@
+import {executeForecastReport,FORECAST_TASK} from "./v4-forecast-report.mjs";
 import {executeIntelligenceReport,INTELLIGENCE_TASK} from "./market-intelligence-report.mjs";
 import {executeSecurityReport,SECURITY_TASK} from "./contract-security-report.mjs";
 import {executeDailyVolumeReport,DAILY_VOLUME_TASK} from "./v4-daily-volume.mjs";
@@ -10,6 +11,7 @@ import {executeTokenSupplyReport,TOKEN_RESEARCH_TASK} from "./token-supply-repor
 import {executeWalletBalanceReport,WALLET_BALANCE_TASK} from "./wallet-balance-report.mjs";
 import { createHash } from "node:crypto";
 export async function executeJob(task, provider, options) {
+ if(task?.type===FORECAST_TASK)return executeForecastReport(task,provider);
  if(task?.type===INTELLIGENCE_TASK)return executeIntelligenceReport(task,provider);
  if(task?.type===SECURITY_TASK)return executeSecurityReport(task,provider);
  if(task?.type===DAILY_VOLUME_TASK)return executeDailyVolumeReport(task,provider,options);
