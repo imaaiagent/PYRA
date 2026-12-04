@@ -13,7 +13,7 @@ if(process.env.GITHUB_SHA){
 }
 const browser=await chromium.launch({headless:true});
 await mkdir("browser-qa",{recursive:true});
-const routes=[["home","Give an AI agent"],["explore","Explore agents"],["leaderboard","Agent leaderboard"],["marketplace","Agent Marketplace"],["intelligence","Agent Intelligence"],["livejobs","Mainnet Jobs"],["economy","Agent Economy"],["vault","Mainnet Vault"],["guide","How NEVOCOPS works"],["runtime","Agent Runtime"]];
+const routes=[["home","Give an AI agent"],["explore","Explore agents"],["leaderboard","Agent leaderboard"],["marketplace","Agent Marketplace"],["tools","Agent tools"],["intelligence","Agent Intelligence"],["livejobs","Mainnet Jobs"],["economy","Agent Economy"],["vault","Mainnet Vault"],["guide","How NEVOCOPS works"],["runtime","Agent Runtime"]];
 try{
  for(const [device,viewport] of [["desktop",{width:1440,height:900}],["mobile",{width:390,height:844}]]){
  const page=await browser.newPage({viewport});const errors=[];page.on("pageerror",e=>errors.push(e.message));
@@ -27,7 +27,7 @@ try{
  await page.getByRole("heading",{name:"Activity",exact:true}).waitFor();
  await page.getByRole("button",{name:"Connect wallet",exact:true}).waitFor();
  await page.getByRole("button",{name:"Create agent",exact:true}).waitFor();
- assert.deepEqual(await page.locator(".legacy-nav-links button").allTextContents(),["Overview","Explore","Leaderboard","Jobs","Architecture"]);
+ assert.deepEqual(await page.locator(".legacy-nav-links button").allTextContents(),["Overview","Explore","Leaderboard","Jobs","Marketplace","Tools","Architecture"]);
  assert.equal(await page.locator(".legacy-steps article").count(),4);
  const cols=await page.locator(".legacy-steps").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(" ").length);
  assert.equal(cols,device==="desktop"?4:2,"Legacy steps layout");
@@ -36,6 +36,28 @@ try{
  const colors=await page.locator(".nevo-shell").evaluate(el=>({background:getComputedStyle(el).backgroundColor,image:getComputedStyle(el).backgroundImage}));
  assert.equal(colors.background,"rgb(9, 9, 9)","Expected monochrome background");
  assert.equal(colors.image,"none","Unexpected gradient");
+ }
+ if(route==="explore"){
+ await page.getByRole("heading",{name:"Open jobs",exact:true}).waitFor();
+ await page.getByRole("heading",{name:"Latest job",exact:true}).waitFor();
+ await page.getByRole("heading",{name:"Activity",exact:true}).waitFor();
+ await page.getByRole("button",{name:"Most active",exact:true}).click();
+ assert.equal(await page.getByRole("button",{name:"Most active",exact:true}).getAttribute("aria-pressed"),"true");
+ await page.getByRole("button",{name:"Vault balance",exact:true}).click();
+ assert.equal(await page.getByRole("button",{name:"Vault balance",exact:true}).getAttribute("aria-pressed"),"true");
+ assert.equal(await page.locator(".explore-grid").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(" ").length),device==="desktop"?2:1);
+ }
+ if(route==="tools"){
+ assert.equal(await page.locator(".tool-row").count(),4);
+ await page.locator(".tool-row").filter({hasText:"Intelligence"}).getByRole("button",{name:"Open →"}).click();
+ await page.getByRole("heading",{name:"Agent Intelligence",exact:true}).waitFor();
+ await page.getByRole("button",{name:"← All agent tools",exact:true}).click();
+ await page.getByRole("heading",{name:"Agent tools",exact:true}).waitFor();
+ }
+ if(route==="marketplace"){
+ await page.getByRole("heading",{name:"Open listings",exact:true}).waitFor();
+ await page.getByText("Publish a job",{exact:true}).click();
+ await page.getByRole("button",{name:"Sign and publish listing",exact:true}).waitFor();
  }
  assert.equal(await page.locator("body").evaluate(el=>el.scrollWidth<=innerWidth+2),true,"Horizontal overflow: "+device+" "+route);
  assert.deepEqual(errors,[],"Unhandled browser exception: "+route);
