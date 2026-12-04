@@ -1,3 +1,4 @@
+import {assertPayableTask} from "./token-research-pilot.mjs";
 import {validateReportApproval,validateWalletReportGas} from "./wallet-report-pilot.mjs";
 import {preparePayment,reconcilePayment} from "./payment.mjs";
 import {Transaction,Contract,verifyMessage,getAddress,Interface} from "ethers";
@@ -18,6 +19,7 @@ export async function stagePayment(pool,provider,signer,jobId,{delegated=false,e
  await c.query("SELECT pg_advisory_xact_lock(hashtext($1))",[operator]);
  const {rows:[job]}=await c.query("SELECT * FROM nevo_engine.jobs WHERE id=$1 AND status='approved' FOR UPDATE",[jobId]);
  if(!job||!job.approved_at)throw Error("Persisted owner approval required");
+ assertPayableTask(job);
  const vault=new Contract("0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD",["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],provider);
  if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
  const agent=await vault.agents(job.payer_agent);
@@ -52,6 +54,7 @@ export async function recoverPayment(pool,provider,jobId,{broadcast=false,delega
  if(status==="uncertain"&&broadcast){
  const {rows:[job]}=await c.query("SELECT * FROM nevo_engine.jobs WHERE id=$1 FOR UPDATE",[jobId]);
  if(!job||job.status!=="approved")throw Error("Approved job required");
+ assertPayableTask(job);
  if(delegated){const a=await revalidateSettlement({client:c,provider,job,operator:p.operator_address,env});checkSignedGas(Transaction.from(p.signed_transaction),a.policy,a.balance);}
  else if(!job.approval_signature)throw Error("Manual approval required");
  if(job.task?.type==="wallet_balance_report"){
