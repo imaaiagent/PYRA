@@ -1,3 +1,4 @@
+import {Wallet} from "ethers";
 import test from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -57,4 +58,26 @@ test("public preview only forwards explicitly permitted read requests and blocks
  assert.equal(seen.length,0);
  for(const path of ["/api/economy","/api/job-history","/api/agents","/api/open-listings"])assert.equal((await call(path)).status,200);
  assert.deepEqual(seen.map(x=>x.path),["/economy","/job-history","/agents","/open-listings"]);assert.ok(seen.every(x=>x.method==="GET"&&x.credential==="Bearer internal-test-token"));
+});
+
+test("wallet login is signed, one-use, owner-scoped and revoked on logout",{timeout:20000},async t=>{
+ const a=Wallet.createRandom(),b=Wallet.createRandom(),seen=[];
+ const upstream=http.createServer((req,res)=>{const owner=req.headers["x-nevo-owner"];seen.push({path:req.url,owner});res.setHeader("Content-Type","application/json");if(req.headers.authorization!=="Bearer internal-test-token"){res.writeHead(401);return res.end("{}");}if(req.url==="/my-agents/2"&&owner===a.address.toLowerCase()){res.writeHead(404);return res.end("{}");}res.end(JSON.stringify({owner,agents:[{id:owner===a.address.toLowerCase()?"1":"2",owner}]}));});
+ await new Promise(resolve=>upstream.listen(0,"127.0.0.1",resolve));t.after(()=>{upstream.closeAllConnections();upstream.close();});
+ const child=spawn(process.execPath,[fileURLToPath(new URL("./serve.mjs",import.meta.url))],{env:{...process.env,PORT:"0",ENGINE_INTERNAL_URL:"http://127.0.0.1:"+upstream.address().port,ENGINE_API_TOKEN:"internal-test-token",NEVOCOPS_PUBLIC_PREVIEW:"false"},stdio:["ignore","pipe","pipe"]});t.after(async()=>{if(child.exitCode===null&&child.signalCode===null){const done=once(child,"exit");child.kill();await done;}});
+ const port=await new Promise((resolve,reject)=>{let output="";const timer=setTimeout(()=>reject(Error("Server startup timed out")),5000);child.once("exit",()=>{clearTimeout(timer);reject(Error("Server exited"));});child.stdout.on("data",chunk=>{output+=chunk;const m=/NEVOCOPS frontend listening (\d+)/.exec(output);if(m){clearTimeout(timer);resolve(m[1]);}});});
+ const base="http://127.0.0.1:"+port;
+ const call=(path,{body,cookie,headers={}}={})=>fetch(base+path,{signal:AbortSignal.timeout(5000),headers:{...headers,...(cookie?{Cookie:cookie}:{}),...(body===undefined?{}:{"Content-Type":"application/json"})},...(body===undefined?{}:{method:"POST",body:JSON.stringify(body)})});
+ for(const path of ["/api/my-agents","/api/my-agents/1","/api/runtime","/api/runtime/cases/1","/api/runtime/inference/1","/api/decision-history"])assert.equal((await call(path,{headers:{"X-Nevo-Owner":a.address}})).status,401);
+ assert.equal(seen.length,0);
+ const challenge=async wallet=>(await (await call("/api/auth/challenge",{body:{address:wallet.address}})).json());
+ const wrong=await challenge(a);assert.equal((await call("/api/auth/verify",{body:{nonce:wrong.nonce,signature:await b.signMessage(wrong.message)}})).status,401);
+ const sign=async wallet=>{const c=await challenge(wallet),body={nonce:c.nonce,signature:await wallet.signMessage(c.message)};const r=await call("/api/auth/verify",{body});assert.equal(r.status,200);assert.equal((await r.json()).address,wallet.address.toLowerCase());const cookie=r.headers.get("set-cookie");assert.match(cookie,/HttpOnly; Secure; SameSite=Strict/);assert.equal((await call("/api/auth/verify",{body})).status,401);return cookie.split(";")[0];};
+ const ca=await sign(a),cb=await sign(b);
+ assert.equal((await call("/api/auth/session",{cookie:ca}).then(r=>r.json())).address,a.address.toLowerCase());
+ for(const [wallet,cookie,id] of [[a,ca,"1"],[b,cb,"2"],[a,ca,"1"]]){const res=await call("/api/my-agents",{cookie,headers:{"X-Nevo-Owner":b.address}});assert.equal(res.status,200);assert.equal(res.headers.get("cache-control"),"no-store");assert.equal((await res.json()).agents[0].id,id);assert.equal(seen.at(-1).owner,wallet.address.toLowerCase());}
+ assert.equal((await call("/api/my-agents/2",{cookie:ca})).status,404);
+ assert.equal((await call("/api/auth/logout",{cookie:ca,body:{}})).status,200);assert.equal((await call("/api/my-agents",{cookie:ca})).status,401);
+ assert.equal((await call("/api/my-agents",{cookie:cb})).status,200);
+ assert.equal((await call("/api/auth/challenge",{body:{address:a.address},headers:{Origin:"https://untrusted.example"}})).status,403);
 });
