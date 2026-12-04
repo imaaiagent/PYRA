@@ -20,3 +20,5 @@ jobs:
       - run: npm install --ignore-scripts --no-audit --no-fund
       - name: Verify historical raw V4 state without transactions
         run: node smoke-v4-pool-mainnet.mjs
+      - name: Discover pool from token address and verify full report
+        run: node smoke-v4-discovery-mainnet.mjs
