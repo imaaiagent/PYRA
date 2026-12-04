@@ -1,4 +1,5 @@
 import test from "node:test";
+import {executeJob} from "./worker.mjs";
 import assert from "node:assert/strict";
 import {executeWalletBalanceReport,verifyWalletBalanceReport,normalizeWalletBalanceTask} from "./wallet-balance-report.mjs";
 const task={type:"wallet_balance_report",address:"0x"+"ab".repeat(20),fromBlock:100,toBlock:120};
@@ -36,3 +37,5 @@ test("verifier rejects altered balances, different scope and payment flags",asyn
  await assert.rejects(verifyWalletBalanceReport(task,{...out,digest:"0".repeat(64)},fixture()),/evidence mismatch/);
  await assert.rejects(verifyWalletBalanceReport({...task,toBlock:119},out,fixture()),/evidence mismatch/);
 });
+
+test("generic job executor dispatches the new read-only task",async()=>{assert.deepEqual(await executeJob(task,fixture()),await executeWalletBalanceReport(task,fixture()));});
