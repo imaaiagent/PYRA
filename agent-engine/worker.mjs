@@ -1,7 +1,9 @@
+import {executePoolReport,POOL_RESEARCH_TASK} from "./v2-pool-report.mjs";
 import {executeTokenSupplyReport,TOKEN_RESEARCH_TASK} from "./token-supply-report.mjs";
 import {executeWalletBalanceReport,WALLET_BALANCE_TASK} from "./wallet-balance-report.mjs";
 import { createHash } from "node:crypto";
-export async function executeJob(task, provider) {
+export async function executeJob(task, provider, options) {
+ if(task?.type===POOL_RESEARCH_TASK)return executePoolReport(task,provider,options);
  if(task?.type===TOKEN_RESEARCH_TASK)return executeTokenSupplyReport(task,provider);
  if(task?.type===WALLET_BALANCE_TASK)return executeWalletBalanceReport(task,provider);
  if (!task || task.type !== "chain_snapshot") throw new Error("Unsupported task");
