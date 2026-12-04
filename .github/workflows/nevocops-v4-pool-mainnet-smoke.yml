@@ -8,7 +8,7 @@ permissions:
 jobs:
   v4-state-rpc:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 7
     defaults:
       run:
         working-directory: agent-engine
