@@ -1,3 +1,5 @@
+import {executeDailyVolumeReport,DAILY_VOLUME_TASK} from "./v4-daily-volume.mjs";
+import {executeHolderSample,HOLDER_SAMPLE_TASK} from "./token-holder-sample.mjs";
 import {executeV4VolumeReport,V4_VOLUME_TASK} from "./v4-swap-volume.mjs";
 import {executeV4TokenReport,V4_TOKEN_TASK} from "./v4-token-resolver.mjs";
 import {executeV4Report,V4_RESEARCH_TASK} from "./v4-pool-report.mjs";
@@ -6,6 +8,8 @@ import {executeTokenSupplyReport,TOKEN_RESEARCH_TASK} from "./token-supply-repor
 import {executeWalletBalanceReport,WALLET_BALANCE_TASK} from "./wallet-balance-report.mjs";
 import { createHash } from "node:crypto";
 export async function executeJob(task, provider, options) {
+ if(task?.type===DAILY_VOLUME_TASK)return executeDailyVolumeReport(task,provider,options);
+ if(task?.type===HOLDER_SAMPLE_TASK)return executeHolderSample(task,provider);
  if(task?.type===V4_VOLUME_TASK)return executeV4VolumeReport(task,provider);
  if(task?.type===V4_TOKEN_TASK)return executeV4TokenReport(task,provider);
  if(task?.type===V4_RESEARCH_TASK)return executeV4Report(task,provider);
