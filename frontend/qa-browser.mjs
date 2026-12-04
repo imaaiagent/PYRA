@@ -95,11 +95,20 @@ try{
  console.log("PASS extended ranking filters",device,route);
  }
  if(route==="tools"){
- assert.equal(await page.locator(".tool-row").count(),4);
- await page.locator(".tool-row").filter({hasText:"Intelligence"}).getByRole("button",{name:"Open →"}).click();
- await page.getByRole("heading",{name:"Agent Intelligence",exact:true}).waitFor();
+ assert.equal(await page.locator(".tool-card").count(),4);
+ assert.equal(await page.locator(".tool-card-icon svg").count(),4);
+ assert.equal(await page.locator(".tools-card-grid").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(" ").length),device==="desktop"?2:1);
+ for(const [key,action,heading] of [["intelligence","Open Intelligence","Agent Intelligence"],["economy","Open Economy","Agent Economy"],["vault","Open Vault","Mainnet Vault"],["runtime","Manage agents","Agent Runtime"]]){
+ await page.locator('.tool-card[data-tool="'+key+'"]').getByRole("button",{name:action,exact:true}).click();
+ await page.getByRole("heading",{name:heading,exact:true}).waitFor();
  await page.getByRole("button",{name:"← All agent tools",exact:true}).click();
  await page.getByRole("heading",{name:"Agent tools",exact:true}).waitFor();
+ }
+ await page.getByRole("button",{name:"View architecture",exact:true}).click();
+ await page.getByRole("heading",{name:"How NEVOCOPS works",exact:true}).waitFor();
+ await page.goto(base+"/#tools",{waitUntil:"domcontentloaded",timeout:45000});
+ await page.getByRole("heading",{name:"Agent tools",exact:true}).waitFor();
+ console.log("PASS tools workspace and all destinations",device);
  }
  if(route==="vault"){
  await page.getByText("Settlement settings",{exact:true}).click();
