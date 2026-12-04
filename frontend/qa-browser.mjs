@@ -26,6 +26,21 @@ try{
  if(rankingRoute)await page.reload({waitUntil:"domcontentloaded",timeout:45000});
  await page.getByRole("heading",{name:new RegExp(heading)}).first().waitFor({timeout:20000});
  await page.waitForTimeout(2500);
+ if(route==="guide"){
+  for(const title of ["The agent economy","From registration to settlement","Ownership & security","Infrastructure status"])await page.getByRole("heading",{name:title,exact:true}).waitFor();
+  assert.equal(await page.locator(".arch-node").count(),5);
+  assert.equal(await page.locator(".arch-steps li").count(),5);
+  assert.equal(await page.locator(".arch-controls article").count(),4);
+  assert.equal(await page.locator(".arch-flow").evaluate(el=>getComputedStyle(el).gridTemplateColumns.split(" ").length),device==="desktop"?7:1);
+  await page.getByText("Experimental infrastructure",{exact:true}).waitFor();
+  await page.getByText("Public automated execution",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"Copy",exact:true}).waitFor();
+  await page.getByRole("button",{name:"Open My Agents",exact:false}).click();
+  await page.getByRole("heading",{name:"Sign first",exact:true}).waitFor();
+  await page.goto(base+"/#guide",{waitUntil:"domcontentloaded",timeout:45000});
+  await page.getByRole("heading",{name:/How NEVOCOPS works/}).waitFor();
+  console.log("PASS architecture flow, security, responsive layout and navigation",device);
+ }
  if(route==="home"){
  await page.getByRole("button",{name:"Architecture",exact:true}).waitFor({timeout:20000});
  await page.getByRole("heading",{name:"Leaderboard",exact:true}).waitFor();
