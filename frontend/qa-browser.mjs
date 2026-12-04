@@ -23,6 +23,8 @@ try{
  await page.waitForTimeout(2500);
  if(route==="home"){
  await page.getByRole("button",{name:"Guide",exact:true}).waitFor({timeout:20000});
+ await page.getByRole("heading",{name:"Registered agents",exact:true}).waitFor();
+ await page.getByRole("heading",{name:"Activity",exact:true}).waitFor();
  const colors=await page.locator(".nevo-shell").evaluate(el=>({background:getComputedStyle(el).backgroundColor,image:getComputedStyle(el).backgroundImage}));
  assert.equal(colors.background,"rgb(9, 9, 9)","Expected monochrome background");
  assert.equal(colors.image,"none","Unexpected gradient");
@@ -31,7 +33,19 @@ try{
  assert.deepEqual(errors,[],"Unhandled browser exception: "+route);
  await page.screenshot({path:"browser-qa/"+device+"-"+route+".png",fullPage:true});
  console.log("PASS",device,route);
- if(route==="livejobs"){await page.getByPlaceholder("Enter job UUID").fill("invalid");await page.getByRole("button",{name:"Load job",exact:true}).click();await page.getByRole("alert").waitFor();}
+ if(route==="livejobs"){
+ await page.getByPlaceholder("Enter job UUID").fill("invalid");await page.getByRole("button",{name:"Load job",exact:true}).click();await page.getByRole("alert").waitFor();
+ const id="83d1c367-0334-4110-927c-67c1a5df6551";
+ // Isolated deterministic response verifies presentation without signing or moving funds.
+ await page.route("**/api/live-jobs/"+id,route=>route.fulfill({json:{id,payer_agent:"2",worker_agent:"1",reward_wei:"100000000000000",status:"completed",payment_status:"confirmed",result:{result:{type:"chain_snapshot",chainId:99901,blockNumber:16194453,blockHash:"0x"+"a".repeat(64),timestamp:1796300000},digest:"b".repeat(64),paymentAuthorized:false}}}));
+ await page.getByPlaceholder("Enter job UUID").fill(id);await page.getByRole("button",{name:"Load job",exact:true}).click();
+ await page.getByRole("heading",{name:"Job result",exact:true}).waitFor();
+ await page.getByText("16,194,453",{exact:true}).waitFor();
+ assert.equal(await page.locator(".nevo-module pre").count(),0,"Job results must not render raw JSON");
+ assert.equal(await page.locator("body").evaluate(el=>el.scrollWidth<=innerWidth+2),true,"Job inspector overflow: "+device);
+ await page.unroute("**/api/live-jobs/"+id);
+ console.log("PASS structured job result",device);
+ }
  }
  await page.close();
  }
