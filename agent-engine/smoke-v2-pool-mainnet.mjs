@@ -1,5 +1,6 @@
+import {PacedProvider,rateLimited} from "./smoke-paced-rpc.mjs";
 import assert from "node:assert/strict";
-import {Contract,JsonRpcProvider,ZeroAddress} from "ethers";
+import {Contract,ZeroAddress} from "ethers";
 import {executeJob} from "./worker.mjs";
 import {verifyPoolReport} from "./v2-pool-report.mjs";
 // Source: https://developers.uniswap.org/docs/protocols/v2/deployments
@@ -8,21 +9,6 @@ const factory="0xbbbcc62853a5fa27b93d6bab3e6f7ce841e25df2";
 const rpc="https://rpc.elysium.kinetiq.xyz";
 // Both readers share a request budget. Ethers may wrap RPC throttling in
 // CALL_EXCEPTION, so inspect the nested RPC error before classifying a revert.
-const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-const rateLimited=e=>e?.info?.error?.code===-32017||e?.error?.code===-32017||e?.code===-32017||/rate limit|too many requests|429/i.test([e?.message,e?.info?.error?.message,e?.error?.message].join(" "));
-let tail=Promise.resolve(),last=0;
-class PacedProvider extends JsonRpcProvider{
- send(method,params){
-  const run=tail.then(async()=>{
-   for(let attempt=0;;attempt++){
-    await sleep(Math.max(0,750-(Date.now()-last)));last=Date.now();
-    try{return await super.send(method,params);}
-    catch(e){if(!rateLimited(e)||attempt>=3)throw e;console.log("RPC throttled; retry",attempt+1,method);await sleep(2000*2**attempt);}
-   }
-  });
-  tail=run.catch(()=>{});return run;
- }
-}
 const worker=new PacedProvider(rpc,undefined,{cacheTimeout:-1,batchMaxCount:1});
 const verifier=new PacedProvider(rpc,undefined,{cacheTimeout:-1,batchMaxCount:1});
 try{
