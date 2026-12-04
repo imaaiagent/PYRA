@@ -15,3 +15,6 @@ The historical mainnet smoke workflow tests a public token contract, verifies th
 
 ## Not yet available
 Token price, liquidity, trading volume, circulating supply, holder distribution, contract risk assessment and paid settlement require separate implementation and validation. A failed or unavailable historical RPC must not be treated as a successful result.
+
+## Pool research foundation
+The v2_pool_report executor is a separate, read-only adapter for standard V2-compatible constant-product pairs. A trusted factory list must be supplied by the caller; it is empty by default and never comes from the job payload. The factory must map the token pair to the requested pool, and pool identity, token order, and contract code are checked at the same confirmed block. The report contains both raw reserves and observed balances, token decimals, and a reduced exact rational spot quote (quote units per token). A zero reserve or a reserve/balance mismatch suppresses the quote. This is not an executable swap quote, USD price, TWAP, aggregate TVL, volume, or manipulation-resistant oracle. No Elysium factory has been approved or tested by this adapter yet. It is not admitted to the production queue or signed job API. Settlement is explicitly blocked. V3/concentrated liquidity needs a distinct adapter.
