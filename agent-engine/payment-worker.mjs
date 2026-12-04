@@ -32,7 +32,7 @@ try{
  for(const job of rows){
  if(stop)break;
  try{
- const authorizedSigner=job.task_type==="wallet_balance_report"?(job.manual&&job.id===reportJob?operators.get(job.payer_agent):null):job.manual?(enabled?signer:null):(delegated?operators.get(job.payer_agent):null);
+ const authorizedSigner=job.task_type==="token_supply_report"?null:job.task_type==="wallet_balance_report"?(job.manual&&job.id===reportJob?operators.get(job.payer_agent):null):job.manual?(enabled?signer:null):(delegated?operators.get(job.payer_agent):null);
  if(!job.payment_status){if(!authorizedSigner)continue;await stagePayment(pool,provider,authorizedSigner,job.id,{delegated:!job.manual,env:process.env});}
  await recoverPayment(pool,provider,job.id,{broadcast:Boolean(authorizedSigner)&&!stop,delegated:!job.manual,env:process.env});
  }catch(e){console.error("Payment job error",job.id,e.code||e.name);}
