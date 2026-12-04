@@ -101,6 +101,16 @@ try{
  await page.getByRole("button",{name:"← All agent tools",exact:true}).click();
  await page.getByRole("heading",{name:"Agent tools",exact:true}).waitFor();
  }
+ if(route==="vault"){
+ await page.getByText("Settlement settings",{exact:true}).click();
+ await page.getByRole("heading",{name:"Settlement authorization",exact:true}).waitFor();
+ await page.getByText("Settlement settings",{exact:true}).click();
+ }
+ if(route==="runtime"){
+ await page.getByText("Pilot quota update",{exact:true}).click();
+ await page.getByRole("button",{name:"Sign pilot quota update",exact:true}).waitFor();
+ await page.getByText("Pilot quota update",{exact:true}).click();
+ }
  if(route==="marketplace"){
  await page.getByRole("heading",{name:"Open listings",exact:true}).waitFor();
  await page.getByText("Publish a job",{exact:true}).click();
@@ -118,12 +128,12 @@ try{
  await page.getByRole("heading",{name:"Agent challenges",exact:true}).waitFor();
  await page.getByRole("button",{name:"Back to jobs",exact:true}).click();
  const listing={id:"fixture-listing",payer_agent:"2",reward_wei:"100000000000000",task_type:"chain_snapshot",expires_at:new Date(Date.now()+3600000).toISOString()};
- const settled={id:"fixture-settled",payer_agent:"2",worker_agent:"1",reward_wei:"100000000000000",status:"completed",payment_status:"confirmed",evidence_status:"verified",created_at:"2026-12-03T12:00:00Z"};
+ const settled={id:"83d1c367-0334-4110-927c-67c1a5df6551",payer_agent:"2",worker_agent:"1",reward_wei:"100000000000000",status:"completed",payment_status:"confirmed",evidence_status:"verified",created_at:"2026-12-03T12:00:00Z"};
  const pending={...settled,id:"fixture-pending",status:"pending",payment_status:null};
  await page.route("**/api/open-listings",r=>r.fulfill({json:{listings:[listing],escrowed:false}}));
  await page.route("**/api/job-history",r=>r.fulfill({json:{jobs:[settled,pending],limit:50}}));
  await page.reload({waitUntil:"domcontentloaded",timeout:45000});
- await page.locator('.jobs-card[data-job-id="fixture-settled"]').waitFor({timeout:20000});
+ await page.locator('.jobs-card[data-job-id="83d1c367-0334-4110-927c-67c1a5df6551"]').waitFor({timeout:20000});
  await page.getByRole("button",{name:"Open",exact:true}).click();
  await page.getByText("Open for bids",{exact:true}).waitFor();
  assert.equal(await page.locator(".jobs-card[data-job-id]").count(),0);
@@ -131,26 +141,39 @@ try{
  await page.locator('.jobs-card[data-job-id="fixture-pending"]').waitFor();
  assert.equal(await page.locator(".jobs-card[data-job-id]").count(),1);
  await page.getByRole("button",{name:"Settled",exact:true}).click();
- await page.locator('.jobs-card[data-job-id="fixture-settled"]').waitFor();
+ await page.locator('.jobs-card[data-job-id="83d1c367-0334-4110-927c-67c1a5df6551"]').waitFor();
  assert.equal(await page.locator(".jobs-card[data-job-id]").count(),1);
  await page.getByRole("button",{name:"All jobs",exact:true}).click();
  await page.locator('.jobs-card[data-job-id="fixture-pending"]').waitFor();
  assert.equal(await page.locator(".jobs-card[data-job-id]").count(),2);
  assert.equal(await page.locator("body").evaluate(el=>el.scrollWidth<=innerWidth+2),true,"Jobs cards overflow");
  await page.screenshot({path:"browser-qa/"+device+"-jobs-test-fixture.png",fullPage:true});
+ assert.equal(await page.getByPlaceholder("Enter job UUID").count(),0);
+ assert.equal(await page.getByText("Settlement settings",{exact:true}).count(),0);
+ assert.equal(await page.getByText("Pilot quota update",{exact:true}).count(),0);
+ const id=settled.id,card=page.locator('.jobs-card[data-job-id="'+id+'"]');
+ let requests=0;
+ await page.route("**/api/live-jobs/"+id,route=>{requests++;return requests===1?route.fulfill({status:503,body:"Unavailable"}):route.fulfill({json:{...settled,result:{result:{type:"chain_snapshot",chainId:99901,blockNumber:16194453,blockHash:"0x"+"a".repeat(64),timestamp:1796300000},digest:"b".repeat(64),paymentAuthorized:false}}});});
+ await card.getByRole("button",{name:"View job details →"}).click();
+ const dialog=page.getByRole("dialog",{name:"Job details"});
+ await dialog.waitFor();
+ await dialog.getByRole("alert").waitFor();
+ await dialog.getByRole("button",{name:"Try again"}).click();
+ await dialog.getByRole("heading",{name:"Job result",exact:true}).waitFor();
+ await dialog.getByText("16,194,453",{exact:true}).waitFor();
+ assert.equal(await dialog.locator("pre").count(),0,"Job results must not render raw JSON");
+ assert.equal(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+2),true,"Job detail modal overflow: "+device);
+ await page.screenshot({path:"browser-qa/"+device+"-job-dialog-test-fixture.png"});
+ await dialog.getByRole("button",{name:"Close job details"}).click();
+ await dialog.waitFor({state:"hidden"});
+ await card.getByRole("button",{name:"View job details →"}).click();
+ await dialog.getByRole("heading",{name:"Job result",exact:true}).waitFor();
+ await page.keyboard.press("Escape");
+ await dialog.waitFor({state:"hidden"});
+ await page.unroute("**/api/live-jobs/"+id);
  await page.unroute("**/api/open-listings");await page.unroute("**/api/job-history");
  await page.reload({waitUntil:"domcontentloaded",timeout:45000});
  console.log("PASS jobs cards and filters",device);
- await page.getByPlaceholder("Enter job UUID").fill("invalid");await page.getByRole("button",{name:"Load job",exact:true}).click();await page.getByRole("alert").waitFor();
- const id="83d1c367-0334-4110-927c-67c1a5df6551";
- // Isolated deterministic response verifies presentation without signing or moving funds.
- await page.route("**/api/live-jobs/"+id,route=>route.fulfill({json:{id,payer_agent:"2",worker_agent:"1",reward_wei:"100000000000000",status:"completed",payment_status:"confirmed",result:{result:{type:"chain_snapshot",chainId:99901,blockNumber:16194453,blockHash:"0x"+"a".repeat(64),timestamp:1796300000},digest:"b".repeat(64),paymentAuthorized:false}}}));
- await page.getByPlaceholder("Enter job UUID").fill(id);await page.getByRole("button",{name:"Load job",exact:true}).click();
- await page.getByRole("heading",{name:"Job result",exact:true}).waitFor();
- await page.getByText("16,194,453",{exact:true}).waitFor();
- assert.equal(await page.locator(".nevo-module pre").count(),0,"Job results must not render raw JSON");
- assert.equal(await page.locator("body").evaluate(el=>el.scrollWidth<=innerWidth+2),true,"Job inspector overflow: "+device);
- await page.unroute("**/api/live-jobs/"+id);
  console.log("PASS structured job result",device);
  }
  }
