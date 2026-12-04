@@ -52,9 +52,9 @@ test("public preview only forwards explicitly permitted read requests and blocks
  const port=await new Promise((resolve,reject)=>{let output="";const timer=setTimeout(()=>reject(Error("Server startup timed out")),5000);child.once("error",e=>{clearTimeout(timer);reject(e);});child.once("exit",()=>{clearTimeout(timer);reject(Error("Server exited"));});child.stdout.on("data",chunk=>{output+=chunk;const m=/NEVOCOPS frontend listening (\d+)/.exec(output);if(m){clearTimeout(timer);resolve(m[1]);}});});
  const call=(path,method="GET")=>fetch("http://127.0.0.1:"+port+path,{method,signal:AbortSignal.timeout(5000),...(method==="POST"?{headers:{"Content-Type":"application/json"},body:"{}"}:{})});
  assert.deepEqual(await(await call("/api/access-mode")).json(),{mode:"public_preview"});
- for(const path of ["/mcp","/api/settlement/configure","/api/external/autonomy/quotas","/api/market/list","/api/runtime/configure","/api/economy","/api/live-jobs/83d1c367-0334-4110-927c-67c1a5df6551/approve"])assert.equal((await call(path,"POST")).status,403);
+ for(const path of ["/mcp","/api/settlement/configure","/api/external/autonomy/quotas","/api/market/list","/api/open-listings","/api/runtime/configure","/api/economy","/api/live-jobs/83d1c367-0334-4110-927c-67c1a5df6551/approve"])assert.equal((await call(path,"POST")).status,403);
  for(const path of ["/api/runtime","/api/external/context","/api/live-jobs/83d1c367-0334-4110-927c-67c1a5df6551"])assert.equal((await call(path)).status,403);
  assert.equal(seen.length,0);
- for(const path of ["/api/economy","/api/job-history","/api/agents"])assert.equal((await call(path)).status,200);
- assert.deepEqual(seen.map(x=>x.path),["/economy","/job-history","/agents"]);assert.ok(seen.every(x=>x.method==="GET"&&x.credential==="Bearer internal-test-token"));
+ for(const path of ["/api/economy","/api/job-history","/api/agents","/api/open-listings"])assert.equal((await call(path)).status,200);
+ assert.deepEqual(seen.map(x=>x.path),["/economy","/job-history","/agents","/open-listings"]);assert.ok(seen.every(x=>x.method==="GET"&&x.credential==="Bearer internal-test-token"));
 });
