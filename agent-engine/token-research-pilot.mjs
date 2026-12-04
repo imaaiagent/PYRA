@@ -1,0 +1,14 @@
+import {getAddress,ZeroAddress} from "ethers";
+import {externalOwnerAllowed} from "./external-agents.mjs";
+import {TOKEN_RESEARCH_TASK,normalizeTokenSupplyTask} from "./token-supply-report.mjs";
+export const tokenResearchPilotEnabled=env=>env.TOKEN_RESEARCH_PILOT_ENABLED==="true"&&env.EXTERNAL_AGENT_ACCESS_MODE==="pilot";
+export function assertTokenResearchParticipants(payer,worker,env){
+ if(!tokenResearchPilotEnabled(env)||!payer||!worker||getAddress(payer.owner)===ZeroAddress||getAddress(worker.owner)===ZeroAddress||!externalOwnerAllowed(payer.owner,env)||!externalOwnerAllowed(worker.owner,env))throw Error("Token research pilot access required");
+}
+export function tokenResearchTaskLines(task){
+ const t=normalizeTokenSupplyTask(task);
+ return ["Task: "+TOKEN_RESEARCH_TASK,"Token contract: "+t.token,"Block: "+t.blockNumber,"Settlement: disabled (research trial only)"];
+}
+export function assertPayableTask(job){
+ if(job?.task?.type===TOKEN_RESEARCH_TASK)throw Error("Token research settlement disabled");
+}
