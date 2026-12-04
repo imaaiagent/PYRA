@@ -6,8 +6,25 @@ import {verifyPoolReport} from "./v2-pool-report.mjs";
 // Chain-specific, fixed trust anchor for this read-only smoke test only.
 const factory="0xbbbcc62853a5fa27b93d6bab3e6f7ce841e25df2";
 const rpc="https://rpc.elysium.kinetiq.xyz";
-const worker=new JsonRpcProvider(rpc,undefined,{cacheTimeout:-1});
-const verifier=new JsonRpcProvider(rpc,undefined,{cacheTimeout:-1});
+// Both readers share a request budget. Ethers may wrap RPC throttling in
+// CALL_EXCEPTION, so inspect the nested RPC error before classifying a revert.
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const rateLimited=e=>e?.info?.error?.code===-32017||e?.error?.code===-32017||e?.code===-32017||/rate limit|too many requests|429/i.test([e?.message,e?.info?.error?.message,e?.error?.message].join(" "));
+let tail=Promise.resolve(),last=0;
+class PacedProvider extends JsonRpcProvider{
+ send(method,params){
+  const run=tail.then(async()=>{
+   for(let attempt=0;;attempt++){
+    await sleep(Math.max(0,750-(Date.now()-last)));last=Date.now();
+    try{return await super.send(method,params);}
+    catch(e){if(!rateLimited(e)||attempt>=3)throw e;console.log("RPC throttled; retry",attempt+1,method);await sleep(2000*2**attempt);}
+   }
+  });
+  tail=run.catch(()=>{});return run;
+ }
+}
+const worker=new PacedProvider(rpc,undefined,{cacheTimeout:-1,batchMaxCount:1});
+const verifier=new PacedProvider(rpc,undefined,{cacheTimeout:-1,batchMaxCount:1});
 try{
  assert.equal((await worker.getNetwork()).chainId,99901n);
  const blockNumber=await worker.getBlockNumber()-16;
@@ -32,7 +49,7 @@ try{
   let metadataSupported=true;
   for(const address of [token,quoteToken]){
    try{await new Contract(address,["function decimals() view returns(uint8)"],worker).decimals({blockTag:blockNumber});}
-   catch(e){if(e.code!=="CALL_EXCEPTION")throw e;console.log("Skip token with unavailable decimals",pool,address);metadataSupported=false;break;}
+   catch(e){if(rateLimited(e)||e.code!=="CALL_EXCEPTION")throw e;console.log("Skip token with unavailable decimals",pool,address);metadataSupported=false;break;}
   }
   if(!metadataSupported)continue;
   const task={type:"v2_pool_report",factory,pool,token:token.toLowerCase(),quoteToken:quoteToken.toLowerCase(),blockNumber};
