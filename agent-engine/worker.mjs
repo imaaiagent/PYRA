@@ -1,5 +1,7 @@
+import {executeWalletBalanceReport,WALLET_BALANCE_TASK} from "./wallet-balance-report.mjs";
 import { createHash } from "node:crypto";
 export async function executeJob(task, provider) {
+ if(task?.type===WALLET_BALANCE_TASK)return executeWalletBalanceReport(task,provider);
  if (!task || task.type !== "chain_snapshot") throw new Error("Unsupported task");
  const network = await provider.getNetwork();
  if (network.chainId !== 99901n) throw new Error("Wrong chain");
