@@ -18,7 +18,9 @@ async function blockAt(p,n){
 async function read(p,t,method){
  const response=await p.send("eth_call",[{to:t.token,data:ABI.encodeFunctionData(method)},toQuantity(t.blockNumber)]);
  if(typeof response!=="string"||response.length>8194||!/^0x(?:[0-9a-f]{2})+$/i.test(response))throw Error("Invalid token response: "+method);
- const decoded=ABI.decodeFunctionResult(method,response)[0];
+ let decoded;
+ try{decoded=ABI.decodeFunctionResult(method,response)[0];}
+ catch{throw Error("Noncanonical token response: "+method);}
  // Reject extra or noncanonical data rather than interpreting ambiguous results.
  if(ABI.encodeFunctionResult(method,[decoded]).toLowerCase()!==response.toLowerCase())throw Error("Noncanonical token response: "+method);
  return decoded;
