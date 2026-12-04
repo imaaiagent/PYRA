@@ -1,3 +1,4 @@
+import {AnalysisText} from "./ProductUI.jsx";
 import React,{useEffect,useState} from "react";
 import {BrowserProvider,parseEther,formatEther,sha256,toUtf8Bytes} from "ethers";
 const initial={agentId:"",name:"",profile:"observer",capitalReserve:"0.001",gasReserve:"0.001",maxGas:"0.0002",minProfit:"0.0001",computeEstimate:"0",enabled:true};
@@ -20,7 +21,7 @@ function AIAnalysis({inference}){
  const cost=v=>typeof v==="string"&&/^\d+$/.test(v)?fmt(v):"Unavailable";
  return <section className="nevo-panel" aria-label="AI analysis">
   <div className="nevo-kicker">AI BRAIN / {settled?"SETTLED":uncertain?"RECONCILIATION REQUIRED":"NOT AUTHORIZED"}</div>
-  {settled?<><h3>Model analysis</h3><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{inference.analysis||"No analysis text returned."}</p><p>Model: {inference.model||"Unavailable"}</p><div className="nevo-metrics">{[["Input tokens",inference.inputTokens],["Output tokens",inference.outputTokens],["Reserved ceiling",cost(inference.maxCostWei)],["Settled tariff",cost(inference.chargedWei)]].map(([label,value])=><article key={label}><small>{label}</small><strong>{value??"Unavailable"}</strong></article>)}</div><small>Configured token tariff · Provider invoice not verified</small></>:uncertain?<><p>Provider outcome or settlement is uncertain. Reserved credit remains held pending reconciliation.</p><p>Reserved ceiling: {cost(inference.maxCostWei)}</p></>:<p>Inference not run: {String(inference.reason||"not authorized").replaceAll("_"," ")}.</p>}
+  {settled?<><h3>Model analysis</h3><AnalysisText value={inference.analysis}/><p>Model: {inference.model||"Unavailable"}</p><div className="nevo-metrics">{[["Input tokens",inference.inputTokens],["Output tokens",inference.outputTokens],["Reserved ceiling",cost(inference.maxCostWei)],["Settled tariff",cost(inference.chargedWei)]].map(([label,value])=><article key={label}><small>{label}</small><strong>{value??"Unavailable"}</strong></article>)}</div><small>Configured token tariff · Provider invoice not verified</small></>:uncertain?<><p>Provider outcome or settlement is uncertain. Reserved credit remains held pending reconciliation.</p><p>Reserved ceiling: {cost(inference.maxCostWei)}</p></>:<p>Inference not run: {String(inference.reason||"not authorized").replaceAll("_"," ")}.</p>}
   {inference.requestId&&<p>Request: <code>{inference.requestId}</code></p>}
   <small>Advisory analysis only · No transaction execution authorized</small>
  </section>;
