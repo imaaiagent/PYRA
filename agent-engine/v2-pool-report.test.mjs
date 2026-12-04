@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import {Interface} from "ethers";
 import {executePoolReport,verifyPoolReport,normalizePoolTask} from "./v2-pool-report.mjs";
 import {executeJob} from "./worker.mjs";
+import {assertPayableTask} from "./token-research-pilot.mjs";
+import {creationMessage} from "./signed-jobs.mjs";
 const a=c=>"0x"+c.repeat(40);
 const task={type:"v2_pool_report",factory:a("1"),pool:a("2"),token:a("3"),quoteToken:a("4"),blockNumber:100};
 const options={trustedFactories:[task.factory]};
@@ -61,4 +63,9 @@ test("tampered evidence and payment flag rejected",async()=>{
  await assert.rejects(verifyPoolReport(task,{...out,result:{...out.result,priceNumerator:"1"}},fixture(),options),/evidence mismatch/);
  await assert.rejects(verifyPoolReport(task,{...out,paymentAuthorized:true},fixture(),options),/Invalid pool report envelope/);
  await assert.rejects(verifyPoolReport(task,out,fixture({mismatch:true}),options),/evidence mismatch/);
+});
+
+test("pool research is neither admitted as a signed job nor eligible for payment",()=>{
+ assert.throws(()=>assertPayableTask({task}),/Pool research settlement disabled/);
+ assert.throws(()=>creationMessage({id:"12345678-1234-4123-8123-123456789abc",payer:"1",worker:"2",rewardWei:"10",expiresAt:1200,task}),/Invalid job/);
 });
