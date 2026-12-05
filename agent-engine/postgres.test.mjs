@@ -55,3 +55,49 @@ test("PostgreSQL evidence projection distinguishes unchecked, native, external a
   }finally{await c.query("ROLLBACK");c.release();}
  }finally{await pool.end();}
 });
+
+test("PostgreSQL reputation counts recorded evidence and settlements separately",{skip:!process.env.TEST_DATABASE_URL},async()=>{
+ const {rankingSql,rankingFields}=await import("./agent-profiles.mjs");
+ const {publishNativeResult}=await import("./job-evidence.mjs");
+ const {executeRegisteredTask}=await import("./capability-registry.mjs");
+ const pool=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
+ try{
+  await pool.query(await readFile(new URL("./jobs.sql",import.meta.url),"utf8"));
+  const c=await pool.connect();
+  try{
+   await c.query("BEGIN");
+   const worker="987654321",payer="987654322",task={type:"chain_snapshot"};
+   const block={number:100,hash:"0x"+"a".repeat(64),timestamp:1700000000};
+   const provider={getNetwork:async()=>({chainId:99901n}),getBlock:async()=>block};
+   const out=await executeRegisteredTask(task,provider);
+   let nonce=0;
+   async function job({native=false,external=false,settled=false,cancelled=false,tampered=false}={}){
+    const id=randomUUID();
+    await c.query("INSERT INTO nevo_engine.jobs(id,payer_agent,worker_agent,reward_wei,task) VALUES($1,$2,$3,100,$4::jsonb)",[id,payer,worker,JSON.stringify(task)]);
+    if(native)await publishNativeResult(c,{id,task},out,provider);
+    else if(external){
+     await c.query("INSERT INTO nevo_engine.external_job_proposals(job_id,worker_agent,owner,result_text,result_digest) VALUES($1,$2,$3,$4,$5)",[id,worker,"0x"+"1".repeat(40),JSON.stringify(out.result),out.digest]);
+     await c.query("INSERT INTO nevo_engine.external_evidence_checks(job_id,result_digest,evidence) VALUES($1,$2,$3::jsonb)",[id,out.digest,JSON.stringify({state:"evidence_verified",resultDigest:out.digest,paymentAuthorized:false})]);
+    }
+    if(settled||tampered)await c.query("UPDATE nevo_engine.jobs SET result=$2::jsonb WHERE id=$1",[id,JSON.stringify(tampered?{...out,digest:"b".repeat(64)}:out)]);
+    if(cancelled)await c.query("UPDATE nevo_engine.jobs SET status='cancelled' WHERE id=$1",[id]);
+    if(settled){
+     await c.query("UPDATE nevo_engine.jobs SET status='completed' WHERE id=$1",[id]);
+     await c.query("INSERT INTO nevo_engine.payment_intents(job_id,chain_id,operator_address,nonce,tx_hash,signed_transaction,status) VALUES($1,99901,$2,$3,$4,'fixture','confirmed')",[id,"0x"+"9".repeat(40),nonce++,randomUUID()]);
+    }
+   }
+   await job({native:true,settled:true});
+   await job({native:true});
+   await job({native:true,settled:true,tampered:true});
+   await job({native:true,cancelled:true});
+   await job({external:true});
+   await job({settled:true});
+   const {rows:[row]}=await c.query(rankingSql,[worker,worker]);
+   const metrics=rankingFields(row);
+   assert.equal(metrics.settledJobs,"3");assert.equal(metrics.earnedWei,"300");
+   assert.equal(metrics.reputationScore,"1");assert.equal(metrics.researchCount,"3");
+   assert.deepEqual(metrics.capabilityStats.chain_snapshot,{verifiedJobs:"3",settledJobs:"3",reputationPoints:"1",earnedWei:"300"});
+   assert.equal(metrics.winRateBps,null);
+  }finally{await c.query("ROLLBACK");c.release();}
+ }finally{await pool.end();}
+});
