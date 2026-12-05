@@ -1,3 +1,4 @@
+import {assertExternalResultBinding} from "./settlement-evidence.mjs";
 import {getAddress,verifyMessage,Contract,ZeroAddress} from "ethers";
 import {settlementPolicyMessage,validateSettlementCandidate} from "./settlement-policy.mjs";
 import {verifyExternalSnapshot} from "./external-job-verification.mjs";
@@ -28,6 +29,7 @@ export async function revalidateSettlement({client,provider,job,operator,env=pro
  const {rows:[market]}=await client.query("SELECT EXISTS(SELECT 1 FROM nevo_engine.open_listings l JOIN nevo_engine.market_bids b ON b.listing_id=l.id AND b.worker_agent=$2 AND b.ask_wei=$3 WHERE l.matched_job=$1 AND l.status='matched' AND l.payer_agent=$4 AND l.reward_wei>=$3) AS matched",[job.id,job.worker_agent,job.reward_wei,job.payer_agent]);
  const {rows:[proposal]}=await client.query("SELECT * FROM nevo_engine.external_job_proposals WHERE job_id=$1 FOR UPDATE",[job.id]);
  const pendingJob={...job,status:"pending",marketplaceMatched:market?.matched===true};
+ assertExternalResultBinding(job,proposal);
  const evidence=await verifyExternalSnapshot({provider,proposal,job:pendingJob});
  const {rows:[usage]}=await client.query("SELECT COALESCE(sum(reward_wei) FILTER (WHERE usage_day=(now() AT TIME ZONE 'UTC')::date),0)::text AS \"dailyWei\",COALESCE(sum(reward_wei) FILTER (WHERE policy_nonce=$2),0)::text AS \"totalWei\" FROM nevo_engine.settlement_reservations WHERE payer_agent=$1 AND job_id<>$3",[job.payer_agent,s.nonce,job.id]);
  const gas=await contract.pay.estimateGas(job.payer_agent,job.worker_agent,job.reward_wei,{from:operator});
