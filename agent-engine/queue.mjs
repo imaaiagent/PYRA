@@ -1,3 +1,4 @@
+import {assertVolumeParticipants,volumeTaskLines} from "./volume-research-pilot.mjs";
 import {assertPoolResearchParticipants} from "./pool-research-pilot.mjs";
 import {PacedProvider} from "./smoke-paced-rpc.mjs";
 import {assertSecurityParticipants} from "./security-research-pilot.mjs";
@@ -39,9 +40,9 @@ async function runOne(type="chain_snapshot"){
   if(type==="wallet_balance_report"){const [payer,worker]=await Promise.all([vault.agents(job.payer_agent),vault.agents(job.worker_agent)]);assertPilotParticipants(payer,worker,process.env);}
   if(type==="token_supply_report"){const [payer,worker]=await Promise.all([vault.agents(job.payer_agent),vault.agents(job.worker_agent)]);assertTokenResearchParticipants(payer,worker,process.env);}
   if(type==="contract_security_report"){const [payer,worker]=await Promise.all([vault.agents(job.payer_agent),vault.agents(job.worker_agent)]);assertSecurityParticipants(payer,worker,process.env);}
-  if(type==="v4_token_launch_report"){
+  if(type==="v4_token_launch_report"||type==="v4_swap_volume_report"){
    const [payer,worker]=await Promise.all([vault.agents(job.payer_agent),vault.agents(job.worker_agent)]);
-   assertPoolResearchParticipants(payer,worker,process.env);
+   if(type==="v4_swap_volume_report"){assertVolumeParticipants(payer,worker,process.env);volumeTaskLines(job.task);}else assertPoolResearchParticipants(payer,worker,process.env);
    const paced=new PacedProvider("https://rpc.elysium.kinetiq.xyz",undefined,{cacheTimeout:-1,batchMaxCount:1});
    try{const output=await executeJob(job.task,paced);await publishNativeResult(client,job,output,paced);}finally{paced.destroy();}
   }else{
