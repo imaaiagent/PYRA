@@ -1,3 +1,5 @@
+import {HOLDER_SAMPLE_TASK} from "./token-holder-sample.mjs";
+import {assertHolderParticipants,holderTaskLines} from "./holder-research-pilot.mjs";
 import {V4_VOLUME_TASK} from "./v4-swap-volume.mjs";
 import {assertVolumeParticipants,volumeTaskLines} from "./volume-research-pilot.mjs";
 import {V4_TOKEN_TASK} from "./v4-token-resolver.mjs";
@@ -15,8 +17,8 @@ export function creationMessage(body){
  const {id,payer,worker,rewardWei,expiresAt}=body;
  if(typeof id!=="string"||! /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id))throw Error("Invalid job ID");
  uint(payer);uint(worker);uint(rewardWei);
- if(payer===worker||!Number.isSafeInteger(expiresAt)||!["chain_snapshot",WALLET_BALANCE_TASK,TOKEN_RESEARCH_TASK,SECURITY_TASK,V4_TOKEN_TASK,V4_VOLUME_TASK].includes(body.task?.type))throw Error("Invalid job");
- return ["NEVOCOPS assigned job creation (not payment approval)","Chain: 99901","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Job: "+id,"Payer: "+payer,"Worker: "+worker,"Reward wei: "+rewardWei,...(body.task.type===WALLET_BALANCE_TASK?walletReportTaskLines(body.task):body.task.type===TOKEN_RESEARCH_TASK?tokenResearchTaskLines(body.task):body.task.type===SECURITY_TASK?securityTaskLines(body.task):body.task.type===V4_TOKEN_TASK?poolResearchTaskLines(body.task):body.task.type===V4_VOLUME_TASK?volumeTaskLines(body.task):["Task: chain_snapshot"]),"Expires unix seconds: "+expiresAt].join("\n");
+ if(payer===worker||!Number.isSafeInteger(expiresAt)||!["chain_snapshot",WALLET_BALANCE_TASK,TOKEN_RESEARCH_TASK,SECURITY_TASK,V4_TOKEN_TASK,V4_VOLUME_TASK,HOLDER_SAMPLE_TASK].includes(body.task?.type))throw Error("Invalid job");
+ return ["NEVOCOPS assigned job creation (not payment approval)","Chain: 99901","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Job: "+id,"Payer: "+payer,"Worker: "+worker,"Reward wei: "+rewardWei,...(body.task.type===WALLET_BALANCE_TASK?walletReportTaskLines(body.task):body.task.type===TOKEN_RESEARCH_TASK?tokenResearchTaskLines(body.task):body.task.type===SECURITY_TASK?securityTaskLines(body.task):body.task.type===V4_TOKEN_TASK?poolResearchTaskLines(body.task):body.task.type===V4_VOLUME_TASK?volumeTaskLines(body.task):body.task.type===HOLDER_SAMPLE_TASK?holderTaskLines(body.task):["Task: chain_snapshot"]),"Expires unix seconds: "+expiresAt].join("\n");
 }
 export async function createSignedJob(pool,vault,provider,body,now=Math.floor(Date.now()/1000),env=process.env){
  const message=creationMessage(body);
@@ -58,6 +60,12 @@ export async function createSignedJob(pool,vault,provider,body,now=Math.floor(Da
   if(!Number.isSafeInteger(block.number)||block.number-task.pool.blockNumber+1<12)throw Error("Volume report requires confirmed blocks");
   const {rows:[connection]}=await pool.query("SELECT EXISTS(SELECT 1 FROM nevo_engine.external_agent_connections WHERE agent_id=$1) AS connected",[body.worker]);
   if(connection?.connected!==false)throw Error("Volume research requires a native worker");
+ }
+ if(task.type===HOLDER_SAMPLE_TASK){
+  assertHolderParticipants(payer,worker,env);holderTaskLines(task);
+  if(!Number.isSafeInteger(block.number)||block.number-task.blockNumber+1<12||block.number-task.blockNumber>5000)throw Error("Holder report requires a recent confirmed block");
+  const {rows:[connection]}=await pool.query("SELECT EXISTS(SELECT 1 FROM nevo_engine.external_agent_connections WHERE agent_id=$1) AS connected",[body.worker]);
+  if(connection?.connected!==false)throw Error("Holder research requires a native worker");
  }
  const {rowCount}=await pool.query("INSERT INTO nevo_engine.jobs(id,payer_agent,worker_agent,reward_wei,task) VALUES($1,$2,$3,$4,$5) ON CONFLICT(id) DO NOTHING",[body.id,body.payer,body.worker,body.rewardWei,JSON.stringify(task)]);
  if(rowCount!==1)throw Error("Job ID already used");
