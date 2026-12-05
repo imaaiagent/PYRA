@@ -1,3 +1,4 @@
+import {volumeAssignment} from "./src/volume-assignment.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {buildJobReport,hasJobResult,hasVerifiedResult,poolSpot} from "./src/job-report.js";
@@ -25,3 +26,16 @@ test("wallet balance report uses signed net change and HYPE amounts",()=>{
 test("security observations export exact proxy evidence without claiming an audit or payment",()=>{const r=buildJobReport({...job,task_type:"contract_security_report",result:{digest,result:{type:"contract_security_report",contract:"0x"+"a".repeat(40),blockNumber:100,runtimeCodeBytes:45,minimalProxyTarget:{address:"0x"+"c".repeat(40),hasCode:true},signals:["exact_erc1167_runtime_pattern"],owner:{status:"reverted"},paused:{status:"value_observed",value:false}}}});assert.match(r.text,/Runtime bytecode \(bytes\): 45/);assert.match(r.text,/exact_erc1167_runtime_pattern/);assert.match(r.text,/Paused getter: false/);assert.match(r.text,/Not a security audit/);assert.match(r.text,/Payment status: Not payable/);});
 
 test("pool report preserves exact ratio, labels liquidity and refuses false payment claims",()=>{const pool={priceStatus:"available",priceNumerator:"1",priceDenominator:"3",activeLiquidityRaw:"123",quoteToken:"0x"+"1".repeat(40),poolId:"0x"+"2".repeat(64)};assert.equal(poolSpot(pool),"0.333333333333");assert.equal(poolSpot({...pool,priceDenominator:"0"}),"Unavailable");assert.equal(poolSpot({...pool,priceStatus:"no_active_liquidity"}),"Unavailable");assert.equal(poolSpot({...pool,priceDenominator:"10000000000000"}),"<0.000000000001");const r=buildJobReport({...job,task_type:"v4_token_launch_report",result:{digest,result:{type:"v4_token_launch_report",reports:[{report:{result:pool,digest}}],status:"launch_window_pools_found"}}});assert.ok(r.text.includes("0.333333333333"));assert.ok(r.text.includes("exact numerator: 1"));assert.ok(r.text.includes("active liquidity (raw, not TVL): 123"));assert.ok(r.text.includes("Payment status: Not payable"));assert.ok(r.text.includes("not an executable quote or USD price"));});
+
+test("volume assignment builds deterministic pool key and enforces pilot interval",()=>{
+ const a=c=>"0x"+c.repeat(40),fields={token:a("2"),currency0:a("0"),currency1:a("2"),fee:"8388608",tickSpacing:"200",hooks:a("3"),fromBlock:"100",toBlock:"120"};
+ const {task,lines}=volumeAssignment(fields);
+ assert.equal(task.pool.token,a("2"));assert.equal(task.pool.blockNumber,120);assert.equal(task.fromBlock,100);assert.match(task.pool.poolId,/^0x[0-9a-f]{64}$/);assert.ok(lines.includes("Pool ID: "+task.pool.poolId));
+ assert.throws(()=>volumeAssignment({...fields,toBlock:"350"}),/maximum 250 blocks/);
+ assert.throws(()=>volumeAssignment({...fields,fee:"1000001"}),/Invalid pool key/);
+ assert.throws(()=>volumeAssignment({...fields,tickSpacing:""}),/integer/);
+});
+test("volume report distinguishes swap counts, exact units and coverage",()=>{
+ const r=buildJobReport({...job,task_type:"v4_swap_volume_report",result:{digest,result:{type:"v4_swap_volume_report",pool:{token:"0x"+"a".repeat(40),blockNumber:120},fromBlock:100,swapCount:3,buySwaps:1,sellSwaps:1,unclassifiedSwaps:1,uniqueTransactions:2,tokenVolumeRaw:"500",tokenDecimals:2,quoteVolumeRaw:"25",quoteDecimals:1,buyQuoteVolumeRaw:"10",sellQuoteVolumeRaw:"15"}}});
+ assert.match(r.text,/Total swaps: 3/);assert.match(r.text,/Unique transactions: 2/);assert.match(r.text,/Token volume: 5\.0/);assert.match(r.text,/Quote volume: 2\.5/);assert.match(r.text,/Payment status: Not payable/);assert.ok(r.text.includes("Not USD volume"));
+});
