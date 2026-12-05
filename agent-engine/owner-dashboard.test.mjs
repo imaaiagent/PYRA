@@ -13,7 +13,7 @@ test("owner directory pages scan registered IDs and return only on-chain owned r
 test("owner detail rejects other wallets before database access and scopes all queries",async()=>{
  const denied={query:async()=>{throw Error("Cross-owner query must not run");}};assert.equal(await ownerDetail(denied,provider,vault,a,"2"),null);
  const seen=[],pool={query:async(sql,params)=>{seen.push({sql,params});return {rows:sql.includes(" AS earned_wei")?[{earned_wei:"5",spent_wei:"0",settled_jobs:"1"}]:[]};}};
- const d=await ownerDetail(pool,provider,vault,a,"1");assert.equal(d.owner,a);assert.equal(d.agent.id,"1");assert.equal(d.account.earned_wei,"5");assert.equal(seen.length,4);assert.ok(seen.every(x=>x.params[0]==="1"));assert.deepEqual(seen[0].params,["1",a]);
+ const d=await ownerDetail(pool,provider,vault,a,"1");assert.equal(d.owner,a);assert.equal(d.agent.id,"1");assert.equal(d.account.earned_wei,"5");assert.equal(seen.length,6);assert.deepEqual(seen[4].params,["1","1"]);assert.deepEqual(seen[5].params,["1",a]);assert.ok(seen.every(x=>x.params[0]==="1"));assert.deepEqual(seen[0].params,["1",a]);
 });
 test("owner scope fails closed on wrong network or changed canonical block",async()=>{
  await assert.rejects(ownerDirectory({}, {...provider,getNetwork:async()=>({chainId:1n})},vault,a),/Wrong network/);
