@@ -2,10 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {rankingFields,agentDirectory,rankingSql} from "./agent-profiles.mjs";
 test("ranking metrics preserve missing samples, exact wei and evidence counts",()=>{
- assert.deepEqual(rankingFields(),{settledJobs:"0",earnedWei:"0",winRateBps:null,decidedBids:"0",wonBids:"0",reputationScore:"0",researchCount:"0",risingWei:null});
+ assert.deepEqual(rankingFields(),{settledJobs:"0",earnedWei:"0",winRateBps:null,decidedBids:"0",wonBids:"0",reputationScore:"0",researchCount:"0",capabilityStats:{},risingWei:null});
  assert.equal(rankingFields({decided_bids:"2",won_bids:"2"}).winRateBps,null);
  const row={decided_bids:"3",won_bids:"2",reputation:"1",verified_research:"3",recent_sample:"4",rising_wei:"-10000000000000000001"};
- assert.deepEqual(rankingFields(row),{settledJobs:"0",earnedWei:"0",winRateBps:"6666",decidedBids:"3",wonBids:"2",reputationScore:"1",researchCount:"3",risingWei:"-10000000000000000001"});
+ assert.deepEqual(rankingFields(row),{settledJobs:"0",earnedWei:"0",winRateBps:"6666",decidedBids:"3",wonBids:"2",reputationScore:"1",researchCount:"3",capabilityStats:{},risingWei:"-10000000000000000001"});
  assert.equal(rankingFields({decided_bids:"3",won_bids:"0"}).winRateBps,"0");
 });
 test("directory bounds aggregate query to registered agent window and preserves canonical block",async()=>{
