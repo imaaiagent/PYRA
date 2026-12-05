@@ -1,5 +1,6 @@
+import {publishNativeResult} from "./job-evidence.mjs";
 import {runSelfResearchOnce} from "./self-research.mjs";
-import {nativeQueueTypes,isNativeQueueEnabled,verifyRegisteredTask} from "./capability-registry.mjs";
+import {nativeQueueTypes,isNativeQueueEnabled} from "./capability-registry.mjs";
 import {assertTokenResearchParticipants} from "./token-research-pilot.mjs";
 import {assertPilotParticipants} from "./wallet-report-pilot.mjs";
 import {runSettlementApprovals} from "./settlement-approval.mjs";
@@ -35,8 +36,7 @@ async function runOne(type="chain_snapshot"){
   if(type==="wallet_balance_report"){const [payer,worker]=await Promise.all([vault.agents(job.payer_agent),vault.agents(job.worker_agent)]);assertPilotParticipants(payer,worker,process.env);}
   if(type==="token_supply_report"){const [payer,worker]=await Promise.all([vault.agents(job.payer_agent),vault.agents(job.worker_agent)]);assertTokenResearchParticipants(payer,worker,process.env);}
   const output=await executeJob(job.task,rpc);
-  if(type!=="chain_snapshot")await verifyRegisteredTask(job.task,output,rpc);
-  await client.query("UPDATE nevo_engine.jobs SET result=$1::jsonb WHERE id=$2 AND status='pending'",[JSON.stringify(output),job.id]);
+  await publishNativeResult(client,job,output,rpc);
   await client.query("COMMIT");
   return true;
  }catch(e){await client.query("ROLLBACK").catch(()=>{});throw e;}finally{client.release();}
