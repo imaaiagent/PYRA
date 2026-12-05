@@ -1,6 +1,6 @@
 // Shared presentation of recorded job states. No state grants payment permission.
 export const jobType=j=>j?.task_type??j?.task?.type??null;
-export const isResearchTrial=j=>["token_supply_report","contract_security_report","v4_token_launch_report","v4_swap_volume_report","token_holder_sample_report","market_intelligence_report"].includes(jobType(j));
+export const isResearchTrial=j=>["token_supply_report","contract_security_report","v4_token_launch_report","v4_swap_volume_report","token_holder_sample_report","market_intelligence_report","v4_pool_forecast_report"].includes(jobType(j));
 export const isSettled=j=>j?.status==="completed"&&j?.payment_status==="confirmed";
 export const jobUuid=id=>typeof id==="string"&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id);
 export const jobLink=id=>jobUuid(id)?"#jobactivity/"+id:"#jobactivity";

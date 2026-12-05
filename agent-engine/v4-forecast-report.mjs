@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from "node:util";
 import {createHash} from "node:crypto";
 import {normalizeV4Task,readV4State} from "./v4-pool-report.mjs";
 export const FORECAST_TASK="v4_pool_forecast_report";
@@ -65,7 +66,7 @@ export async function executeForecastReport(task,p){
 export async function verifyForecastReport(task,submitted,p){
  if(!exact(submitted,["result","digest","paymentAuthorized"])||submitted.paymentAuthorized!==false)throw Error("Invalid forecast report envelope");
  const expected=await executeForecastReport(task,p);
- if(!submitted.result||digest(submitted.result)!==expected.digest||submitted.digest!==expected.digest)throw Error("Forecast evidence mismatch");
+ if(!submitted.result||!isDeepStrictEqual(submitted.result,expected.result)||submitted.digest!==expected.digest)throw Error("Forecast evidence mismatch");
  return {state:"evidence_verified",taskType:FORECAST_TASK,resultDigest:expected.digest,paymentAuthorized:false};
 }
 // Outcome evaluation is separate from forecast construction and only uses a
