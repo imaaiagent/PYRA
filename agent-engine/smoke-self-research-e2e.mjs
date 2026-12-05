@@ -197,4 +197,37 @@ try{
  const {rows:[intelFinal]}=await pool.query("SELECT count(*)::int AS payments FROM nevo_engine.payment_intents");
  assert.equal(intelFinal.payments,0);
  console.log("PASS isolated market intelligence assignment",JSON.stringify({blockNumber:intelTask.blockNumber,pools:intelStored.result.result.sections.markets.length,evidence:intelStored.evidence_status,digest:intelStored.result.digest,paymentAuthorized:false,ownership:"fixture",database:"ephemeral_postgres"}));
+
+ const forecastTask={type:"v4_pool_forecast_report",pool:{...volumeTask.pool,blockNumber:await worker.getBlockNumber()-16},sampleCount:12,stepBlocks:10};
+ const forecastInput={id:randomUUID(),payer:"1",worker:"2",rewardWei:"10",expiresAt:now()+300,task:forecastTask};
+ const forecastEnv={...assignmentEnv,FORECAST_RESEARCH_PILOT_ENABLED:"true"};
+ const signedForecast={...forecastInput,signature:await owner.signMessage(creationMessage(forecastInput))};
+ await assert.rejects(createSignedJob(pool,assignmentVault,worker,signedForecast,now(),assignmentEnv),/pilot access/);
+ await assert.rejects(createSignedJob(pool,assignmentVault,worker,{...signedForecast,task:{...forecastTask,stepBlocks:11}},now(),forecastEnv),/Invalid owner/);
+ const createdForecast=await createSignedJob(pool,assignmentVault,worker,signedForecast,now(),forecastEnv);
+ assert.equal(createdForecast.paymentAuthorized,false);
+ const fc=await pool.connect();
+ try{
+  await fc.query("BEGIN");
+  const {rows:[j]}=await fc.query("SELECT id,task FROM nevo_engine.jobs WHERE id=$1 AND status='pending' AND result IS NULL FOR UPDATE",[forecastInput.id]);
+  assert.ok(j);
+  const out=await executeRegisteredTask(j.task,worker);
+  assert.equal(out.result.samples.length,12);
+  assert.equal(out.result.backtest.evaluatedPredictions,6);
+  assert.equal(out.result.targetBlock,forecastTask.pool.blockNumber+10);
+  assert.equal(out.paymentAuthorized,false);
+  await publishNativeResult(fc,j,out,verifier);
+  await fc.query("COMMIT");
+ }catch(e){await fc.query("ROLLBACK");throw e;}finally{fc.release();}
+ const {rows:[forecastStored]}=await pool.query("SELECT j.*,"+JOB_EVIDENCE_COLUMNS+" FROM nevo_engine.jobs j "+JOB_EVIDENCE_JOINS+" WHERE j.id=$1",[forecastInput.id]);
+ assert.equal(forecastStored.evidence_status,"verified");
+ assert.equal(forecastStored.evidence_result_digest,forecastStored.result.digest);
+ assert.equal(forecastStored.status,"pending");
+ assert.throws(()=>approvalMessage(forecastStored),/settlement disabled/);
+ const forecastChecked=await verifyRegisteredTask(forecastTask,forecastStored.result,verifier);
+ assert.equal(forecastChecked.resultDigest,forecastStored.result.digest);
+ const {rows:[forecastFinal]}=await pool.query("SELECT count(*)::int AS payments FROM nevo_engine.payment_intents");
+ assert.equal(forecastFinal.payments,0);
+ const fr=forecastStored.result.result;
+ console.log("PASS isolated forecast assignment",JSON.stringify({originBlock:fr.pool.blockNumber,targetBlock:fr.targetBlock,samples:fr.samples.length,forecastLogReturnBps:fr.forecastLogReturnBps,drift:fr.backtest.drift,baseline:fr.backtest.baseline,evidence:forecastStored.evidence_status,digest:forecastStored.result.digest,paymentAuthorized:false,ownership:"fixture",database:"ephemeral_postgres"}));
 }finally{worker.destroy();verifier.destroy();await pool.end();}
