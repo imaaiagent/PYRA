@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from "node:util";
 import {createHash} from "node:crypto";
 import {Interface,toQuantity} from "ethers";
 import {executeTokenSupplyReport} from "./token-supply-report.mjs";
@@ -34,6 +35,6 @@ export async function executeHolderSample(task,p){
 export async function verifyHolderSample(task,submitted,p){
  if(!submitted||Object.keys(submitted).sort().join(",")!=="digest,paymentAuthorized,result"||submitted.paymentAuthorized!==false)throw Error("Invalid holder sample envelope");
  const expected=await executeHolderSample(task,p);
- if(!submitted.result||digest(submitted.result)!==expected.digest||submitted.digest!==expected.digest)throw Error("Holder sample evidence mismatch");
+ if(!submitted.result||!isDeepStrictEqual(submitted.result,expected.result)||submitted.digest!==expected.digest)throw Error("Holder sample evidence mismatch");
  return {state:"evidence_verified",taskType:HOLDER_SAMPLE_TASK,resultDigest:expected.digest,paymentAuthorized:false};
 }
