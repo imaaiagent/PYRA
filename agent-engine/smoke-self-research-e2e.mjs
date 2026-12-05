@@ -3,10 +3,13 @@ import {randomUUID} from "node:crypto";
 import {readFile} from "node:fs/promises";
 import pg from "pg";
 import {Wallet} from "ethers";
+import {createSignedJob,creationMessage} from "./signed-jobs.mjs";
+import {approvalMessage} from "./job-api.mjs";
+import {publishNativeResult,JOB_EVIDENCE_COLUMNS,JOB_EVIDENCE_JOINS} from "./job-evidence.mjs";
 import {PacedProvider} from "./smoke-paced-rpc.mjs";
 import {configureEnrollment,enrollmentMessage} from "./agent-capability-preferences.mjs";
 import {enqueueSelfResearch,researchMessage,runSelfResearchOnce,listSelfResearch} from "./self-research.mjs";
-import {verifyRegisteredTask} from "./capability-registry.mjs";
+import {executeRegisteredTask,verifyRegisteredTask} from "./capability-registry.mjs";
 // Only an ephemeral CI database; never use deployed DATABASE_URL.
 if(process.env.NEVOCOPS_ISOLATED_SMOKE!=="true"||process.env.GITHUB_ACTIONS!=="true")throw Error("Isolated CI required");
 const pool=new pg.Pool({connectionString:"postgresql://nevo:ci-only-password@localhost:5432/nevo_test"});
@@ -51,4 +54,30 @@ try{
  const {rows:[counts]}=await pool.query("SELECT (SELECT count(*)::int FROM nevo_engine.jobs) AS jobs,(SELECT count(*)::int FROM nevo_engine.payment_intents) AS payments,(SELECT count(*)::int FROM nevo_engine.self_research_requests WHERE state='verified') AS verified");
  assert.deepEqual(counts,{jobs:0,payments:0,verified:2});
  console.log("PASS isolated research accounting",JSON.stringify(counts));
+ // Independent restricted assignment using synthetic registered participants.
+ const workerOwner=Wallet.createRandom();
+ const assignmentVault={agents:async id=>({owner:String(id)==="1"?owner.address:workerOwner.address,balance:1000n})};
+ const assignmentEnv={...env,SECURITY_RESEARCH_PILOT_ENABLED:"true",EXTERNAL_AGENT_PILOT_OWNERS:address+","+workerOwner.address};
+ const task={type:"contract_security_report",contract:token,blockNumber:await worker.getBlockNumber()-16};
+ const input={id:randomUUID(),payer:"1",worker:"2",rewardWei:"10",expiresAt:now()+300,task};
+ const created=await createSignedJob(pool,assignmentVault,worker,{...input,signature:await owner.signMessage(creationMessage(input))},now(),assignmentEnv);
+ assert.equal(created.paymentAuthorized,false);
+ const c=await pool.connect();
+ try{
+  await c.query("BEGIN");
+  const {rows:[job]}=await c.query("SELECT id,task FROM nevo_engine.jobs WHERE id=$1 AND status='pending' AND result IS NULL FOR UPDATE",[input.id]);
+  assert.ok(job);
+  const output=await executeRegisteredTask(job.task,worker);
+  await publishNativeResult(c,job,output,verifier);
+  await c.query("COMMIT");
+ }catch(e){await c.query("ROLLBACK");throw e;}finally{c.release();}
+ const {rows:[stored]}=await pool.query("SELECT j.*,"+JOB_EVIDENCE_COLUMNS+" FROM nevo_engine.jobs j "+JOB_EVIDENCE_JOINS+" WHERE j.id=$1",[input.id]);
+ assert.equal(stored.evidence_status,"verified");
+ assert.equal(stored.evidence_result_digest,stored.result.digest);
+ assert.equal(stored.status,"pending");
+ assert.throws(()=>approvalMessage(stored),/settlement disabled/);
+ const {rows:[final]}=await pool.query("SELECT count(*)::int AS payments FROM nevo_engine.payment_intents");
+ assert.equal(final.payments,0);
+ console.log("PASS isolated security assignment",JSON.stringify({blockNumber:task.blockNumber,evidence:stored.evidence_status,digest:stored.result.digest,paymentAuthorized:false,ownership:"fixture",database:"ephemeral_postgres"}));
+
 }finally{worker.destroy();verifier.destroy();await pool.end();}
