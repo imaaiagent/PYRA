@@ -24,6 +24,8 @@ test("canonical sampled balances and exact supply shares without claiming holder
  assert.equal(out.paymentAuthorized,false);
  assert.deepEqual(await executeJob(task,fixture()),out);
  assert.equal((await verifyHolderSample(task,out,fixture())).state,"evidence_verified");
+ const reordered=JSON.parse(JSON.stringify(out,(k,v)=>v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).reverse()):v));
+ assert.equal((await verifyHolderSample(task,reordered,fixture())).state,"evidence_verified");
 });
 test("zero supply has undefined share and inconsistent balances rejected",async()=>{
  const out=await executeHolderSample(task,fixture(0n,[0n,0n]));assert.equal(out.result.sampleShareBps,null);
