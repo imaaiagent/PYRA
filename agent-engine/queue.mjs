@@ -1,3 +1,4 @@
+import {assertSecurityParticipants} from "./security-research-pilot.mjs";
 import {publishNativeResult} from "./job-evidence.mjs";
 import {runSelfResearchOnce} from "./self-research.mjs";
 import {nativeQueueTypes,isNativeQueueEnabled} from "./capability-registry.mjs";
@@ -35,6 +36,7 @@ async function runOne(type="chain_snapshot"){
   const job=rows[0];
   if(type==="wallet_balance_report"){const [payer,worker]=await Promise.all([vault.agents(job.payer_agent),vault.agents(job.worker_agent)]);assertPilotParticipants(payer,worker,process.env);}
   if(type==="token_supply_report"){const [payer,worker]=await Promise.all([vault.agents(job.payer_agent),vault.agents(job.worker_agent)]);assertTokenResearchParticipants(payer,worker,process.env);}
+  if(type==="contract_security_report"){const [payer,worker]=await Promise.all([vault.agents(job.payer_agent),vault.agents(job.worker_agent)]);assertSecurityParticipants(payer,worker,process.env);}
   const output=await executeJob(job.task,rpc);
   await publishNativeResult(client,job,output,rpc);
   await client.query("COMMIT");
