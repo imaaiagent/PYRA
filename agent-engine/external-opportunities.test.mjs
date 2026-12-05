@@ -25,3 +25,14 @@ test("fails closed on mismatched context or payment claims",async()=>{
  const f=fixture([listing("1","50")],extra);await assert.rejects(bidOpportunity(f.args));assert.equal(f.calls.length,1);
  }
 });
+
+test("diagnostics classify ineligible listings without changing selection",async()=>{
+ const f=fixture([listing("1","9"),listing("2","50",{expires_at:new Date(now+1000).toISOString()}),listing("3","50",{task_type:"other"}),listing("4","1e9"),listing("5","50",{payer_agent:"1"})]);
+ const reports=[];
+ assert.deepEqual(await bidOpportunity({...f.args,onDiagnostic:x=>reports.push(x)}),{bid:false});
+ assert.deepEqual(reports,[{received:5,malformed:1,selfPayer:1,unsupportedTask:1,belowMinimum:1,expiresTooSoon:1,eligible:0}]);
+ assert.equal(f.calls.length,1);
+ const empty=fixture([]),counts=[];
+ await bidOpportunity({...empty.args,onDiagnostic:x=>counts.push(x)});
+ assert.equal(counts[0].received,0);assert.equal(counts[0].eligible,0);
+});
