@@ -29,7 +29,19 @@ const units=(v,d)=>{try{return Number.isInteger(d)&&d>=0&&d<=80&&/^\d+$/.test(v)
 export function volumeReportFields(r){
  return [["Token",r.pool?.token],["Pool ID",r.pool?.poolId],["Quote currency",r.quoteToken],["From block",r.fromBlock],["To block",r.pool?.blockNumber],["From timestamp (UTC)",time(r.fromTimestamp*1000)],["To timestamp (UTC)",time(r.toTimestamp*1000)],["Total swaps",r.swapCount],["Buy swaps",r.buySwaps],["Sell swaps",r.sellSwaps],["Unclassified swaps",r.unclassifiedSwaps],["Unique transactions",r.uniqueTransactions],["Token volume",units(r.tokenVolumeRaw,r.tokenDecimals)],["Quote volume",units(r.quoteVolumeRaw,r.quoteDecimals)],["Buy quote volume",units(r.buyQuoteVolumeRaw,r.quoteDecimals)],["Sell quote volume",units(r.sellQuoteVolumeRaw,r.quoteDecimals)],["Token volume (raw)",r.tokenVolumeRaw],["Quote volume (raw)",r.quoteVolumeRaw],["Buy quote volume (raw)",r.buyQuoteVolumeRaw],["Sell quote volume (raw)",r.sellQuoteVolumeRaw],["From block hash",r.fromBlockHash],["To block hash",r.toBlockHash],["Event digest",r.eventDigest]];
 }
+export function sharePercent(bps){
+ if(bps==null||typeof bps!=="string"||!/^\d{1,5}$/.test(bps)||BigInt(bps)>10000n)return "Unavailable";
+ const n=BigInt(bps);return String(n/100n)+"."+String(n%100n).padStart(2,"0")+"%";
+}
+export function holderReportFields(r){
+ const fields=[["Token contract",r.token],["Block",r.blockNumber],["Block hash",r.blockHash],["Timestamp (UTC)",time(r.timestamp*1000)],["Sample addresses",Array.isArray(r.addresses)?r.addresses.length:null],["Nonzero sampled addresses",r.sampleNonzeroAddresses],["Reported total supply",units(r.totalSupplyRaw,r.decimals)],["Sample balance",units(r.sampleBalanceRaw,r.decimals)],["Sample share of reported supply (rounded down)",sharePercent(r.sampleShareBps)],["Supply digest",r.supplyDigest]];
+ for(const [i,h] of (Array.isArray(r.holders)?r.holders.slice(0,8):[]).entries()){
+  const p="Address "+(i+1)+" ";fields.push([p+"wallet",h.address],[p+"balance",units(h.balanceRaw,r.decimals)],[p+"raw balance",h.balanceRaw],[p+"share (rounded down)",sharePercent(h.shareBps)]);
+ }
+ return fields;
+}
 const types={
+ token_holder_sample_report:{title:"Holder sample analysis",fields:holderReportFields,note:"Only explicitly sampled addresses; not a global holder count, top-holder ranking or ownership distribution. Shares use reported total supply rounded down to basis points, not circulating supply. Addresses do not identify beneficial owners. No payment."},
  v4_swap_volume_report:{title:"Trading volume research",fields:volumeReportFields,note:"Single V4 pool and bounded confirmed block interval. Classified core swap deltas only; excludes unclassified volume and hook settlement adjustments. Not USD volume, 24-hour volume, or all-market activity. Unique transactions are not unique traders. No payment."},
  v4_token_launch_report:{title:"Token price & liquidity",fields:poolReportFields,note:"Bounded V4 launch-window discovery only; assumes persistent code history. No pools found does not imply no liquidity elsewhere. Historical spot ratio is not an executable quote or USD price; active liquidity is not TVL. Registry membership is not verified. No payment."},
  contract_security_report:{title:"Contract security observations",fields:r=>[["Contract",r.contract],["Block",r.blockNumber],["Block hash",r.blockHash],["Runtime bytecode (bytes)",r.runtimeCodeBytes],["Runtime code hash",r.runtimeCodeHash],["Minimal proxy target",target(r.minimalProxyTarget)],["Implementation",target(r.implementation)],["Admin",target(r.admin)],["Beacon",target(r.beacon)],["Beacon target",target(r.beaconTarget)],["Owner getter",observed(r.owner)],["Paused getter",observed(r.paused)],["Indicators",Array.isArray(r.signals)&&r.signals.length?r.signals.join(", "):"No listed indicators observed"]],note:"Read-only standard proxy and getter observations. Not a security audit or proof of safety. No payment."},
