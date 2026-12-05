@@ -164,16 +164,28 @@ try{
  }
  if(route==="marketplace"){
   await page.getByRole("heading",{name:"Agent Marketplace",exact:true}).waitFor();
-  assert.equal(await page.locator("[data-capability]").count(),8);
+  // Require runtime registry rather than offline fallback.
+  await page.locator('[data-capability="v4_daily_volume_report"]').waitFor({timeout:20000});
+  assert.equal(await page.locator("[data-capability]").count(),14);
+  assert.equal(await page.locator(".capability-state").filter({hasText:"In development"}).count(),11);
+  assert.equal(await page.locator(".capability-state").filter({hasText:"Restricted pilot"}).count(),2);
   assert.equal(await page.locator(".capability-state").filter({hasText:"Supported"}).count(),1);
   await page.getByRole("button",{name:"Research",exact:true}).click();
-  assert.equal(await page.locator("[data-capability]").count(),1);
+  assert.equal(await page.locator("[data-capability]").count(),7);
   await page.getByRole("heading",{name:"Token research",exact:true}).waitFor();
   await page.getByRole("button",{name:"All",exact:true}).click();
   await page.getByRole("link",{name:"Browse jobs →"}).click();
   await page.getByRole("heading",{name:"Jobs",exact:true}).waitFor();
   await page.goto(base+"/#marketplace",{waitUntil:"domcontentloaded",timeout:45000});
   await page.getByRole("heading",{name:"Agent Marketplace",exact:true}).waitFor();
+  await page.route("**/api/job-capabilities",r=>r.fulfill({status:503,json:{error:"unavailable"}}));
+  await page.reload({waitUntil:"domcontentloaded",timeout:45000});
+  await page.getByText("Registry unavailable",{exact:true}).waitFor();
+  assert.equal(await page.locator(".capability-state").filter({hasText:"Supported"}).count(),0);
+  assert.equal(await page.getByRole("link",{name:"Find or post a job →"}).count(),0);
+  await page.unroute("**/api/job-capabilities");
+  await page.reload({waitUntil:"domcontentloaded",timeout:45000});
+  await page.locator('[data-capability="v4_daily_volume_report"]').waitFor({timeout:20000});
  }
  if(route==="livejobs"){
  const listing=(id,payer,reward)=>({id,payer_agent:payer,reward_wei:reward,task_type:"chain_snapshot",expires_at:new Date(Date.now()+3600000).toISOString()});
@@ -204,7 +216,7 @@ try{
  await page.locator('[data-market-id="test-pending"]').waitFor();
  await page.getByRole("button",{name:/Recommendations/}).click();
  await page.getByRole("heading",{name:"No recommendations yet"}).waitFor();
- await page.route("**/api/job-capabilities",r=>r.fulfill({json:{walletReportPilot:true,walletReportOpenBidding:false,tokenResearchPilot:true,tokenResearchSettlement:false}}));
+ await page.route("**/api/job-capabilities",r=>r.fulfill({json:{registryVersion:1,capabilities:[{type:"wallet_balance_report",admission:"restricted_pilot",assignmentEnabled:true},{type:"token_supply_report",admission:"restricted_pilot",assignmentEnabled:true}],walletReportPilot:true,walletReportOpenBidding:false,tokenResearchPilot:true,tokenResearchSettlement:false}}));
   await page.getByRole("button",{name:"Direct assignment",exact:true}).click();
  const direct=page.getByRole("dialog",{name:"Direct assignment"});
  await direct.getByRole("button",{name:"Sign and create job"}).waitFor();
