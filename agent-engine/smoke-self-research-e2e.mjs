@@ -138,4 +138,33 @@ try{
 
 
 
+
+ // Public contract addresses only; no inferred ownership or private address labels.
+ const holderTask={type:"token_holder_sample_report",token,blockNumber:await worker.getBlockNumber()-16,addresses:[token,"0xe2e105d3f7209a9da11f83ccf3e7398a753823f1"].sort()};
+ const holderInput={id:randomUUID(),payer:"1",worker:"2",rewardWei:"10",expiresAt:now()+300,task:holderTask};
+ const holderEnv={...assignmentEnv,HOLDER_RESEARCH_PILOT_ENABLED:"true"};
+ const createdHolder=await createSignedJob(pool,assignmentVault,worker,{...holderInput,signature:await owner.signMessage(creationMessage(holderInput))},now(),holderEnv);
+ assert.equal(createdHolder.paymentAuthorized,false);
+ const hc=await pool.connect();
+ try{
+  await hc.query("BEGIN");
+  const {rows:[j]}=await hc.query("SELECT id,task FROM nevo_engine.jobs WHERE id=$1 AND status='pending' AND result IS NULL FOR UPDATE",[holderInput.id]);
+  assert.ok(j);
+  const out=await executeRegisteredTask(j.task,worker);
+  await publishNativeResult(hc,j,out,verifier);
+  await hc.query("COMMIT");
+ }catch(e){await hc.query("ROLLBACK");throw e;}finally{hc.release();}
+ const {rows:[holderStored]}=await pool.query("SELECT j.*,"+JOB_EVIDENCE_COLUMNS+" FROM nevo_engine.jobs j "+JOB_EVIDENCE_JOINS+" WHERE j.id=$1",[holderInput.id]);
+ assert.equal(holderStored.evidence_status,"verified");
+ assert.equal(holderStored.status,"pending");
+ assert.throws(()=>approvalMessage(holderStored),/settlement disabled/);
+ const holderChecked=await verifyRegisteredTask(holderTask,holderStored.result,verifier);
+ assert.equal(holderChecked.resultDigest,holderStored.result.digest);
+ const {rows:[holderFinal]}=await pool.query("SELECT count(*)::int AS payments FROM nevo_engine.payment_intents");
+ assert.equal(holderFinal.payments,0);
+ const hr=holderStored.result.result;
+ assert.equal(hr.holders.length,2);
+ assert.equal(hr.coverage,"explicit_address_sample_not_holder_distribution");
+ assert.equal(hr.holders.reduce((n,h)=>n+BigInt(h.balanceRaw),0n),BigInt(hr.sampleBalanceRaw));
+ console.log("PASS isolated holder sample assignment",JSON.stringify({blockNumber:hr.blockNumber,sampled:hr.holders.length,nonzero:hr.sampleNonzeroAddresses,sampleShareBps:hr.sampleShareBps,evidence:holderStored.evidence_status,digest:holderStored.result.digest,paymentAuthorized:false,ownership:"fixture",database:"ephemeral_postgres"}));
 }finally{worker.destroy();verifier.destroy();await pool.end();}
