@@ -264,3 +264,11 @@ CREATE TABLE IF NOT EXISTS nevo_engine.self_research_requests (
 );
 CREATE INDEX IF NOT EXISTS self_research_queue_idx ON nevo_engine.self_research_requests(created_at,id) WHERE state='queued';
 CREATE INDEX IF NOT EXISTS self_research_owner_idx ON nevo_engine.self_research_requests(owner,agent_id,created_at DESC);
+
+CREATE TABLE IF NOT EXISTS nevo_engine.native_job_evidence (
+ job_id uuid PRIMARY KEY REFERENCES nevo_engine.jobs(id),
+ task_type text NOT NULL,
+ result_digest text NOT NULL CHECK(result_digest ~ '^[0-9a-f]{64}$'),
+ evidence jsonb NOT NULL CHECK(evidence->>'state'='evidence_verified' AND evidence->>'resultDigest'=result_digest AND evidence->>'taskType'=task_type AND evidence->>'paymentAuthorized'='false'),
+ checked_at timestamptz NOT NULL DEFAULT now()
+);
