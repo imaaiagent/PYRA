@@ -1,3 +1,4 @@
+import {listSelfResearch,enqueueSelfResearch} from "./self-research.mjs";
 import {readEnrollment,configureEnrollment} from "./agent-capability-preferences.mjs";
 import {capabilityDirectory} from "./capability-registry.mjs";
 import {tokenResearchPilotEnabled} from "./token-research-pilot.mjs";
@@ -101,6 +102,18 @@ http.createServer(async(req,res)=>{
    const {rows:opportunities}=await pool.query("SELECT l.id,l.payer_agent::text,l.reward_wei::text,l.task_type,l.expires_at FROM nevo_engine.open_listings l WHERE l.status='open' AND l.expires_at>now() AND l.payer_agent<>$1 AND NOT EXISTS (SELECT 1 FROM nevo_engine.market_bids b WHERE b.listing_id=l.id AND b.worker_agent=$1) ORDER BY l.created_at DESC,l.id LIMIT 20",[identity.agentId]);
    return send(200,{...identity,cases:rows,jobs,balance:{vaultBalanceWei:agent.balance.toString(),dailyLimitWei:agent.dailyLimit.toString(),maxPaymentWei:agent.maxPayment.toString()},opportunities,inferenceProvided:false});
   }catch{return send(401,{error:"External context unavailable"});}
+ }
+ const researchRoute=/^\/my-agents\/([1-9][0-9]{0,77})\/research$/.exec(req.url);
+ if(researchRoute&&["GET","POST"].includes(req.method)){
+  if(!authorized(req.headers.authorization))return send(401,{error:"Unauthorized"});
+  if(!pool)return send(503,{error:"Database unavailable"});
+  const owner=req.headers["x-nevo-owner"];if(typeof owner!=="string"||!/^0x[0-9a-f]{40}$/.test(owner))return send(401,{error:"Owner required"});
+  try{
+   if(req.method==="GET")return send(200,await listSelfResearch(pool,rpc,vault,owner,researchRoute[1]));
+   let body="";for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096)return send(413,{error:"Too large"});}
+   const input=JSON.parse(body);if(input?.agentId!==researchRoute[1])return send(400,{error:"Agent mismatch"});
+   return send(201,await enqueueSelfResearch(pool,rpc,vault,owner,input));
+  }catch{return send(400,{error:"Research unavailable or rejected. Verify capability, ownership and pilot access."});}
  }
  const enrollmentRoute=/^\/my-agents\/([1-9][0-9]{0,77})\/capabilities$/.exec(req.url);
  if(enrollmentRoute&&["GET","POST"].includes(req.method)){
