@@ -3,6 +3,31 @@ import {getAddress,Contract,ZeroAddress} from "ethers";
 import {validateSettlementCandidate} from "./settlement-policy.mjs";
 import {verifyExternalSnapshot} from "./external-job-verification.mjs";
 import {externalOwnerAllowed} from "./external-agents.mjs";
+// Emit only fixed categories. Raw RPC errors can contain sensitive payloads.
+export function settlementRejectionReason(error){
+ const reasons=new Map([
+ ["External result binding mismatch","result_binding_mismatch"],
+ ["Ineligible proposal","ineligible_proposal"],
+ ["Proposal digest mismatch","proposal_digest_mismatch"],
+ ["Insufficient confirmations","insufficient_confirmations"],
+ ["Canonical block mismatch","canonical_block_mismatch"],
+ ["Snapshot outside job window","snapshot_outside_job_window"],
+ ["Owner or operator mismatch","owner_operator_mismatch"],
+ ["Gas unavailable","gas_unavailable"],
+ ["Operator gas insufficient","operator_gas_insufficient"],
+ ["Settlement disabled or expired","consent_disabled_or_expired"],
+ ["Invalid payer consent","invalid_payer_consent"],
+ ["Ineligible job","ineligible_job"],
+ ["Verified evidence required","verified_evidence_required"],
+ ["Settlement budget exceeded","budget_exceeded"],
+ ["Duplicate reservation","duplicate_reservation"],
+ ["Wrong chain","wrong_chain"]
+ ]);
+ if(reasons.has(error?.message))return reasons.get(error.message);
+ if(error?.code==="CALL_EXCEPTION")return "contract_call_reverted";
+ if(["TIMEOUT","NETWORK_ERROR","SERVER_ERROR"].includes(error?.code))return "rpc_unavailable";
+ return "unknown";
+}
 // Reserve and approve only in preview-independent, explicitly enabled pilot mode.
 // Payment worker must separately revalidate consent and reservation before signing or broadcasting.
 export async function approveSettlement({pool,provider,vault,jobId,env=process.env}){
@@ -37,5 +62,5 @@ export async function approveSettlement({pool,provider,vault,jobId,env=process.e
 export async function runSettlementApprovals(args){
  if(args.env?.SETTLEMENT_AUTO_APPROVAL_ENABLED!=="true"||args.env?.SETTLEMENT_PAUSED==="true")return 0;
  const {rows}=await args.pool.query("SELECT j.id FROM nevo_engine.jobs j JOIN nevo_engine.settlement_policies s ON s.agent_id=j.payer_agent WHERE j.status='pending' AND j.result IS NOT NULL AND s.policy->>'enabled'='true' AND j.created_at>=s.authorized_at ORDER BY j.created_at LIMIT 5");
- let count=0;for(const j of rows){try{if(await approveSettlement({...args,jobId:j.id}))count++;}catch{console.warn("Settlement candidate rejected",j.id);}}return count;
+ let count=0;for(const j of rows){try{if(await approveSettlement({...args,jobId:j.id}))count++;}catch(e){console.warn("Settlement candidate rejected",j.id,settlementRejectionReason(e));}}return count;
 }
