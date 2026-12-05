@@ -210,8 +210,8 @@ try{
   // Require runtime registry rather than offline fallback.
   await page.locator('[data-capability="v4_daily_volume_report"]').waitFor({timeout:20000});
   assert.equal(await page.locator("[data-capability]").count(),14);
-  assert.equal(await page.locator(".capability-state").filter({hasText:"In development"}).count(),8);
-  assert.equal(await page.locator(".capability-state").filter({hasText:"Restricted pilot"}).count(),5);
+  assert.equal(await page.locator(".capability-state").filter({hasText:"In development"}).count(),7);
+  assert.equal(await page.locator(".capability-state").filter({hasText:"Restricted pilot"}).count(),6);
   assert.equal(await page.locator(".capability-state").filter({hasText:"Supported"}).count(),1);
   await page.getByRole("button",{name:"Research",exact:true}).click();
   assert.equal(await page.locator("[data-capability]").count(),7);
@@ -264,7 +264,7 @@ try{
  await page.locator('[data-market-id="test-pending"]').waitFor();
  await page.getByRole("button",{name:/Recommendations/}).click();
  await page.getByRole("heading",{name:"No recommendations yet"}).waitFor();
- await page.route("**/api/job-capabilities",r=>r.fulfill({json:{registryVersion:1,capabilities:[{type:"wallet_balance_report",admission:"restricted_pilot",assignmentEnabled:true},{type:"token_supply_report",admission:"restricted_pilot",assignmentEnabled:true},{type:"contract_security_report",admission:"restricted_pilot",assignmentEnabled:true},{type:"v4_token_launch_report",admission:"restricted_pilot",assignmentEnabled:true},{type:"v4_swap_volume_report",admission:"restricted_pilot",assignmentEnabled:true}],walletReportPilot:true,walletReportOpenBidding:false,tokenResearchPilot:true,tokenResearchSettlement:false}}));
+ await page.route("**/api/job-capabilities",r=>r.fulfill({json:{registryVersion:1,capabilities:[{type:"wallet_balance_report",admission:"restricted_pilot",assignmentEnabled:true},{type:"token_supply_report",admission:"restricted_pilot",assignmentEnabled:true},{type:"contract_security_report",admission:"restricted_pilot",assignmentEnabled:true},{type:"v4_token_launch_report",admission:"restricted_pilot",assignmentEnabled:true},{type:"v4_swap_volume_report",admission:"restricted_pilot",assignmentEnabled:true},{type:"token_holder_sample_report",admission:"restricted_pilot",assignmentEnabled:true}],walletReportPilot:true,walletReportOpenBidding:false,tokenResearchPilot:true,tokenResearchSettlement:false}}));
   await page.getByRole("button",{name:"Direct assignment",exact:true}).click();
  const direct=page.getByRole("dialog",{name:"Direct assignment"});
  await direct.getByRole("button",{name:"Sign and create job"}).waitFor();
@@ -296,6 +296,13 @@ try{
  await direct.getByLabel("Trial budget (HYPE, not payable)",{exact:true}).waitFor();
  await direct.getByRole("combobox",{name:"Task type"}).selectOption("chain_snapshot");
  assert.equal(await direct.getByLabel("Start block",{exact:true}).count(),0);
+ await direct.getByRole("combobox",{name:"Task type"}).selectOption("token_holder_sample_report");
+ await direct.getByLabel("Token contract",{exact:true}).fill("0x"+"ab".repeat(20));
+ await direct.getByLabel("Confirmed block",{exact:true}).fill("100");
+ await direct.getByLabel("Sample wallet addresses",{exact:true}).fill("0x"+"11".repeat(20)+"\n0x"+"22".repeat(20));
+ await direct.getByLabel("Trial budget (HYPE, not payable)",{exact:true}).waitFor();
+ await direct.getByRole("combobox",{name:"Task type"}).selectOption("chain_snapshot");
+ assert.equal(await direct.getByLabel("Sample wallet addresses",{exact:true}).count(),0);
  await direct.getByRole("button",{name:"Close marketplace dialog"}).click();await direct.waitFor({state:"hidden"});
   await page.unroute("**/api/job-capabilities");
  await page.locator(".market-header-actions").getByRole("button",{name:"Publish a job"}).click();
