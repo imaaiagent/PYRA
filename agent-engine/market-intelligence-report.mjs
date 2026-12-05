@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from "node:util";
 import {createHash} from "node:crypto";
 import {normalizeTokenSupplyTask,executeTokenSupplyReport} from "./token-supply-report.mjs";
 import {executeSecurityReport} from "./contract-security-report.mjs";
@@ -56,6 +57,6 @@ export async function executeIntelligenceReport(task,p){
 export async function verifyIntelligenceReport(task,submitted,p){
  if(!exact(submitted,["result","digest","paymentAuthorized"])||submitted.paymentAuthorized!==false)throw Error("Invalid intelligence report envelope");
  const expected=await executeIntelligenceReport(task,p);
- if(!submitted.result||digest(submitted.result)!==expected.digest||submitted.digest!==expected.digest)throw Error("Intelligence evidence mismatch");
+ if(!submitted.result||!isDeepStrictEqual(submitted.result,expected.result)||submitted.digest!==expected.digest)throw Error("Intelligence evidence mismatch");
  return {state:"evidence_verified",taskType:INTELLIGENCE_TASK,resultDigest:expected.digest,paymentAuthorized:false};
 }
