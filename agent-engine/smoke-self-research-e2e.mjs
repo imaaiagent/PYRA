@@ -13,7 +13,7 @@ import {executeRegisteredTask,verifyRegisteredTask} from "./capability-registry.
 // Only an ephemeral CI database; never use deployed DATABASE_URL.
 if(process.env.NEVOCOPS_ISOLATED_SMOKE!=="true"||process.env.GITHUB_ACTIONS!=="true")throw Error("Isolated CI required");
 const pool=new pg.Pool({connectionString:"postgresql://nevo:ci-only-password@localhost:5432/nevo_test"});
-const allowed=new Set(["eth_chainId","eth_blockNumber","eth_getBlockByNumber","eth_getCode","eth_getStorageAt","eth_call"]);
+const allowed=new Set(["eth_getLogs","eth_chainId","eth_blockNumber","eth_getBlockByNumber","eth_getCode","eth_getStorageAt","eth_call"]);
 class ReadOnlyProvider extends PacedProvider{
  send(method,params){if(!allowed.has(method))throw Error("Non-read RPC denied");return super.send(method,params);}
 }
@@ -79,5 +79,33 @@ try{
  const {rows:[final]}=await pool.query("SELECT count(*)::int AS payments FROM nevo_engine.payment_intents");
  assert.equal(final.payments,0);
  console.log("PASS isolated security assignment",JSON.stringify({blockNumber:task.blockNumber,evidence:stored.evidence_status,digest:stored.result.digest,paymentAuthorized:false,ownership:"fixture",database:"ephemeral_postgres"}));
+ const poolTask={type:"v4_token_launch_report",token,blockNumber:await worker.getBlockNumber()-16};
+ const poolInput={id:randomUUID(),payer:"1",worker:"2",rewardWei:"10",expiresAt:now()+300,task:poolTask};
+ const poolEnv={...assignmentEnv,POOL_RESEARCH_PILOT_ENABLED:"true"};
+ const poolJob=await createSignedJob(pool,assignmentVault,worker,{...poolInput,signature:await owner.signMessage(creationMessage(poolInput))},now(),poolEnv);
+ assert.equal(poolJob.paymentAuthorized,false);
+ const pc=await pool.connect();
+ try{
+  await pc.query("BEGIN");
+  const {rows:[job]}=await pc.query("SELECT id,task FROM nevo_engine.jobs WHERE id=$1 AND status='pending' AND result IS NULL FOR UPDATE",[poolInput.id]);
+  assert.ok(job);
+  const out=await executeRegisteredTask(job.task,worker);
+  assert.equal(out.result.status,"launch_window_pools_found");
+  assert.ok(out.result.reports.length>0);
+  await publishNativeResult(pc,job,out,verifier);
+  await pc.query("COMMIT");
+ }catch(e){await pc.query("ROLLBACK");throw e;}finally{pc.release();}
+ const {rows:[poolStored]}=await pool.query("SELECT j.*,"+JOB_EVIDENCE_COLUMNS+" FROM nevo_engine.jobs j "+JOB_EVIDENCE_JOINS+" WHERE j.id=$1",[poolInput.id]);
+ assert.equal(poolStored.evidence_status,"verified");
+ assert.equal(poolStored.evidence_result_digest,poolStored.result.digest);
+ assert.equal(poolStored.status,"pending");
+ assert.throws(()=>approvalMessage(poolStored),/settlement disabled/);
+ // Recheck the JSONB-decoded result, whose property ordering may differ.
+ const rechecked=await verifyRegisteredTask(poolTask,poolStored.result,verifier);
+ assert.equal(rechecked.resultDigest,poolStored.result.digest);
+ const {rows:[poolFinal]}=await pool.query("SELECT count(*)::int AS payments FROM nevo_engine.payment_intents");
+ assert.equal(poolFinal.payments,0);
+ console.log("PASS isolated token pool assignment",JSON.stringify({blockNumber:poolTask.blockNumber,pools:poolStored.result.result.reports.length,evidence:poolStored.evidence_status,digest:poolStored.result.digest,paymentAuthorized:false,ownership:"fixture",database:"ephemeral_postgres"}));
+
 
 }finally{worker.destroy();verifier.destroy();await pool.end();}
