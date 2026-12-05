@@ -167,4 +167,34 @@ try{
  assert.equal(hr.coverage,"explicit_address_sample_not_holder_distribution");
  assert.equal(hr.holders.reduce((n,h)=>n+BigInt(h.balanceRaw),0n),BigInt(hr.sampleBalanceRaw));
  console.log("PASS isolated holder sample assignment",JSON.stringify({blockNumber:hr.blockNumber,sampled:hr.holders.length,nonzero:hr.sampleNonzeroAddresses,sampleShareBps:hr.sampleShareBps,evidence:holderStored.evidence_status,digest:holderStored.result.digest,paymentAuthorized:false,ownership:"fixture",database:"ephemeral_postgres"}));
+
+ const intelTask={type:"market_intelligence_report",token,blockNumber:await worker.getBlockNumber()-16,holderAddresses:holderTask.addresses};
+ const intelInput={id:randomUUID(),payer:"1",worker:"2",rewardWei:"10",expiresAt:now()+300,task:intelTask};
+ const intelEnv={...assignmentEnv,INTELLIGENCE_RESEARCH_PILOT_ENABLED:"true"};
+ const signedIntel={...intelInput,signature:await owner.signMessage(creationMessage(intelInput))};
+ await assert.rejects(createSignedJob(pool,assignmentVault,worker,signedIntel,now(),assignmentEnv),/pilot access/);
+ const createdIntel=await createSignedJob(pool,assignmentVault,worker,signedIntel,now(),intelEnv);
+ assert.equal(createdIntel.paymentAuthorized,false);
+ const ic=await pool.connect();
+ try{
+  await ic.query("BEGIN");
+  const {rows:[j]}=await ic.query("SELECT id,task FROM nevo_engine.jobs WHERE id=$1 AND status='pending' AND result IS NULL FOR UPDATE",[intelInput.id]);
+  assert.ok(j);
+  const out=await executeRegisteredTask(j.task,worker);
+  assert.equal(out.result.sections.holders.result.holders.length,2);
+  assert.ok(out.result.sections.markets.length>0);
+  assert.equal(out.paymentAuthorized,false);
+  await publishNativeResult(ic,j,out,verifier);
+  await ic.query("COMMIT");
+ }catch(e){await ic.query("ROLLBACK");throw e;}finally{ic.release();}
+ const {rows:[intelStored]}=await pool.query("SELECT j.*,"+JOB_EVIDENCE_COLUMNS+" FROM nevo_engine.jobs j "+JOB_EVIDENCE_JOINS+" WHERE j.id=$1",[intelInput.id]);
+ assert.equal(intelStored.evidence_status,"verified");
+ assert.equal(intelStored.status,"pending");
+ assert.equal(intelStored.evidence_result_digest,intelStored.result.digest);
+ assert.throws(()=>approvalMessage(intelStored),/settlement disabled/);
+ const intelChecked=await verifyRegisteredTask(intelTask,intelStored.result,verifier);
+ assert.equal(intelChecked.resultDigest,intelStored.result.digest);
+ const {rows:[intelFinal]}=await pool.query("SELECT count(*)::int AS payments FROM nevo_engine.payment_intents");
+ assert.equal(intelFinal.payments,0);
+ console.log("PASS isolated market intelligence assignment",JSON.stringify({blockNumber:intelTask.blockNumber,pools:intelStored.result.result.sections.markets.length,evidence:intelStored.evidence_status,digest:intelStored.result.digest,paymentAuthorized:false,ownership:"fixture",database:"ephemeral_postgres"}));
 }finally{worker.destroy();verifier.destroy();await pool.end();}
