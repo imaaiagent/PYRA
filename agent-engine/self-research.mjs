@@ -1,0 +1,87 @@
+import {getAddress,verifyMessage,ZeroAddress} from "ethers";
+import {normalizeCapabilityTask,executeRegisteredTask,verifyRegisteredTask} from "./capability-registry.mjs";
+import {externalOwnerAllowed} from "./external-agents.mjs";
+export const SELF_RESEARCH_TYPES=Object.freeze(["token_supply_report","contract_security_report"]);
+const VAULT="0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD";
+const idOk=x=>typeof x==="string"&&/^[1-9][0-9]{0,77}$/.test(x)&&BigInt(x)<2n**256n;
+const uuid=x=>typeof x==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(x);
+const nowSeconds=()=>Math.floor(Date.now()/1000);
+export function researchEnabled(owner,env=process.env){
+ return env.SELF_RESEARCH_PILOT_ENABLED==="true"&&env.EXTERNAL_AGENT_ACCESS_MODE==="pilot"&&externalOwnerAllowed(owner,env);
+}
+export function normalizeResearch(input){
+ if(!input||!uuid(input.id)||!idOk(input.agentId)||!Number.isSafeInteger(input.expiresAt)||!SELF_RESEARCH_TYPES.includes(input.task?.type))throw Error("Invalid research request");
+ return {id:input.id,agentId:input.agentId,expiresAt:input.expiresAt,task:normalizeCapabilityTask(input.task)};
+}
+export function researchMessage(input){
+ const b=normalizeResearch(input);
+ return ["NEVOCOPS one-time self research v1","Chain: 99901","Vault: "+VAULT,"Request: "+b.id,"Agent: "+b.agentId,"Task: "+b.task.type,"Contract: "+(b.task.token??b.task.contract),"Block: "+b.task.blockNumber,"Execution deadline: "+b.expiresAt,"Read-only. No trade, payment, inference charge or job assignment authorization."].join("\n");
+}
+async function ownerCheck(p,vault,id,owner){
+ if(!idOk(id)||(await p.getNetwork()).chainId!==99901n)throw Error("Invalid agent or chain");
+ const a=await vault.agents(id);
+ if(a.owner===ZeroAddress||getAddress(a.owner).toLowerCase()!==owner)throw Error("Current owner required");
+}
+async function preferenceCheck(db,id,owner,type){
+ const {rows:[r]}=await db.query("SELECT owner,capabilities FROM nevo_engine.agent_capability_preferences WHERE agent_id=$1",[id]);
+ if(r?.owner!==owner||!Array.isArray(r.capabilities)||!r.capabilities.includes(type))throw Error("Select capability first");
+}
+async function tx(pool,fn){
+ const c=await pool.connect();try{await c.query("BEGIN");const r=await fn(c);await c.query("COMMIT");return r;}catch(e){await c.query("ROLLBACK").catch(()=>{});throw e;}finally{c.release();}
+}
+export async function listSelfResearch(pool,p,vault,owner,agentId,env=process.env){
+ owner=getAddress(owner).toLowerCase();await ownerCheck(p,vault,agentId,owner);
+ const {rows}=await pool.query("SELECT id,task,state,result,evidence,created_at,finished_at,expires_at FROM nevo_engine.self_research_requests WHERE agent_id=$1 AND owner=$2 ORDER BY created_at DESC,id LIMIT 10",[agentId,owner]);
+ await ownerCheck(p,vault,agentId,owner);
+ return {agentId,owner,enabled:researchEnabled(owner,env),supportedTypes:SELF_RESEARCH_TYPES,requests:rows,paymentAuthorized:false};
+}
+export async function enqueueSelfResearch(pool,p,vault,sessionOwner,input,env=process.env,now=nowSeconds()){
+ const b=normalizeResearch(input),owner=getAddress(sessionOwner).toLowerCase();
+ if(!researchEnabled(owner,env))throw Error("Research pilot unavailable");
+ if(b.expiresAt<=now||b.expiresAt>now+300)throw Error("Expired research authorization");
+ if(getAddress(verifyMessage(researchMessage(b),input.signature)).toLowerCase()!==owner)throw Error("Session owner signature required");
+ await ownerCheck(p,vault,b.agentId,owner);
+ const head=await p.getBlockNumber();
+ if(!Number.isSafeInteger(head)||head-b.task.blockNumber+1<12||head-b.task.blockNumber>5000)throw Error("Recent confirmed block required");
+ return tx(pool,async c=>{
+  await c.query("SELECT pg_advisory_xact_lock(99901, 8132)");
+  await preferenceCheck(c,b.agentId,owner,b.task.type);
+  await ownerCheck(p,vault,b.agentId,owner);
+  const {rows:[quota]}=await c.query("SELECT count(*)::int AS total,count(*) FILTER(WHERE owner=$1)::int AS own FROM nevo_engine.self_research_requests WHERE created_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'",[owner]);
+  if(!Number.isInteger(quota?.total)||!Number.isInteger(quota?.own)||quota.total>=100||quota.own>=3)throw Error("Research quota exhausted");
+  const {rowCount}=await c.query("INSERT INTO nevo_engine.self_research_requests(id,agent_id,owner,task,expires_at) VALUES($1,$2,$3,$4::jsonb,to_timestamp($5)) ON CONFLICT DO NOTHING",[b.id,b.agentId,owner,JSON.stringify(b.task),b.expiresAt]);
+  if(rowCount!==1)throw Error("Research request already used");
+  return {id:b.id,agentId:b.agentId,state:"queued",paymentAuthorized:false};
+ });
+}
+// Claim exactly once. Crashed or expired requests fail, never automatically
+// retry. This table is separate from paid jobs and all settlement workers.
+export async function runSelfResearchOnce({pool,provider,vault,env=process.env,clock=nowSeconds,execute=executeRegisteredTask,verify=verifyRegisteredTask}){
+ if(env.SELF_RESEARCH_PILOT_ENABLED!=="true"||env.EXTERNAL_AGENT_ACCESS_MODE!=="pilot")return false;
+ const request=await tx(pool,async c=>{
+  await c.query("UPDATE nevo_engine.self_research_requests SET state='failed',finished_at=now() WHERE state IN ('queued','running') AND expires_at<=now()");
+  const {rows:[r]}=await c.query("SELECT id,agent_id::text,owner,task,extract(epoch from expires_at)::bigint::text AS deadline FROM nevo_engine.self_research_requests WHERE state='queued' AND expires_at>now() ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED");
+  if(!r)return null;
+  const updated=await c.query("UPDATE nevo_engine.self_research_requests SET state='running' WHERE id=$1 AND state='queued'",[r.id]);
+  if(updated.rowCount!==1)throw Error("Research claim lost");
+  return r;
+ });
+ if(!request)return false;
+ const check=async()=>{
+  if(!researchEnabled(request.owner,env)||clock()>=Number(request.deadline)||!SELF_RESEARCH_TYPES.includes(request.task?.type))throw Error("Research authorization unavailable");
+  await ownerCheck(provider,vault,request.agent_id,request.owner);
+  await preferenceCheck(pool,request.agent_id,request.owner,request.task.type);
+ };
+ try{
+  await check();
+  const output=await execute(normalizeCapabilityTask(request.task),provider);
+  if(output?.paymentAuthorized!==false)throw Error("Invalid research result");
+  const evidence=await verify(request.task,output,provider);
+  if(evidence?.state!=="evidence_verified"||evidence.resultDigest!==output.digest||evidence.taskType!==request.task.type||evidence.paymentAuthorized!==false)throw Error("Research verification failed");
+  await check();
+  const r=await pool.query("UPDATE nevo_engine.self_research_requests SET state='verified',result=$2::jsonb,evidence=$3::jsonb,finished_at=now() WHERE id=$1 AND state='running' AND expires_at>now()",[request.id,JSON.stringify(output),JSON.stringify(evidence)]);
+  if(r.rowCount===1)return true;
+ }catch{/* Do not expose RPC errors or retry a consumed request. */}
+ await pool.query("UPDATE nevo_engine.self_research_requests SET state='failed',finished_at=now() WHERE id=$1 AND state='running'",[request.id]);
+ return true;
+}
