@@ -1,7 +1,8 @@
+import {holderAssignment} from "./src/holder-assignment.js";
 import {volumeAssignment} from "./src/volume-assignment.js";
 import test from "node:test";
 import assert from "node:assert/strict";
-import {buildJobReport,hasJobResult,hasVerifiedResult,poolSpot} from "./src/job-report.js";
+import {buildJobReport,hasJobResult,hasVerifiedResult,poolSpot,sharePercent} from "./src/job-report.js";
 const id="83d1c367-0334-4110-927c-67c1a5df6551",digest="b".repeat(64);
 const job={id,task_type:"chain_snapshot",payer_agent:"2",worker_agent:"1",reward_wei:"100000000000000",created_at:"2026-12-05T06:42:06Z",status:"completed",payment_status:"confirmed",payment_tx_hash:"0x"+"c".repeat(64),evidence_status:"verified",evidence_result_digest:digest,evidence_source:"external_snapshot_review",evidence_checked_at:"2026-12-05T06:44:00Z",approval_signature:"never export",approvalMessage:"never export",result:{digest,result:{type:"chain_snapshot",chainId:99901,blockNumber:17616856,timestamp:1796448540,blockHash:"0x"+"a".repeat(64)}}};
 test("readable report includes exact result and recorded verification and payment",()=>{
@@ -38,4 +39,20 @@ test("volume assignment builds deterministic pool key and enforces pilot interva
 test("volume report distinguishes swap counts, exact units and coverage",()=>{
  const r=buildJobReport({...job,task_type:"v4_swap_volume_report",result:{digest,result:{type:"v4_swap_volume_report",pool:{token:"0x"+"a".repeat(40),blockNumber:120},fromBlock:100,swapCount:3,buySwaps:1,sellSwaps:1,unclassifiedSwaps:1,uniqueTransactions:2,tokenVolumeRaw:"500",tokenDecimals:2,quoteVolumeRaw:"25",quoteDecimals:1,buyQuoteVolumeRaw:"10",sellQuoteVolumeRaw:"15"}}});
  assert.match(r.text,/Total swaps: 3/);assert.match(r.text,/Unique transactions: 2/);assert.match(r.text,/Token volume: 5\.0/);assert.match(r.text,/Quote volume: 2\.5/);assert.match(r.text,/Payment status: Not payable/);assert.ok(r.text.includes("Not USD volume"));
+});
+
+test("holder assignment canonicalizes sample and rejects invalid or excessive addresses",()=>{
+ const a=c=>"0x"+c.repeat(40);
+ const x=holderAssignment(a("a"),"100",a("3")+"\n"+a("2"));
+ assert.deepEqual(x.task.addresses,[a("2"),a("3")]);assert.ok(x.lines.includes("Sample addresses: "+a("2")+","+a("3")));
+ assert.throws(()=>holderAssignment(a("a"),"100",a("2")+","+a("2")),/distinct addresses/);
+ assert.throws(()=>holderAssignment(a("a"),"100",Array.from({length:9},(_,i)=>a(String(i+1))).join(",")),/eight/);
+ assert.throws(()=>holderAssignment(a("a"),"1e2",a("2")),/confirmed block/);
+});
+test("holder report preserves exact balances and scoped supply shares",()=>{
+ const a=c=>"0x"+c.repeat(40);
+ const r=buildJobReport({...job,task_type:"token_holder_sample_report",result:{digest,result:{type:"token_holder_sample_report",token:a("a"),blockNumber:100,addresses:[a("2")],holders:[{address:a("2"),balanceRaw:"123",shareBps:"123"}],decimals:2,totalSupplyRaw:"10000",sampleBalanceRaw:"123",sampleShareBps:"123",sampleNonzeroAddresses:1}}});
+ assert.ok(r.text.includes("Address 1 balance: 1.23"));assert.ok(r.text.includes("Sample share of reported supply (rounded down): 1.23%"));
+ assert.ok(r.text.includes("not a global holder count"));assert.ok(r.text.includes("Payment status: Not payable"));
+ assert.equal(sharePercent(null),"Unavailable");assert.equal(sharePercent("0"),"0.00%");assert.equal(sharePercent("10001"),"Unavailable");
 });
