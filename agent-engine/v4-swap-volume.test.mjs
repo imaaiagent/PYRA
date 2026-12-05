@@ -30,6 +30,8 @@ test("direction, gross volume, and swap count versus unique transaction count",a
  const inverse=summarizeSwaps(logs.map(l=>decodeSwap(l,poolId)),true);assert.equal(inverse.buyQuoteVolumeRaw,"300");
  assert.deepEqual(await executeJob(task,fixture()),out);
  assert.equal((await verifyV4VolumeReport(task,out,fixture())).state,"evidence_verified");
+ const reordered=JSON.parse(JSON.stringify(out,(k,v)=>v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).reverse()):v));
+ assert.equal((await verifyV4VolumeReport(task,reordered,fixture())).state,"evidence_verified");
  assert.equal((await executeV4VolumeReport(task,fixture([...logs].reverse()))).digest,out.digest);
 });
 test("empty range is scoped zero, not global volume",async()=>{
