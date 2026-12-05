@@ -244,3 +244,11 @@ CREATE TABLE IF NOT EXISTS nevo_engine.settlement_reservations (
 );
 CREATE INDEX IF NOT EXISTS settlement_reservations_payer_day_idx ON nevo_engine.settlement_reservations(payer_agent,usage_day);
 COMMIT;
+
+CREATE TABLE IF NOT EXISTS nevo_engine.agent_capability_preferences (
+ agent_id numeric(78,0) PRIMARY KEY CHECK(agent_id>0),
+ owner text NOT NULL CHECK(owner ~ '^0x[0-9a-f]{40}$'),
+ capabilities jsonb NOT NULL CHECK(jsonb_typeof(capabilities)='array' AND jsonb_array_length(capabilities)<=14),
+ revision integer NOT NULL CHECK(revision>0),
+ updated_at timestamptz NOT NULL DEFAULT now()
+);
