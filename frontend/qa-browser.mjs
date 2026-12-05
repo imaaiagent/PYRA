@@ -121,7 +121,7 @@ try{
  let signed=false,ownerRequests=0;
  await page.addInitScript(({owner,other,signature})=>{
    let account=owner;const handlers=new Map();
-   window.ethereum={isMetaMask:true,request:async({method})=>{if(method==="eth_accounts"||method==="eth_requestAccounts")return [account];if(method==="eth_chainId")return "0x1863d";if(method==="personal_sign")return signature;throw Error("Unsupported mock wallet call");},on:(name,fn)=>{if(!handlers.has(name))handlers.set(name,new Set());handlers.get(name).add(fn);},removeListener:(name,fn)=>handlers.get(name)?.delete(fn)};
+   window.ethereum={isMetaMask:true,request:async({method})=>{if(method==="eth_accounts"||method==="eth_requestAccounts")return [account];if(method==="eth_chainId")return "0x1863d";if(method==="eth_blockNumber")return "0x100";if(method==="personal_sign")return signature;throw Error("Unsupported mock wallet call");},on:(name,fn)=>{if(!handlers.has(name))handlers.set(name,new Set());handlers.get(name).add(fn);},removeListener:(name,fn)=>handlers.get(name)?.delete(fn)};
    window.qaSwitchAccount=()=>{account=other;for(const f of handlers.get("accountsChanged")??[])f([account]);};
  },{owner,other,signature});
  await page.route("**/api/auth/session",r=>r.fulfill({json:{address:signed?owner:null}}));
@@ -132,6 +132,16 @@ try{
  const agent2={...agent,id:"2",name:"Owned Beta"};
  const detail={owner,agent:{...agent,operator:"0x"+"00".repeat(20),dailyLimitWei:"0",maxPaymentWei:"0"},runtime:null,account:{earned_wei:"100000000000000",spent_wei:"0",settled_jobs:"1"},jobs:[],decisions:[]};
  await page.route("**/api/my-agents**",r=>{ownerRequests++;if(!signed)return r.fulfill({status:401,json:{error:"Sign first"}});return r.fulfill({json:r.request().url().endsWith("/1")?detail:{owner,agents:[agent,agent2],nextBefore:null}});});
+ let researchRequests=[];
+ await page.route("**/api/my-agents/1/research",r=>{
+  if(!signed)return r.fulfill({status:401,json:{error:"Sign first"}});
+  if(r.request().method()==="POST"){
+   const b=r.request().postDataJSON();assert.equal(b.agentId,"1");assert.equal(b.signature,signature);assert.equal(b.task.type,"token_supply_report");assert.equal(b.task.blockNumber,240);assert.equal(b.task.token,"0x"+"33".repeat(20));
+   researchRequests=[{id:b.id,task:b.task,state:"verified",result:{result:{...b.task,name:"Test Token",symbol:"TEST",decimals:0,totalSupplyRaw:"100"},digest:"fixture-digest"}}];
+   return r.fulfill({status:201,json:{id:b.id,agentId:"1",state:"queued",paymentAuthorized:false}});
+  }
+  return r.fulfill({json:{agentId:"1",owner,enabled:true,supportedTypes:["token_supply_report","contract_security_report"],requests:researchRequests,paymentAuthorized:false}});
+ });
  let capabilityRevision=0,capabilitySelections=[];
  await page.route("**/api/my-agents/1/capabilities",r=>{
   if(!signed)return r.fulfill({status:401,json:{error:"Sign first"}});
@@ -158,6 +168,7 @@ try{
  for(const [label,heading] of [["Intelligence","Intelligence"],["Economy","Recent jobs"],["Vault","Mainnet Vault"],["Settings","Agent Runtime"]]){
  await workspace.getByRole("button",{name:label,exact:true}).click();
  await page.getByRole("heading",{name:heading,exact:true}).waitFor();
+ if(label==="Intelligence"){await page.getByRole("heading",{name:"Autonomous research",exact:true}).waitFor();const research=page.locator(".my-agent-panel").filter({has:page.getByRole("heading",{name:"Autonomous research",exact:true})});await research.getByLabel("Contract address",{exact:true}).fill("0x"+"33".repeat(20));await research.getByRole("button",{name:"Sign and queue research",exact:true}).click();await research.getByText("Test Token (TEST) · Total supply 100",{exact:true}).waitFor({timeout:15000});}
  if(label==="Vault"){await page.getByText("Settlement settings",{exact:true}).click();await page.getByRole("heading",{name:"Settlement authorization",exact:true}).waitFor();assert.equal(await page.getByLabel("Payer agent ID",{exact:true}).inputValue(),"1");assert.equal(await page.getByLabel("Payer agent ID",{exact:true}).getAttribute("readonly"),"");}
  if(label==="Settings"){await page.getByRole("heading",{name:"Agent capabilities",exact:true}).waitFor();const cap=page.locator(".my-agent-capability-option").filter({hasText:"Elysium chain snapshot"}).getByRole("checkbox");await cap.check();await page.getByRole("button",{name:"Sign and save capabilities",exact:true}).click();await page.getByText("Capability preferences saved.",{exact:true}).waitFor();assert.equal(capabilityRevision,1);assert.equal(await page.getByRole("button",{name:"Sign and save capabilities",exact:true}).isDisabled(),true);assert.equal(await page.getByLabel("Registered agent ID",{exact:true}).inputValue(),"1");assert.equal(await page.getByLabel("Registered agent ID",{exact:true}).getAttribute("readonly"),"");}
  }
@@ -168,7 +179,7 @@ try{
  await page.getByRole("heading",{name:"Sign first",exact:true}).waitFor();
  assert.equal(await page.locator(".my-agent-profile").count(),0);
  assert.equal(await page.locator(".my-agent-card").count(),0);
- await page.unroute("**/api/auth/session");await page.unroute("**/api/auth/challenge");await page.unroute("**/api/auth/verify");await page.unroute("**/api/auth/logout");await page.unroute("**/api/my-agents/1/capabilities");await page.unroute("**/api/my-agents**");
+ await page.unroute("**/api/auth/session");await page.unroute("**/api/auth/challenge");await page.unroute("**/api/auth/verify");await page.unroute("**/api/auth/logout");await page.unroute("**/api/my-agents/1/research");await page.unroute("**/api/my-agents/1/capabilities");await page.unroute("**/api/my-agents**");
  await page.reload({waitUntil:"domcontentloaded",timeout:45000});
  await page.getByRole("heading",{name:"Sign first",exact:true}).waitFor();
  console.log("PASS owner workspace sign gate, scoped tabs and account switch",device);
