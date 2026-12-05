@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from "node:util";
 import {createHash} from "node:crypto";
 import {Interface,id,toBeHex,toQuantity,keccak256} from "ethers";
 export const SECURITY_TASK="contract_security_report";
@@ -86,6 +87,6 @@ export async function executeSecurityReport(task,p){
 export async function verifySecurityReport(task,submitted,p){
  if(!submitted||Object.keys(submitted).sort().join(",")!=="digest,paymentAuthorized,result"||submitted.paymentAuthorized!==false)throw Error("Invalid security report envelope");
  const expected=await executeSecurityReport(task,p);
- if(!submitted.result||digest(submitted.result)!==expected.digest||submitted.digest!==expected.digest)throw Error("Security evidence mismatch");
+ if(!submitted.result||!isDeepStrictEqual(submitted.result,expected.result)||submitted.digest!==expected.digest)throw Error("Security evidence mismatch");
  return {state:"evidence_verified",taskType:SECURITY_TASK,resultDigest:expected.digest,paymentAuthorized:false};
 }
