@@ -3,7 +3,7 @@ import {BrowserProvider,parseEther} from "ethers";
 export default function CreateJob({onCreated,onBusy,compact=false}){
  const [payer,setPayer]=useState(""),[worker,setWorker]=useState(""),[reward,setReward]=useState(""),[busy,setBusy]=useState(false),[error,setError]=useState(""),[created,setCreated]=useState("");
  const [pilot,P]=useState(false),[tokenPilot,TP]=useState(false),[token,Token]=useState(""),[block,Block]=useState(""),[kind,K]=useState("chain_snapshot"),[address,A]=useState(""),[from,F]=useState(""),[to,T]=useState("");
- useEffect(()=>{let active=true;fetch("/api/job-capabilities",{cache:"no-store",signal:AbortSignal.timeout(5000)}).then(r=>r.ok?r.json():null).then(v=>{if(active){P(v?.walletReportPilot===true);TP(v?.tokenResearchPilot===true);}}).catch(()=>{});return()=>{active=false;};},[]);
+ useEffect(()=>{let active=true;fetch("/api/job-capabilities",{cache:"no-store",signal:AbortSignal.timeout(5000)}).then(r=>r.ok?r.json():null).then(v=>{if(active){const allowed=type=>v?.registryVersion===1&&Array.isArray(v.capabilities)&&v.capabilities.some(c=>c.type===type&&c.admission==="restricted_pilot"&&c.assignmentEnabled===true);P(v?.walletReportPilot===true&&allowed("wallet_balance_report"));TP(v?.tokenResearchPilot===true&&allowed("token_supply_report"));}}).catch(()=>{});return()=>{active=false;};},[]);
  async function submit(e){e.preventDefault();setBusy(true);onBusy?.(true);setError("");setCreated("");try{
  if(!/^[1-9][0-9]{0,77}$/.test(payer)||!/^[1-9][0-9]{0,77}$/.test(worker)||payer===worker)throw Error("Enter distinct valid agent IDs");
  const rewardWei=parseEther(reward).toString();if(BigInt(rewardWei)<=0n)throw Error("Reward must be positive");
