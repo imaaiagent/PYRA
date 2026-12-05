@@ -1,3 +1,4 @@
+import {assertAssignedCapability} from "./capability-registry.mjs";
 import {TOKEN_RESEARCH_TASK,normalizeTokenSupplyTask} from "./token-supply-report.mjs";
 import {assertTokenResearchParticipants,tokenResearchTaskLines} from "./token-research-pilot.mjs";
 import {normalizeWalletBalanceTask,WALLET_BALANCE_TASK} from "./wallet-balance-report.mjs";
@@ -20,7 +21,7 @@ export async function createSignedJob(pool,vault,provider,body,now=Math.floor(Da
  if(!block)throw Error("Missing block");
  const [payer,worker]=await Promise.all([vault.agents(body.payer,{blockTag:block.number}),vault.agents(body.worker,{blockTag:block.number})]);
  if(signer!==getAddress(payer.owner)||worker.owner===ZeroAddress||BigInt(body.rewardWei)>payer.balance)throw Error("Invalid owner, worker or balance");
- const task=body.task.type===WALLET_BALANCE_TASK?normalizeWalletBalanceTask(body.task):body.task.type===TOKEN_RESEARCH_TASK?normalizeTokenSupplyTask(body.task):{type:"chain_snapshot"};
+ const task=assertAssignedCapability(body.task);
  if(task.type===WALLET_BALANCE_TASK){
   assertPilotParticipants(payer,worker,env);
   if(!Number.isSafeInteger(block.number)||block.number-task.toBlock+1<12)throw Error("Report blocks must be confirmed");
