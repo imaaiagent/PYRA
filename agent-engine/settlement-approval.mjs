@@ -1,3 +1,4 @@
+import {assertExternalResultBinding} from "./settlement-evidence.mjs";
 import {getAddress,Contract,ZeroAddress} from "ethers";
 import {validateSettlementCandidate} from "./settlement-policy.mjs";
 import {verifyExternalSnapshot} from "./external-job-verification.mjs";
@@ -15,6 +16,7 @@ export async function approveSettlement({pool,provider,vault,jobId,env=process.e
  const {rows:[s]}=await c.query("SELECT s.* FROM nevo_engine.settlement_policies s JOIN nevo_engine.runtime_profiles r ON r.agent_id=s.agent_id WHERE s.agent_id=$1 AND lower(r.owner)=s.owner AND r.config->>'enabled'='true' FOR UPDATE OF s,r",[job.payer_agent]);
  if(!s||!externalOwnerAllowed(s.owner,env)){await c.query("ROLLBACK");return false;}
  const {rows:[p]}=await c.query("SELECT * FROM nevo_engine.external_job_proposals WHERE job_id=$1 FOR UPDATE",[jobId]);
+ assertExternalResultBinding(job,p);
  const evidence=await verifyExternalSnapshot({provider,proposal:p,job});
  const agent=await vault.agents(job.payer_agent);
  if(getAddress(agent.owner).toLowerCase()!==s.owner||agent.operator===ZeroAddress)throw Error("Owner or operator mismatch");
