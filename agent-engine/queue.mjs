@@ -1,7 +1,6 @@
-import {tokenResearchPilotEnabled,assertTokenResearchParticipants} from "./token-research-pilot.mjs";
-import {verifyTokenSupplyReport} from "./token-supply-report.mjs";
-import {walletReportPilotEnabled,assertPilotParticipants} from "./wallet-report-pilot.mjs";
-import {verifyWalletBalanceReport} from "./wallet-balance-report.mjs";
+import {nativeQueueTypes,isNativeQueueEnabled,verifyRegisteredTask} from "./capability-registry.mjs";
+import {assertTokenResearchParticipants} from "./token-research-pilot.mjs";
+import {assertPilotParticipants} from "./wallet-report-pilot.mjs";
 import {runSettlementApprovals} from "./settlement-approval.mjs";
 import {runHostedTick} from "./hosted-runner.mjs";
 import {runAutonomousReviews} from "./autonomous-review.mjs";
@@ -25,6 +24,7 @@ let hostedSlot=-1, payerHostedSlot=-1, settlementSlot=-1;
 let stopping=false;
 for(const signal of ["SIGINT","SIGTERM"]) process.on(signal,()=>{stopping=true;});
 async function runOne(type="chain_snapshot"){
+ if(!isNativeQueueEnabled(type,process.env))return false;
  const client=await pool.connect();
  try{
   await client.query("BEGIN");
@@ -34,8 +34,7 @@ async function runOne(type="chain_snapshot"){
   if(type==="wallet_balance_report"){const [payer,worker]=await Promise.all([vault.agents(job.payer_agent),vault.agents(job.worker_agent)]);assertPilotParticipants(payer,worker,process.env);}
   if(type==="token_supply_report"){const [payer,worker]=await Promise.all([vault.agents(job.payer_agent),vault.agents(job.worker_agent)]);assertTokenResearchParticipants(payer,worker,process.env);}
   const output=await executeJob(job.task,rpc);
-  if(type==="wallet_balance_report")await verifyWalletBalanceReport(job.task,output,rpc);
-  if(type==="token_supply_report")await verifyTokenSupplyReport(job.task,output,rpc);
+  if(type!=="chain_snapshot")await verifyRegisteredTask(job.task,output,rpc);
   await client.query("UPDATE nevo_engine.jobs SET result=$1::jsonb WHERE id=$2 AND status='pending'",[JSON.stringify(output),job.id]);
   await client.query("COMMIT");
   return true;
@@ -49,9 +48,7 @@ try{
    recoverySlot=currentRecoverySlot;
    try{await recoverStaleInference(pool);}catch(e){console.error("Inference recovery failed",e.code||e.name);}
   }
-  try{await runOne();}catch(e){console.error("Job processing failed",e.code||e.name);}
-  if(tokenResearchPilotEnabled(process.env)){try{await runOne("token_supply_report");}catch(e){console.error("Token research processing failed",e.code||e.name);}}
-  if(walletReportPilotEnabled(process.env)){try{await runOne("wallet_balance_report");}catch(e){console.error("Wallet report processing failed",e.code||e.name);}}
+  for(const type of nativeQueueTypes(process.env)){try{await runOne(type);}catch(e){console.error("Job processing failed",type,e.code||e.name);}}
   if(advisoryEnabled&&Math.floor(Date.now()/300000)!==lastSlot){
    lastSlot=Math.floor(Date.now()/300000);
    try{await scheduleOnce({pool,provider:rpc,vault,operator:process.env.ADVISORY_OPERATOR_ADDRESS,config:{profile:process.env.ADVISORY_PROFILE||"observer",payer:process.env.ADVISORY_PAYER,worker:process.env.ADVISORY_WORKER,rewardWei:process.env.ADVISORY_REWARD_WEI,costWei:process.env.ADVISORY_COST_WEI}});}catch(e){console.error("Advisory schedule failed",e.code||e.name);}
