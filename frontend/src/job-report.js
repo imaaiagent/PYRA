@@ -40,7 +40,22 @@ export function holderReportFields(r){
  }
  return fields;
 }
+export function intelligenceReportFields(r){
+ const sections=r.sections??{},fields=[["Token",r.token],["Confirmed block",r.blockNumber],["Block hash",r.blockHash],["Timestamp (UTC)",time(r.timestamp*1000)],["Coverage",r.coverage]];
+ for(const key of ["supply","security","launch","holders"]){
+  const out=sections[key],type=out?.result?.type;
+  if(!out){fields.push([key+" section","Not requested or unavailable"]);continue;}
+  if(Object.hasOwn(types,type)&&type!=="market_intelligence_report"){fields.push([key+" evidence digest",out.digest],...types[type].fields(out.result).map(([k,v])=>[key+" / "+k,v]));}
+ }
+ for(const [i,m] of (Array.isArray(sections.markets)?sections.markets.slice(0,4):[]).entries()){
+  fields.push(["Market "+(i+1)+" pool",m.poolId],["Market "+(i+1)+" volume digest",m.volume?.digest]);
+  if(m.volume?.result)fields.push(...volumeReportFields(m.volume.result).map(([k,v])=>["Market "+(i+1)+" / "+k,v]));
+ }
+ for(const [key,value] of Object.entries(r.availability??{}))fields.push(["Availability / "+key,value]);
+ return fields;
+}
 const types={
+ market_intelligence_report:{title:"Market intelligence",fields:intelligenceReportFields,note:"Bounded historical V4 launch-window research only; not an audit, global holder ranking, USD valuation, 24-hour volume or investment advice. No payment."},
  token_holder_sample_report:{title:"Holder sample analysis",fields:holderReportFields,note:"Only explicitly sampled addresses; not a global holder count, top-holder ranking or ownership distribution. Shares use reported total supply rounded down to basis points, not circulating supply. Addresses do not identify beneficial owners. No payment."},
  v4_swap_volume_report:{title:"Trading volume research",fields:volumeReportFields,note:"Single V4 pool and bounded confirmed block interval. Classified core swap deltas only; excludes unclassified volume and hook settlement adjustments. Not USD volume, 24-hour volume, or all-market activity. Unique transactions are not unique traders. No payment."},
  v4_token_launch_report:{title:"Token price & liquidity",fields:poolReportFields,note:"Bounded V4 launch-window discovery only; assumes persistent code history. No pools found does not imply no liquidity elsewhere. Historical spot ratio is not an executable quote or USD price; active liquidity is not TVL. Registry membership is not verified. No payment."},
