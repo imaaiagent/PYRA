@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from "node:util";
 import {createHash} from "node:crypto";
 import {discoverV4Pools} from "./v4-pool-discovery.mjs";
 import {executeV4Report} from "./v4-pool-report.mjs";
@@ -56,6 +57,6 @@ export async function executeV4TokenReport(task,p){
 export async function verifyV4TokenReport(task,submitted,p){
  if(!exact(submitted,["result","digest","paymentAuthorized"])||submitted.paymentAuthorized!==false)throw Error("Invalid V4 token report envelope");
  const expected=await executeV4TokenReport(task,p);
- if(!submitted.result||digest(submitted.result)!==expected.digest||submitted.digest!==expected.digest)throw Error("V4 token report evidence mismatch");
+ if(!submitted.result||!isDeepStrictEqual(submitted.result,expected.result)||submitted.digest!==expected.digest)throw Error("V4 token report evidence mismatch");
  return {state:"evidence_verified",taskType:V4_TOKEN_TASK,resultDigest:expected.digest,paymentAuthorized:false};
 }
