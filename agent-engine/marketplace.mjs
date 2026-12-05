@@ -1,8 +1,9 @@
+import {rankingSql,rankingFields} from "./agent-profiles.mjs";
 export async function discoverJobs(pool){
  const {rows}=await pool.query("SELECT id,payer_agent,worker_agent,reward_wei,task->>'type' AS task_type,status,created_at FROM nevo_engine.jobs WHERE status='pending' AND result IS NULL ORDER BY created_at DESC,id LIMIT 50");
  return {jobs:rows,mode:"assigned_jobs",escrowed:false};
 }
 export async function reputation(pool){
- const {rows}=await pool.query("SELECT j.worker_agent AS agent_id,COUNT(*)::text AS completed_jobs,SUM(j.reward_wei)::text AS earned_wei FROM nevo_engine.jobs j JOIN nevo_engine.payment_intents p ON p.job_id=j.id WHERE j.status='completed' AND p.status='confirmed' GROUP BY j.worker_agent ORDER BY SUM(j.reward_wei) DESC,j.worker_agent LIMIT 50");
- return {agents:rows,source:"confirmed_engine_settlements"};
+ const {rows}=await pool.query("SELECT * FROM ("+rankingSql+") metrics WHERE settled_jobs::numeric>0 OR verified_research::numeric>0 ORDER BY reputation::numeric DESC,earned_wei::numeric DESC,agent_id::numeric LIMIT 50",[null,null]);
+ return {agents:rows.map(r=>({agent_id:r.agent_id,completed_jobs:r.settled_jobs,earned_wei:r.earned_wei,...rankingFields(r)})),source:"recorded_verified_jobs_and_confirmed_engine_settlements",scope:"engine_activity_top_50_not_onchain_registry",includesInternalPilots:true};
 }
