@@ -1,7 +1,7 @@
 name: NEVOCOPS Engine CI
 on:
   push:
-    branches: [nevocops-mainnet]
+    branches: [nevocops-mainnet, nevocops-market-intelligence-assignment]
   pull_request:
     branches: [nevocops-mainnet]
 permissions:

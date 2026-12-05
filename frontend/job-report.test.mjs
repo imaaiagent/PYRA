@@ -1,3 +1,4 @@
+import {intelligenceAssignment} from "./src/intelligence-assignment.js";
 import {holderAssignment} from "./src/holder-assignment.js";
 import {volumeAssignment} from "./src/volume-assignment.js";
 import test from "node:test";
@@ -55,4 +56,19 @@ test("holder report preserves exact balances and scoped supply shares",()=>{
  assert.ok(r.text.includes("Address 1 balance: 1.23"));assert.ok(r.text.includes("Sample share of reported supply (rounded down): 1.23%"));
  assert.ok(r.text.includes("not a global holder count"));assert.ok(r.text.includes("Payment status: Not payable"));
  assert.equal(sharePercent(null),"Unavailable");assert.equal(sharePercent("0"),"0.00%");assert.equal(sharePercent("10001"),"Unavailable");
+});
+
+test("intelligence assignment supports optional canonical samples and rejects duplicates",()=>{
+ const a=c=>"0x"+c.repeat(40);
+ const x=intelligenceAssignment(a("a"),"100",a("3")+" "+a("2"));
+ assert.deepEqual(x.task.holderAddresses,[a("2"),a("3")]);
+ assert.deepEqual(intelligenceAssignment(a("a"),"100","").task.holderAddresses,[]);
+ assert.throws(()=>intelligenceAssignment(a("a"),"100",a("2")+" "+a("2")),/distinct addresses/);
+ assert.throws(()=>intelligenceAssignment(a("a"),"100",Array.from({length:9},(_,i)=>a(String(i+1))).join(",")),/eight/);
+});
+test("intelligence export includes scoped supply evidence and no payment",()=>{
+ const r=buildJobReport({...job,task_type:"market_intelligence_report",result:{digest,result:{type:"market_intelligence_report",sections:{supply:{digest,result:{type:"token_supply_report",totalSupplyRaw:"1000",decimals:2}},holders:null,markets:[]},availability:{usdPrice:"not_computed_no_oracle"}}}});
+ assert.match(r.text,/supply \/ Total supply: 10\.0/);
+ assert.match(r.text,/Payment status: Not payable/);
+ assert.match(r.text,/not_computed_no_oracle/);
 });
