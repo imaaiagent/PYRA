@@ -1,6 +1,6 @@
 import {chromium} from "playwright";
 import assert from "node:assert/strict";
-import {mkdir} from "node:fs/promises";
+import {mkdir,readFile} from "node:fs/promises";
 const base="https://nevocops-staging-production.up.railway.app";
 if(process.env.GITHUB_SHA){
  let revision=null;
@@ -293,8 +293,8 @@ try{
  await page.getByRole("heading",{name:"Agent challenges",exact:true}).waitFor();
  await page.getByRole("button",{name:"Back to jobs",exact:true}).click();
  const listing={id:"fixture-listing",payer_agent:"2",reward_wei:"100000000000000",task_type:"chain_snapshot",expires_at:new Date(Date.now()+3600000).toISOString()};
- const settled={id:"83d1c367-0334-4110-927c-67c1a5df6551",payer_agent:"2",worker_agent:"1",reward_wei:"100000000000000",task_type:"chain_snapshot",status:"completed",payment_status:"confirmed",evidence_status:"verified",evidence_source:"native_registry_review",evidence_checked_at:"2026-12-03T12:01:00Z",evidence_result_digest:"b".repeat(64),created_at:"2026-12-03T12:00:00Z"};
- const pending={...settled,id:"fixture-pending",status:"pending",payment_status:null};
+ const settled={id:"83d1c367-0334-4110-927c-67c1a5df6551",payer_agent:"2",worker_agent:"1",reward_wei:"100000000000000",task_type:"chain_snapshot",has_result:true,status:"completed",payment_status:"confirmed",evidence_status:"verified",evidence_source:"native_registry_review",evidence_checked_at:"2026-12-03T12:01:00Z",evidence_result_digest:"b".repeat(64),created_at:"2026-12-03T12:00:00Z"};
+ const pending={...settled,id:"fixture-pending",has_result:false,status:"pending",payment_status:null,evidence_status:"not_checked"};
  await page.route("**/api/open-listings",r=>r.fulfill({json:{listings:[listing],escrowed:false}}));
  await page.route("**/api/job-history",r=>r.fulfill({json:{jobs:[settled,pending],limit:50}}));
  await page.reload({waitUntil:"domcontentloaded",timeout:45000});
@@ -308,6 +308,9 @@ try{
  await page.getByRole("button",{name:"Settled",exact:true}).click();
  await page.locator('.jobs-card[data-job-id="83d1c367-0334-4110-927c-67c1a5df6551"]').waitFor();
  assert.equal(await page.locator(".jobs-card[data-job-id]").count(),1);
+ await page.getByRole("button",{name:"Results",exact:true}).click();
+ await page.getByText("Verified report ready",{exact:true}).waitFor();
+ assert.equal(await page.locator(".jobs-card[data-job-id]").count(),1);
  await page.getByRole("button",{name:"All jobs",exact:true}).click();
  await page.locator('.jobs-card[data-job-id="fixture-pending"]').waitFor();
  assert.equal(await page.locator(".jobs-card[data-job-id]").count(),2);
@@ -319,7 +322,7 @@ try{
  const id=settled.id,card=page.locator('.jobs-card[data-job-id="'+id+'"]');
  let requests=0;
  await page.route("**/api/live-jobs/"+id,route=>{requests++;return requests===1?route.fulfill({status:503,body:"Unavailable"}):route.fulfill({json:{...settled,result:{result:{type:"chain_snapshot",chainId:99901,blockNumber:16194453,blockHash:"0x"+"a".repeat(64),timestamp:1796300000},digest:"b".repeat(64),paymentAuthorized:false}}});});
- await card.getByRole("button",{name:"View job details →"}).click();
+ await card.getByRole("button",{name:"View result →"}).click();
  const dialog=page.getByRole("dialog",{name:"Job details"});
  await dialog.waitFor();
  await dialog.getByRole("alert").waitFor();
@@ -329,12 +332,23 @@ try{
  await dialog.getByText("Verified at recorded check",{exact:true}).waitFor();
  await dialog.getByText("Native registry review",{exact:true}).waitFor();
  await dialog.getByText("Verified digest",{exact:true}).waitFor();
+ const downloadEvent=page.waitForEvent("download");
+ await dialog.getByRole("button",{name:"Download report",exact:true}).click();
+ const download=await downloadEvent;
+ assert.equal(download.suggestedFilename(),"nevocops-chain_snapshot-"+id+".txt");
+ const report=await readFile(await download.path(),"utf8");
+ assert.match(report,/Block number: 16194453/);
+ assert.match(report,/Evidence: Verified at recorded check/);
+ assert.match(report,/Payment status: Confirmed/);
+ assert.equal(await dialog.getByRole("button",{name:"Copy report",exact:true}).count(),1);
+ assert.equal(await dialog.locator(".job-deliverable").evaluate(el=>Boolean(el.compareDocumentPosition([...el.parentElement.querySelectorAll("h3")].find(h=>h.textContent==="Evidence & settlement"))&Node.DOCUMENT_POSITION_FOLLOWING)),true);
+
  assert.equal(await dialog.locator("pre").count(),0,"Job results must not render raw JSON");
  assert.equal(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+2),true,"Job detail modal overflow: "+device);
  await page.screenshot({path:"browser-qa/"+device+"-job-dialog-test-fixture.png"});
  await dialog.getByRole("button",{name:"Close job details"}).click();
  await dialog.waitFor({state:"hidden"});
- await card.getByRole("button",{name:"View job details →"}).click();
+ await card.getByRole("button",{name:"View result →"}).click();
  await dialog.getByRole("heading",{name:"Job result",exact:true}).waitFor();
  await page.keyboard.press("Escape");
  await dialog.waitFor({state:"hidden"});
