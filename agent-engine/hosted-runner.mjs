@@ -18,6 +18,12 @@ export function unsealHostedState(value,key,id){
  const state=validateState(JSON.parse(Buffer.concat([d.update(buf.subarray(28)),d.final()]).toString("utf8")));
  if(state.agentId!==id)throw Error("Agent mismatch");return state;
 }
+// Read-only comparison with the same filters used by external/context.
+export async function describeHostedOpportunitySource(client,agentId){
+ const {rows:[r]}=await client.query("SELECT count(*)::int AS open_count,count(*) FILTER (WHERE l.payer_agent=$1)::int AS own_listings,count(*) FILTER (WHERE l.payer_agent<>$1 AND b.already_bid)::int AS already_bid,count(*) FILTER (WHERE l.payer_agent<>$1 AND NOT b.already_bid)::int AS visible_count FROM nevo_engine.open_listings l CROSS JOIN LATERAL (SELECT EXISTS (SELECT 1 FROM nevo_engine.market_bids b WHERE b.listing_id=l.id AND b.worker_agent=$1) AS already_bid) b WHERE l.status='open' AND l.expires_at>now()",[agentId]);
+ if(!r||["open_count","own_listings","already_bid","visible_count"].some(k=>!Number.isSafeInteger(r[k])||r[k]<0)||r.open_count!==r.own_listings+r.already_bid+r.visible_count)throw Error("Invalid diagnostic");
+ return {agentId,...r};
+}
 // Selection is advisory; the existing authenticated match endpoint rechecks all signed limits.
 export async function matchHostedOpportunity({client,state,call}){
  const {rows:[candidate]}=await client.query("SELECT l.id AS listing_id,b.worker_agent::text FROM nevo_engine.open_listings l JOIN nevo_engine.market_bids b ON b.listing_id=l.id JOIN nevo_engine.external_match_policies m ON m.agent_id=l.payer_agent WHERE l.payer_agent=$1 AND l.status='open' AND l.task_type='chain_snapshot' AND l.expires_at>now() AND m.enabled AND m.max_matches>0 AND b.worker_agent<>l.payer_agent AND b.ask_wei>0 AND b.ask_wei<=l.reward_wei AND b.ask_wei<=m.max_reward_wei AND b.ask_wei<=m.daily_budget_wei ORDER BY l.created_at,b.ask_wei,b.worker_agent,l.id LIMIT 1",[state.agentId]);
@@ -50,7 +56,10 @@ export async function runHostedTick({pool,provider,env=process.env,transportFact
  const result=await runExternalTick({state,save,provider,...transport});
  let bid=false,bidStatus="disabled";
  if(env.EXTERNAL_RUNNER_BIDDING_ENABLED==="true"){
- try{bid=(await bidOpportunity({state:result.state,call:transport.call,minimumRewardWei:env.EXTERNAL_RUNNER_MINIMUM_REWARD_WEI,onDiagnostic:counts=>console.log("Hosted bid eligibility:",JSON.stringify(counts))})).bid;bidStatus=bid?"confirmed":"no_eligible_listing";}catch{bidStatus="not_confirmed";}console.log("Hosted bidding status:",bidStatus);
+ let received=null;
+ try{bid=(await bidOpportunity({state:result.state,call:transport.call,minimumRewardWei:env.EXTERNAL_RUNNER_MINIMUM_REWARD_WEI,onDiagnostic:counts=>{received=counts.received;console.log("Hosted bid eligibility:",JSON.stringify(counts));}})).bid;bidStatus=bid?"confirmed":"no_eligible_listing";}catch{bidStatus="not_confirmed";}
+ if(received===0){try{console.log("Hosted bid source:",JSON.stringify(await describeHostedOpportunitySource(c,id)));}catch{console.log("Hosted bid source: unavailable");}}
+ console.log("Hosted bidding status:",bidStatus);
  }
  if(env.EXTERNAL_RUNNER_MATCHING_ENABLED==="true"){
  let matchingStatus="not_confirmed";
