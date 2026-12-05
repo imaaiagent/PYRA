@@ -8,7 +8,7 @@ test("recovery retries identical signed bytes and completes only after three con
  const raw=await w.signTransaction({chainId:99901,nonce:0,to:vault,value:0n,data:abi.encodeFunctionData("pay",[1,2,100000000000000n]),gasLimit:150000n,gasPrice:1000000000n,type:0});
  const row={job_id:"test",status:"signed",signed_transaction:raw,tx_hash:Transaction.from(raw).hash,operator_address:w.address,nonce:0,payer_agent:"1",worker_agent:"2",reward_wei:"100000000000000"};
  let receipt=null, confirmations=1, completed=0;
- const job={id:"test",status:"approved",approval_signature:"fixture-owner-approval"};
+ const job={id:"test",task:{type:"chain_snapshot"},status:"approved",approval_signature:"fixture-owner-approval"};
  const broadcasts=[];
  const log=abi.encodeEventLog(abi.getEvent("NevoPayment"),[1,2,100000000000000n]);
  const provider={getNetwork:async()=>({chainId:99901n}),getTransactionReceipt:async()=>receipt,broadcastTransaction:async bytes=>{broadcasts.push(bytes);}};
@@ -16,6 +16,13 @@ test("recovery retries identical signed bytes and completes only after three con
  const pool={connect:async()=>client};
  assert.equal(await recoverPayment(pool,provider,"test"),"uncertain");
  assert.equal(broadcasts.length,0);
+ const validTask=job.task;
+ for(const task of [undefined,{type:"unknown"},{type:"abi_codec_development"}]){
+  job.task=task;
+  await assert.rejects(recoverPayment(pool,provider,"test",{broadcast:true}),/Unsupported settlement task|Development settlement disabled/);
+  assert.equal(broadcasts.length,0);
+ }
+ job.task=validTask;
  job.approval_signature=null;
  await assert.rejects(recoverPayment(pool,provider,"test",{broadcast:true}),/Manual approval required/);
  assert.equal(broadcasts.length,0);
