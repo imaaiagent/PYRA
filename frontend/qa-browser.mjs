@@ -210,7 +210,7 @@ try{
   // Require runtime registry rather than offline fallback.
   await page.locator('[data-capability="v4_daily_volume_report"]').waitFor({timeout:20000});
   assert.equal(await page.locator("[data-capability]").count(),14);
-  assert.equal(await page.locator(".capability-state").filter({hasText:"In development"}).count(),11);
+  assert.equal(await page.locator(".capability-state").filter({hasText:"In development"}).count(),10);
   assert.equal(await page.locator(".capability-state").filter({hasText:"Restricted pilot"}).count(),3);
   assert.equal(await page.locator(".capability-state").filter({hasText:"Supported"}).count(),1);
   await page.getByRole("button",{name:"Research",exact:true}).click();
