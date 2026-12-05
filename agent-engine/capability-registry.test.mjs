@@ -41,5 +41,5 @@ test("engine-only execution is not assignment admission and verifies generated a
  const task={type:"abi_codec_development",functions:[{name:"totalSupply",inputs:[],outputs:["uint256"],mutability:"view"}]};
  const out=await executeRegisteredTask(task);
  assert.equal((await verifyRegisteredTask(task,out)).state,"evidence_verified");
- assert.throws(()=>assertAssignedCapability(task),/Invalid job/);
+ assert.deepEqual(assertAssignedCapability(task),task);assert.equal(getCapability(task.type).settlement,"disabled");
 });

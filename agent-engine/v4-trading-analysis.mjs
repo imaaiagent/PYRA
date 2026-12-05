@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from "node:util";
 import {createHash} from "node:crypto";
 import {normalizeForecastTask,executeForecastReport} from "./v4-forecast-report.mjs";
 import {executeV4Report} from "./v4-pool-report.mjs";
@@ -45,6 +46,6 @@ export async function executeTradingAnalysis(task,p){
 export async function verifyTradingAnalysis(task,submitted,p){
  if(!exact(submitted,["result","digest","paymentAuthorized"])||submitted.paymentAuthorized!==false)throw Error("Invalid trading analysis envelope");
  const expected=await executeTradingAnalysis(task,p);
- if(!submitted.result||digest(submitted.result)!==expected.digest||submitted.digest!==expected.digest)throw Error("Trading analysis evidence mismatch");
+ if(!submitted.result||!isDeepStrictEqual(submitted.result,expected.result)||submitted.digest!==expected.digest)throw Error("Trading analysis evidence mismatch");
  return {state:"evidence_verified",taskType:TRADING_ANALYSIS_TASK,resultDigest:expected.digest,paymentAuthorized:false};
 }

@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from "node:util";
 import {createHash} from "node:crypto";
 import {Interface} from "ethers";
 export const DEVELOPMENT_TASK="abi_codec_development";
@@ -73,6 +74,6 @@ export async function executeDevelopmentTask(task){
 export async function verifyDevelopmentTask(task,submitted){
  if(!exact(submitted,["result","digest","paymentAuthorized"])||submitted.paymentAuthorized!==false)throw Error("Invalid development envelope");
  const expected=await executeDevelopmentTask(task);
- if(!submitted.result||digest(submitted.result)!==expected.digest||submitted.digest!==expected.digest)throw Error("Development evidence mismatch");
+ if(!submitted.result||!isDeepStrictEqual(submitted.result,expected.result)||submitted.digest!==expected.digest)throw Error("Development evidence mismatch");
  return {state:"evidence_verified",taskType:DEVELOPMENT_TASK,resultDigest:expected.digest,paymentAuthorized:false};
 }
