@@ -59,7 +59,19 @@ export function forecastReportFields(r){
  for(const [i,x] of (Array.isArray(r.samples)?r.samples.slice(0,16):[]).entries())fields.push(["Sample "+(i+1)+" block",x.blockNumber],["Sample "+(i+1)+" block hash",x.blockHash],["Sample "+(i+1)+" sqrtPriceX96",x.sqrtPriceX96],["Sample "+(i+1)+" active liquidity (raw)",x.activeLiquidityRaw]);
  return fields;
 }
+export function tradingReportFields(r){
+ const s=r.summary??{},fields=[["Token",r.pool?.token],["Pool ID",r.pool?.poolId],["Block hash",r.blockHash],["Coverage",r.coverage],["Net buy quote (raw)",s.netBuyQuoteRaw],["Buy quote share",sharePercent(s.buyQuoteShareBps)],["LP fee (pips)",s.lpFeePips],["Observations",s.observations?.join(", ")],["Execution costs","Unavailable"],["Trade recommendation","None"],["Execution authorized","No"]];
+ if(r.sections?.state?.result){const p=r.sections.state.result;fields.push(["Spot quote",poolSpot(p)],["Active liquidity (raw)",p.activeLiquidityRaw],["Pool evidence digest",r.sections.state.digest]);}
+ if(r.sections?.volume?.result)fields.push(...volumeReportFields(r.sections.volume.result),["Volume evidence digest",r.sections.volume.digest]);
+ if(r.sections?.forecast?.result)fields.push(...forecastReportFields(r.sections.forecast.result),["Forecast evidence digest",r.sections.forecast.digest]);
+ return fields;
+}
+export function developmentReportFields(r){
+ return [["Generator",r.generator],["Function count",r.acceptance?.functionCount],["Vector count",r.acceptance?.vectorCount],["Acceptance",r.acceptance?.referenceCodecRoundTrips],["Artifact filename",r.artifact?.filename],["Artifact SHA-256",r.artifact?.sha256],["Generated source",r.artifact?.source],["Acceptance vectors",JSON.stringify(r.vectors??[])]];
+}
 const types={
+ v4_trading_analysis_report:{title:"Trading analysis",fields:tradingReportFields,note:"Historical single-pool evidence, not trading advice or execution authorization. No payment."},
+ abi_codec_development:{title:"ABI codec development",fields:developmentReportFields,note:"Deterministic read-only ABI codec generation only. No arbitrary code execution, repository writes or payment."},
  v4_pool_forecast_report:{title:"Pool forecasting",fields:forecastReportFields,note:"Historical single-pool model, block-based horizon and rolling backtest. Not a live performance record, calibrated probability, executable quote or trading signal. No payment."},
  market_intelligence_report:{title:"Market intelligence",fields:intelligenceReportFields,note:"Bounded historical V4 launch-window research only; not an audit, global holder ranking, USD valuation, 24-hour volume or investment advice. No payment."},
  token_holder_sample_report:{title:"Holder sample analysis",fields:holderReportFields,note:"Only explicitly sampled addresses; not a global holder count, top-holder ranking or ownership distribution. Shares use reported total supply rounded down to basis points, not circulating supply. Addresses do not identify beneficial owners. No payment."},
