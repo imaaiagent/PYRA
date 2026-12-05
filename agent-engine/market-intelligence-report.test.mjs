@@ -64,3 +64,12 @@ test("reject invalid scope, changing supply, RPC errors and modified evidence",a
  await assert.rejects(verifyIntelligenceReport(task,{...out,paymentAuthorized:true},fixture()),/Invalid intelligence report envelope/);
  assert.throws(()=>assertPayableTask({task}),/Intelligence settlement disabled/);
 });
+
+test("persisted JSONB key ordering preserves evidence but not modified nested values",async()=>{
+ const out=await executeIntelligenceReport(task,fixture());
+ const reorder=v=>Array.isArray(v)?v.map(reorder):v&&typeof v==="object"?Object.fromEntries(Object.keys(v).sort().reverse().map(k=>[k,reorder(v[k])])):v;
+ const persisted=JSON.parse(JSON.stringify(reorder(out)));
+ assert.equal((await verifyIntelligenceReport(task,persisted,fixture())).state,"evidence_verified");
+ persisted.result.sections.holders.result.sampleShareBps="9999";
+ await assert.rejects(verifyIntelligenceReport(task,persisted,fixture()),/evidence mismatch/);
+});
