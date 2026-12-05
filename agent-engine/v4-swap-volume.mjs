@@ -1,3 +1,4 @@
+import {isDeepStrictEqual} from "node:util";
 import {createHash} from "node:crypto";
 import {Interface} from "ethers";
 import {V4_MANAGER,normalizeV4Task,executeV4Report} from "./v4-pool-report.mjs";
@@ -85,6 +86,6 @@ export async function executeV4VolumeReport(task,p){
 export async function verifyV4VolumeReport(task,submitted,p){
  if(!exact(submitted,["result","digest","paymentAuthorized"])||submitted.paymentAuthorized!==false)throw Error("Invalid volume envelope");
  const expected=await executeV4VolumeReport(task,p);
- if(!submitted.result||digest(submitted.result)!==expected.digest||submitted.digest!==expected.digest)throw Error("Volume evidence mismatch");
+ if(!submitted.result||!isDeepStrictEqual(submitted.result,expected.result)||submitted.digest!==expected.digest)throw Error("Volume evidence mismatch");
  return {state:"evidence_verified",taskType:V4_VOLUME_TASK,resultDigest:expected.digest,paymentAuthorized:false};
 }
