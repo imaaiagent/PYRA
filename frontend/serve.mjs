@@ -23,6 +23,19 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
  const publicPreview=process.env.NEVOCOPS_PUBLIC_PREVIEW==="true";
  if(url.pathname==="/api/access-mode"&&req.method==="GET")return send(200,{mode:publicPreview?"public_preview":"pilot"});
  if(/^\/api\/auth\/(?:challenge|verify|session|logout)$/.test(url.pathname)){if(!allowed(req.method))return send(429,{error:"Rate limited"});return await walletAuth(req,res,send,url.pathname);}
+ const enrollmentRoute=/^\/api\/my-agents\/([1-9][0-9]{0,77})\/capabilities$/.exec(url.pathname);
+ if(enrollmentRoute&&["GET","POST"].includes(req.method)){
+  const owner=sessionOwner(req);if(!owner)return send(401,{error:"Sign first"});
+  if(publicPreview&&req.method==="POST")return send(403,{error:"Public preview is read-only"});
+  if(!base||!token)return send(503,{error:"Not configured"});if(!allowed(req.method))return send(429,{error:"Rate limited"});
+  let body;if(req.method==="POST"){
+   if(!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||""))return send(415,{error:"JSON required"});
+   const parts=[];let bytes=0;for await(const chunk of req){bytes+=chunk.length;if(bytes>4096)return send(413,{error:"Too large"});parts.push(chunk);}
+   body=Buffer.concat(parts).toString("utf8");
+  }
+  const upstream=await fetch(base+url.pathname.slice(4),{method:req.method,headers:{Authorization:"Bearer "+token,"X-Nevo-Owner":owner,"Content-Type":"application/json"},body,signal:AbortSignal.timeout(15000),redirect:"error",cache:"no-store"});
+  return send(upstream.status,await upstream.json());
+ }
  if(req.method==="GET"&&/^\/api\/my-agents(?:\/[1-9][0-9]{0,77})?$/.test(url.pathname)){
   const owner=sessionOwner(req);if(!owner)return send(401,{error:"Sign first"});
   const before=url.searchParams.get("before");if(before!==null&&(!/^[1-9][0-9]{0,77}$/.test(before)||url.pathname!=="/api/my-agents"))return send(400,{error:"Invalid cursor"});
