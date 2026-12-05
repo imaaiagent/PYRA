@@ -19,6 +19,8 @@ test("auto-select confirmed block and bounded code transition without asserting 
 test("fixed block report is reproducible and tampered evidence rejected",async()=>{
  const out=await executeV4TokenReport(task,fixture());
  assert.deepEqual(await executeJob(task,fixture()),out);
+ const reordered={...out,result:Object.fromEntries(Object.entries(out.result).reverse())};
+ assert.equal((await verifyV4TokenReport(task,reordered,fixture())).state,"evidence_verified");
  assert.equal((await verifyV4TokenReport(task,out,fixture())).state,"evidence_verified");
  await assert.rejects(verifyV4TokenReport(task,{...out,result:{...out.result,registryMembershipVerified:true}},fixture()),/evidence mismatch/);
  await assert.rejects(verifyV4TokenReport(task,{...out,paymentAuthorized:true},fixture()),/Invalid V4 token report envelope/);
