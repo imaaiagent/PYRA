@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {sealHostedState,unsealHostedState,runHostedTick,matchHostedOpportunity} from "./hosted-runner.mjs";
+import {sealHostedState,unsealHostedState,runHostedTick,matchHostedOpportunity,describeHostedOpportunitySource} from "./hosted-runner.mjs";
 const key="ab".repeat(32),token="nevo_"+"a".repeat(64),state={agentId:"1",token,expiresAt:Math.floor(Date.now()/1000)+7200,pending:{}};
 test("hosted checkpoint is randomized, authenticated and bound to agent",()=>{
  const a=sealHostedState(state,key,"1"),b=sealHostedState(state,key,"1");
@@ -46,4 +46,10 @@ test("hosted matching selects only payer-owned listings and uses delegated endpo
 test("hosted matching skips empty selection and rejects payment-authorized response",async()=>{
  assert.equal(await matchHostedOpportunity({client:{query:async()=>({rows:[]})},state,call:async()=>{throw Error("Unexpected call");}}),false);
  await assert.rejects(matchHostedOpportunity({client:{query:async()=>({rows:[{listing_id:"listing",worker_agent:"2"}]})},state,call:async()=>({listingId:"listing",jobId:"job",state:"matched",paymentAuthorized:true,escrowed:false})}),/Invalid matching receipt/);
+});
+
+test("empty context diagnostic distinguishes own listings from existing bids",async()=>{
+ const client={query:async(sql,args)=>{assert.deepEqual(args,["2"]);assert.match(sql,/l\.payer_agent=\$1/);assert.match(sql,/b\.worker_agent=\$1/);assert.match(sql,/l\.status='open'/);assert.match(sql,/l\.expires_at>now\(\)/);assert.ok(sql.startsWith("SELECT"));return {rows:[{open_count:4,own_listings:1,already_bid:2,visible_count:1}]};}};
+ assert.deepEqual(await describeHostedOpportunitySource(client,"2"),{agentId:"2",open_count:4,own_listings:1,already_bid:2,visible_count:1});
+ await assert.rejects(describeHostedOpportunitySource({query:async()=>({rows:[{open_count:5,own_listings:1,already_bid:2,visible_count:1}]})},"2"),/Invalid diagnostic/);
 });
