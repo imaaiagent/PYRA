@@ -132,6 +132,17 @@ try{
  const agent2={...agent,id:"2",name:"Owned Beta"};
  const detail={owner,agent:{...agent,operator:"0x"+"00".repeat(20),dailyLimitWei:"0",maxPaymentWei:"0"},runtime:null,account:{earned_wei:"100000000000000",spent_wei:"0",settled_jobs:"1"},jobs:[],decisions:[]};
  await page.route("**/api/my-agents**",r=>{ownerRequests++;if(!signed)return r.fulfill({status:401,json:{error:"Sign first"}});return r.fulfill({json:r.request().url().endsWith("/1")?detail:{owner,agents:[agent,agent2],nextBefore:null}});});
+ let capabilityRevision=0,capabilitySelections=[];
+ await page.route("**/api/my-agents/1/capabilities",r=>{
+  if(!signed)return r.fulfill({status:401,json:{error:"Sign first"}});
+  const common={agentId:"1",owner,mode:"preferences_only",executionAuthorized:false,paymentAuthorized:false};
+  if(r.request().method()==="POST"){
+   const b=r.request().postDataJSON();assert.equal(b.agentId,"1");assert.equal(b.revision,capabilityRevision);assert.equal(b.signature,signature);assert.deepEqual(b.capabilities,["chain_snapshot"]);
+   capabilityRevision++;capabilitySelections=b.capabilities;
+   return r.fulfill({json:{...common,revision:capabilityRevision,capabilities:capabilitySelections}});
+  }
+  return r.fulfill({json:{...common,revision:capabilityRevision,capabilities:capabilitySelections,directory:{capabilities:[{type:"chain_snapshot",title:"Elysium chain snapshot",description:"Read chain state",admission:"open_bidding"},{type:"v4_trading_analysis_report",title:"Trading analysis",description:"Research only",admission:"engine_only"}]}}});
+ });
  await page.reload({waitUntil:"domcontentloaded",timeout:45000});
  await page.getByRole("heading",{name:"Sign first",exact:true}).waitFor();
  assert.equal(ownerRequests,0,"Wallet connection alone must not load private agents");
@@ -148,7 +159,7 @@ try{
  await workspace.getByRole("button",{name:label,exact:true}).click();
  await page.getByRole("heading",{name:heading,exact:true}).waitFor();
  if(label==="Vault"){await page.getByText("Settlement settings",{exact:true}).click();await page.getByRole("heading",{name:"Settlement authorization",exact:true}).waitFor();assert.equal(await page.getByLabel("Payer agent ID",{exact:true}).inputValue(),"1");assert.equal(await page.getByLabel("Payer agent ID",{exact:true}).getAttribute("readonly"),"");}
- if(label==="Settings"){assert.equal(await page.getByLabel("Registered agent ID",{exact:true}).inputValue(),"1");assert.equal(await page.getByLabel("Registered agent ID",{exact:true}).getAttribute("readonly"),"");}
+ if(label==="Settings"){await page.getByRole("heading",{name:"Agent capabilities",exact:true}).waitFor();const cap=page.locator(".my-agent-capability-option").filter({hasText:"Elysium chain snapshot"}).getByRole("checkbox");await cap.check();await page.getByRole("button",{name:"Sign and save capabilities",exact:true}).click();await page.getByText("Capability preferences saved.",{exact:true}).waitFor();assert.equal(capabilityRevision,1);assert.equal(await page.getByRole("button",{name:"Sign and save capabilities",exact:true}).isDisabled(),true);assert.equal(await page.getByLabel("Registered agent ID",{exact:true}).inputValue(),"1");assert.equal(await page.getByLabel("Registered agent ID",{exact:true}).getAttribute("readonly"),"");}
  }
  await workspace.getByRole("button",{name:"Overview",exact:true}).click();
  assert.equal(await page.locator(".my-agents-page pre").count(),0);
@@ -157,7 +168,7 @@ try{
  await page.getByRole("heading",{name:"Sign first",exact:true}).waitFor();
  assert.equal(await page.locator(".my-agent-profile").count(),0);
  assert.equal(await page.locator(".my-agent-card").count(),0);
- await page.unroute("**/api/auth/session");await page.unroute("**/api/auth/challenge");await page.unroute("**/api/auth/verify");await page.unroute("**/api/auth/logout");await page.unroute("**/api/my-agents**");
+ await page.unroute("**/api/auth/session");await page.unroute("**/api/auth/challenge");await page.unroute("**/api/auth/verify");await page.unroute("**/api/auth/logout");await page.unroute("**/api/my-agents/1/capabilities");await page.unroute("**/api/my-agents**");
  await page.reload({waitUntil:"domcontentloaded",timeout:45000});
  await page.getByRole("heading",{name:"Sign first",exact:true}).waitFor();
  console.log("PASS owner workspace sign gate, scoped tabs and account switch",device);
