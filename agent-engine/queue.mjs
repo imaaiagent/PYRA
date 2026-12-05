@@ -1,3 +1,4 @@
+import {runSelfResearchOnce} from "./self-research.mjs";
 import {nativeQueueTypes,isNativeQueueEnabled,verifyRegisteredTask} from "./capability-registry.mjs";
 import {assertTokenResearchParticipants} from "./token-research-pilot.mjs";
 import {assertPilotParticipants} from "./wallet-report-pilot.mjs";
@@ -49,6 +50,7 @@ try{
    try{await recoverStaleInference(pool);}catch(e){console.error("Inference recovery failed",e.code||e.name);}
   }
   for(const type of nativeQueueTypes(process.env)){try{await runOne(type);}catch(e){console.error("Job processing failed",type,e.code||e.name);}}
+  try{await runSelfResearchOnce({pool,provider:rpc,vault});}catch(e){console.error("Self research failed",e.code||e.name);}
   if(advisoryEnabled&&Math.floor(Date.now()/300000)!==lastSlot){
    lastSlot=Math.floor(Date.now()/300000);
    try{await scheduleOnce({pool,provider:rpc,vault,operator:process.env.ADVISORY_OPERATOR_ADDRESS,config:{profile:process.env.ADVISORY_PROFILE||"observer",payer:process.env.ADVISORY_PAYER,worker:process.env.ADVISORY_WORKER,rewardWei:process.env.ADVISORY_REWARD_WEI,costWei:process.env.ADVISORY_COST_WEI}});}catch(e){console.error("Advisory schedule failed",e.code||e.name);}
