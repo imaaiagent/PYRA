@@ -1,3 +1,4 @@
+import {forecastAssignment} from "./src/forecast-assignment.js";
 import {intelligenceAssignment} from "./src/intelligence-assignment.js";
 import {holderAssignment} from "./src/holder-assignment.js";
 import {volumeAssignment} from "./src/volume-assignment.js";
@@ -71,4 +72,16 @@ test("intelligence export includes scoped supply evidence and no payment",()=>{
  assert.match(r.text,/supply \/ Total supply: 10\.0/);
  assert.match(r.text,/Payment status: Not payable/);
  assert.match(r.text,/not_computed_no_oracle/);
+});
+
+test("forecast assignment validates sampling limits and exports nonpayable historical metrics",()=>{
+ const a=c=>"0x"+c.repeat(40),fields={token:a("2"),currency0:a("0"),currency1:a("2"),fee:"8388608",tickSpacing:"200",hooks:a("3"),toBlock:"5000",sampleCount:"16",stepBlocks:"250"};
+ const {task,lines}=forecastAssignment(fields);
+ assert.equal(task.pool.blockNumber,5000);assert.equal(task.sampleCount,16);
+ assert.ok(lines.includes("Settlement: disabled (research trial only)"));
+ assert.throws(()=>forecastAssignment({...fields,sampleCount:"17"}),/sampling parameter/);
+ assert.throws(()=>forecastAssignment({...fields,stepBlocks:"251"}),/sampling parameter/);
+ const r=buildJobReport({...job,task_type:task.type,result:{digest,result:{...task,targetBlock:5250,forecastLogReturnBps:12,backtest:{drift:{maeLogBps:4},baseline:{maeLogBps:5}}}}});
+ assert.match(r.text,/Forecast log return \(bps\): 12/);
+ assert.match(r.text,/Payment status: Not payable/);
 });

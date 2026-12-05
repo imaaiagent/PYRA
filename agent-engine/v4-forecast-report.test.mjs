@@ -58,5 +58,11 @@ test("invalid scope, no liquidity, reorg, modified report and payments rejected"
  await assert.rejects(verifyForecastReport(task,{...out,result:{...out.result,forecastLogReturnBps:999}},fixture()),/evidence mismatch/);
  await assert.rejects(verifyForecastReport(task,{...out,paymentAuthorized:true},fixture()),/Invalid forecast report envelope/);
  assert.throws(()=>assertPayableTask({task}),/Forecast settlement disabled/);
- assert.throws(()=>creationMessage({id:"12345678-1234-4123-8123-123456789abc",payer:"1",worker:"2",rewardWei:"10",expiresAt:1200,task}),/Invalid job/);
+ const body={id:"12345678-1234-4123-8123-123456789abc",payer:"1",worker:"2",rewardWei:"10",expiresAt:1200,task};
+ assert.match(creationMessage(body),/Settlement: disabled/);
+ assert.throws(()=>creationMessage({...body,task:{...task,sampleCount:17}}),/sixteen samples/);
+ assert.throws(()=>creationMessage({...body,task:{...task,stepBlocks:251}}),/250 blocks/);
+ const reorder=v=>Array.isArray(v)?v.map(reorder):v&&typeof v==="object"?Object.fromEntries(Object.keys(v).sort().reverse().map(k=>[k,reorder(v[k])])):v;
+ assert.equal((await verifyForecastReport(task,JSON.parse(JSON.stringify(reorder(out))),fixture())).state,"evidence_verified");
 });
+
