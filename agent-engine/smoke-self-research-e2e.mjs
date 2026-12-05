@@ -106,6 +106,36 @@ try{
  const {rows:[poolFinal]}=await pool.query("SELECT count(*)::int AS payments FROM nevo_engine.payment_intents");
  assert.equal(poolFinal.payments,0);
  console.log("PASS isolated token pool assignment",JSON.stringify({blockNumber:poolTask.blockNumber,pools:poolStored.result.result.reports.length,evidence:poolStored.evidence_status,digest:poolStored.result.digest,paymentAuthorized:false,ownership:"fixture",database:"ephemeral_postgres"}));
+ // Historical nonzero pool fixture from the verified launch report.
+ const candidate=poolStored.result.result.reports.find(x=>x.report.result.poolId==="0xe50d57dffdd9ff44aa291c4542f5fd4df4da7e781c05e7c4844e546030b10be0");
+ assert.ok(candidate);
+ const p=candidate.report.result;
+ const volumeTask={type:"v4_swap_volume_report",pool:{type:"v4_pool_report",currency0:p.currency0,currency1:p.currency1,fee:p.fee,tickSpacing:p.tickSpacing,hooks:p.hooks,token:p.token,poolId:p.poolId,blockNumber:14136868},fromBlock:14136619};
+ const volumeInput={id:randomUUID(),payer:"1",worker:"2",rewardWei:"10",expiresAt:now()+300,task:volumeTask};
+ const volumeEnv={...assignmentEnv,VOLUME_RESEARCH_PILOT_ENABLED:"true"};
+ const createdVolume=await createSignedJob(pool,assignmentVault,worker,{...volumeInput,signature:await owner.signMessage(creationMessage(volumeInput))},now(),volumeEnv);
+ assert.equal(createdVolume.paymentAuthorized,false);
+ const vc=await pool.connect();
+ try{
+  await vc.query("BEGIN");
+  const {rows:[j]}=await vc.query("SELECT id,task FROM nevo_engine.jobs WHERE id=$1 AND status='pending' AND result IS NULL FOR UPDATE",[volumeInput.id]);
+  assert.ok(j);
+  const out=await executeRegisteredTask(j.task,worker);
+  await publishNativeResult(vc,j,out,verifier);
+  await vc.query("COMMIT");
+ }catch(e){await vc.query("ROLLBACK");throw e;}finally{vc.release();}
+ const {rows:[volumeStored]}=await pool.query("SELECT j.*,"+JOB_EVIDENCE_COLUMNS+" FROM nevo_engine.jobs j "+JOB_EVIDENCE_JOINS+" WHERE j.id=$1",[volumeInput.id]);
+ assert.equal(volumeStored.evidence_status,"verified");
+ assert.equal(volumeStored.status,"pending");
+ assert.throws(()=>approvalMessage(volumeStored),/settlement disabled/);
+ const volumeChecked=await verifyRegisteredTask(volumeTask,volumeStored.result,verifier);
+ assert.equal(volumeChecked.resultDigest,volumeStored.result.digest);
+ const {rows:[volumeFinal]}=await pool.query("SELECT count(*)::int AS payments FROM nevo_engine.payment_intents");
+ assert.equal(volumeFinal.payments,0);
+ const v=volumeStored.result.result;
+ assert.equal(v.swapCount,v.buySwaps+v.sellSwaps+v.unclassifiedSwaps);
+ console.log("PASS isolated swap volume assignment",JSON.stringify({fromBlock:v.fromBlock,toBlock:v.pool.blockNumber,swaps:v.swapCount,buySwaps:v.buySwaps,sellSwaps:v.sellSwaps,evidence:volumeStored.evidence_status,digest:volumeStored.result.digest,paymentAuthorized:false,ownership:"fixture",database:"ephemeral_postgres"}));
+
 
 
 }finally{worker.destroy();verifier.destroy();await pool.end();}
