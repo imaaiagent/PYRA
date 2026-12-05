@@ -54,7 +54,13 @@ export function intelligenceReportFields(r){
  for(const [key,value] of Object.entries(r.availability??{}))fields.push(["Availability / "+key,value]);
  return fields;
 }
+export function forecastReportFields(r){
+ const fields=[["Token",r.pool?.token],["Pool ID",r.pool?.poolId],["Origin block",r.pool?.blockNumber],["Target block",r.targetBlock],["Block hash",r.blockHash],["Sample count",r.sampleCount],["Step blocks",r.stepBlocks],["Model",r.model],["Forecast log return (bps)",r.forecastLogReturnBps],["Baseline log return (bps)",r.baselineForecastLogReturnBps],["Backtest predictions",r.backtest?.evaluatedPredictions],["Drift MAE (log bps)",r.backtest?.drift?.maeLogBps],["Drift RMSE (log bps)",r.backtest?.drift?.rmseLogBps],["Baseline MAE (log bps)",r.backtest?.baseline?.maeLogBps],["Baseline RMSE (log bps)",r.backtest?.baseline?.rmseLogBps],["Outcome status",r.outcomeStatus]];
+ for(const [i,x] of (Array.isArray(r.samples)?r.samples.slice(0,16):[]).entries())fields.push(["Sample "+(i+1)+" block",x.blockNumber],["Sample "+(i+1)+" block hash",x.blockHash],["Sample "+(i+1)+" sqrtPriceX96",x.sqrtPriceX96],["Sample "+(i+1)+" active liquidity (raw)",x.activeLiquidityRaw]);
+ return fields;
+}
 const types={
+ v4_pool_forecast_report:{title:"Pool forecasting",fields:forecastReportFields,note:"Historical single-pool model, block-based horizon and rolling backtest. Not a live performance record, calibrated probability, executable quote or trading signal. No payment."},
  market_intelligence_report:{title:"Market intelligence",fields:intelligenceReportFields,note:"Bounded historical V4 launch-window research only; not an audit, global holder ranking, USD valuation, 24-hour volume or investment advice. No payment."},
  token_holder_sample_report:{title:"Holder sample analysis",fields:holderReportFields,note:"Only explicitly sampled addresses; not a global holder count, top-holder ranking or ownership distribution. Shares use reported total supply rounded down to basis points, not circulating supply. Addresses do not identify beneficial owners. No payment."},
  v4_swap_volume_report:{title:"Trading volume research",fields:volumeReportFields,note:"Single V4 pool and bounded confirmed block interval. Classified core swap deltas only; excludes unclassified volume and hook settlement adjustments. Not USD volume, 24-hour volume, or all-market activity. Unique transactions are not unique traders. No payment."},
