@@ -8,7 +8,25 @@ const amount=v=>{try{return formatEther(v)+" HYPE";}catch{return "Unavailable";}
 const supply=r=>{try{return Number.isInteger(r.decimals)&&r.decimals>=0&&r.decimals<=80?formatUnits(BigInt(r.totalSupplyRaw),r.decimals):clean(r.totalSupplyRaw)+" raw units";}catch{return "Unavailable";}};
 const observed=v=>v?.status==="value_observed"?clean(v.value):clean(v?.status);
 const target=v=>v?clean(v.address)+" · "+(v.hasCode?"runtime code observed":"no runtime code"):"None observed";
+export function poolSpot(r){
+ try{
+  if(r?.priceStatus!=="available"||!/^\d{1,220}$/.test(r.priceNumerator)||!/^\d{1,220}$/.test(r.priceDenominator))return "Unavailable";
+  const n=BigInt(r.priceNumerator),d=BigInt(r.priceDenominator);if(n<=0n||d<=0n)return "Unavailable";
+  const scale=10n**12n,q=n*scale/d;
+  if(q===0n)return "<0.000000000001";
+  return (q/scale).toString()+"."+String(q%scale).padStart(12,"0").replace(/0+$/,"").padEnd(1,"0");
+ }catch{return "Unavailable";}
+}
+export function poolReportFields(r){
+ const fields=[["Token contract",r.token],["Block",r.blockNumber],["Block hash",r.blockHash],["Observed code boundary",r.codeBoundary?.presentBlock],["Discovery from block",r.discoveryScope?.fromBlock],["Discovery to block",r.discoveryScope?.toBlock],["Discovery status",r.status],["Pools found",Array.isArray(r.reports)?r.reports.length:null],["Registry membership verified","No"]];
+ for(const [i,p] of (Array.isArray(r.reports)?r.reports.slice(0,4):[]).entries()){
+  const v=p?.report?.result??{},prefix="Pool "+(i+1)+" ";
+  fields.push([prefix+"ID",v.poolId],[prefix+"quote currency",v.quoteToken],[prefix+"spot quote per token (truncated to 12 decimals)",poolSpot(v)],[prefix+"price status",v.priceStatus],[prefix+"exact numerator",v.priceNumerator],[prefix+"exact denominator",v.priceDenominator],[prefix+"active liquidity (raw, not TVL)",v.activeLiquidityRaw],[prefix+"LP fee (millionths)",v.lpFee],[prefix+"hook",v.hooks],[prefix+"evidence digest",p?.report?.digest]);
+ }
+ return fields;
+}
 const types={
+ v4_token_launch_report:{title:"Token price & liquidity",fields:poolReportFields,note:"Bounded V4 launch-window discovery only; assumes persistent code history. No pools found does not imply no liquidity elsewhere. Historical spot ratio is not an executable quote or USD price; active liquidity is not TVL. Registry membership is not verified. No payment."},
  contract_security_report:{title:"Contract security observations",fields:r=>[["Contract",r.contract],["Block",r.blockNumber],["Block hash",r.blockHash],["Runtime bytecode (bytes)",r.runtimeCodeBytes],["Runtime code hash",r.runtimeCodeHash],["Minimal proxy target",target(r.minimalProxyTarget)],["Implementation",target(r.implementation)],["Admin",target(r.admin)],["Beacon",target(r.beacon)],["Beacon target",target(r.beaconTarget)],["Owner getter",observed(r.owner)],["Paused getter",observed(r.paused)],["Indicators",Array.isArray(r.signals)&&r.signals.length?r.signals.join(", "):"No listed indicators observed"]],note:"Read-only standard proxy and getter observations. Not a security audit or proof of safety. No payment."},
  chain_snapshot:{title:"Elysium chain snapshot",fields:r=>[["Block number",r.blockNumber],["Chain ID",r.chainId],["Block timestamp (UTC)",time(r.timestamp*1000)],["Block hash",r.blockHash]],note:"Historical chain observation at the recorded block, not a current market report."},
  wallet_balance_report:{title:"Wallet balance report",fields:r=>[["Wallet",r.address],["From block",r.fromBlock],["From block hash",r.fromBlockHash],["To block",r.toBlock],["To block hash",r.toBlockHash],["Starting balance",amount(r.startBalanceWei)],["Ending balance",amount(r.endBalanceWei)],["Net balance change",amount(r.netChangeWei)]],note:"Net balance change is not a breakdown of transfers or trading profit."},
