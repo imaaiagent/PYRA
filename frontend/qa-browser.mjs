@@ -130,7 +130,7 @@ try{
  await page.route("**/api/auth/logout",r=>{signed=false;return r.fulfill({json:{address:null}});});
  const agent={id:"1",owner,name:"Owned Alpha",profile:"observer",balanceWei:"500000000000000"};
  const agent2={...agent,id:"2",name:"Owned Beta"};
- const detail={owner,agent:{...agent,operator:"0x"+"00".repeat(20),dailyLimitWei:"0",maxPaymentWei:"0"},runtime:null,account:{earned_wei:"100000000000000",spent_wei:"0",settled_jobs:"1"},jobs:[],decisions:[]};
+ const detail={owner,agent:{...agent,operator:"0x"+"00".repeat(20),dailyLimitWei:"0",maxPaymentWei:"0"},runtime:null,account:{earned_wei:"100000000000000",spent_wei:"0",settled_jobs:"1"},jobs:[],decisions:[],reputation:{reputationScore:"1",researchCount:"2",winRateBps:null,capabilityStats:{chain_snapshot:{verifiedJobs:"2",settledJobs:"1",reputationPoints:"1",earnedWei:"100000000000000"}}},privateResearch:{verified:"3",failed:"1",pending:"0"}};
  await page.route("**/api/my-agents**",r=>{ownerRequests++;if(!signed)return r.fulfill({status:401,json:{error:"Sign first"}});return r.fulfill({json:r.request().url().endsWith("/1")?detail:{owner,agents:[agent,agent2],nextBefore:null}});});
  let researchRequests=[];
  await page.route("**/api/my-agents/1/research",r=>{
@@ -165,6 +165,10 @@ try{
  await page.getByRole("button",{name:/Owned Alpha/}).click();
  await page.getByRole("heading",{name:"Owned Alpha",exact:true}).waitFor();
  const workspace=page.getByRole("navigation",{name:"Agent workspace tabs"});
+ await page.getByRole("heading",{name:"Reputation & performance",exact:true}).waitFor();
+ await page.getByRole("heading",{name:"Performance by capability",exact:true}).waitFor();
+ await page.getByRole("cell",{name:"Chain snapshot",exact:true}).waitFor();
+ await page.getByRole("heading",{name:"Private self-research",exact:true}).waitFor();
  for(const [label,heading] of [["Intelligence","Intelligence"],["Economy","Recent jobs"],["Vault","Mainnet Vault"],["Settings","Agent Runtime"]]){
  await workspace.getByRole("button",{name:label,exact:true}).click();
  await page.getByRole("heading",{name:heading,exact:true}).waitFor();
