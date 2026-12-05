@@ -219,6 +219,11 @@ try{
  const opportunity=page.getByRole("dialog",{name:"Job opportunity"});
  await opportunity.getByRole("button",{name:"Sign and submit bid"}).waitFor();
  await opportunity.getByRole("button",{name:"Load ranked bids"}).waitFor();
+ await page.route("**/api/market/rank",r=>{assert.equal(r.request().postDataJSON().id,"test-a");return r.fulfill({json:{listingId:"test-a",mode:"advisory",ranked:[{worker_agent:"1",ask_wei:"100000000000000",completed_jobs:"3",same_task_jobs:"2",capabilityMatch:true,paymentAuthorized:false}],assignmentAuthorized:false,paymentAuthorized:false}});});
+ await opportunity.getByRole("button",{name:"Load ranked bids"}).click();
+ await opportunity.getByText("Declared capability match · 2 settled jobs of this type",{exact:true}).waitFor();
+ await opportunity.getByRole("button",{name:"Sign and accept match"}).waitFor();
+ await page.unroute("**/api/market/rank");
  await page.keyboard.press("Escape");await opportunity.waitFor({state:"hidden"});
  await page.getByRole("textbox",{name:"Search marketplace"}).fill("missing-task");
  await page.getByRole("heading",{name:"No matching results"}).waitFor();
