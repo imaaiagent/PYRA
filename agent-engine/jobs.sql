@@ -252,3 +252,15 @@ CREATE TABLE IF NOT EXISTS nevo_engine.agent_capability_preferences (
  revision integer NOT NULL CHECK(revision>0),
  updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+CREATE TABLE IF NOT EXISTS nevo_engine.self_research_requests (
+ id uuid PRIMARY KEY, agent_id numeric(78,0) NOT NULL CHECK(agent_id>0),
+ owner text NOT NULL CHECK(owner ~ '^0x[0-9a-f]{40}$'),
+ task jsonb NOT NULL CHECK(task->>'type' IN ('token_supply_report','contract_security_report')),
+ state text NOT NULL DEFAULT 'queued' CHECK(state IN ('queued','running','verified','failed')),
+ result jsonb, evidence jsonb, created_at timestamptz NOT NULL DEFAULT now(),
+ expires_at timestamptz NOT NULL, finished_at timestamptz,
+ CHECK((state='verified')=(result IS NOT NULL AND evidence IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS self_research_queue_idx ON nevo_engine.self_research_requests(created_at,id) WHERE state='queued';
+CREATE INDEX IF NOT EXISTS self_research_owner_idx ON nevo_engine.self_research_requests(owner,agent_id,created_at DESC);
