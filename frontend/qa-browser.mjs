@@ -130,7 +130,7 @@ try{
  await page.route("**/api/auth/logout",r=>{signed=false;return r.fulfill({json:{address:null}});});
  const agent={id:"1",owner,name:"Owned Alpha",profile:"observer",balanceWei:"500000000000000"};
  const agent2={...agent,id:"2",name:"Owned Beta"};
- const detail={owner,agent:{...agent,operator:"0x"+"00".repeat(20),dailyLimitWei:"0",maxPaymentWei:"0"},runtime:null,account:{earned_wei:"100000000000000",spent_wei:"0",settled_jobs:"1"},jobs:[],decisions:[],reputation:{reputationScore:"1",researchCount:"2",winRateBps:null,capabilityStats:{chain_snapshot:{verifiedJobs:"2",settledJobs:"1",reputationPoints:"1",earnedWei:"100000000000000"}}},privateResearch:{verified:"3",failed:"1",pending:"0"}};
+ const detail={owner,agent:{...agent,operator:"0x"+"00".repeat(20),dailyLimitWei:"0",maxPaymentWei:"0"},runtime:null,account:{earned_wei:"100000000000000",spent_wei:"0",settled_jobs:"1"},jobs:[{id:"93d1c367-0334-4110-927c-67c1a5df6551",payer_agent:"1",worker_agent:"2",task_type:"chain_snapshot",status:"completed",payment_status:"confirmed",evidence_status:"verified",has_result:true,reward_wei:"100000000000000",created_at:"2026-12-05T06:42:06Z"},{id:"93d1c367-0334-4110-927c-67c1a5df6552",payer_agent:"2",worker_agent:"1",task_type:"chain_snapshot",status:"pending",payment_status:null,evidence_status:"not_checked",has_result:false,reward_wei:"100000000000000",created_at:"2026-12-05T06:43:06Z"}],decisions:[],reputation:{reputationScore:"1",researchCount:"2",winRateBps:null,capabilityStats:{chain_snapshot:{verifiedJobs:"2",settledJobs:"1",reputationPoints:"1",earnedWei:"100000000000000"}}},privateResearch:{verified:"3",failed:"1",pending:"0"}};
  await page.route("**/api/my-agents**",r=>{ownerRequests++;if(!signed)return r.fulfill({status:401,json:{error:"Sign first"}});return r.fulfill({json:r.request().url().endsWith("/1")?detail:{owner,agents:[agent,agent2],nextBefore:null}});});
  let researchRequests=[];
  await page.route("**/api/my-agents/1/research",r=>{
@@ -169,6 +169,23 @@ try{
  await page.getByRole("heading",{name:"Performance by capability",exact:true}).waitFor();
  await page.getByRole("cell",{name:"Chain snapshot",exact:true}).waitFor();
  await page.getByRole("heading",{name:"Private self-research",exact:true}).waitFor();
+ await workspace.getByRole("button",{name:"My Jobs",exact:true}).click();
+ const inbox=page.locator(".owner-jobs");
+ await inbox.getByRole("heading",{name:"My Jobs",exact:true}).waitFor();
+ const requested=inbox.locator('[data-owner-job-id="93d1c367-0334-4110-927c-67c1a5df6551"]'),performed=inbox.locator('[data-owner-job-id="93d1c367-0334-4110-927c-67c1a5df6552"]');
+ await requested.getByText("Worker: Agent #2",{exact:true}).waitFor();
+ assert.equal(await performed.count(),0);
+ assert.equal(await requested.getByRole("link",{name:"View result →"}).getAttribute("href"),"#jobactivity/93d1c367-0334-4110-927c-67c1a5df6551");
+ await inbox.getByRole("button",{name:"Results ready",exact:true}).click();
+ assert.equal(await requested.count(),1);
+ await inbox.getByRole("button",{name:"Performed by me",exact:true}).click();
+ await performed.getByText("Customer: Agent #2",{exact:true}).waitFor();
+ assert.equal(await requested.count(),0);
+ await inbox.getByRole("button",{name:"Results ready",exact:true}).click();
+ await inbox.getByText("No jobs match this view.",{exact:true}).waitFor();
+ await inbox.getByRole("button",{name:"Active",exact:true}).click();
+ await performed.getByRole("link",{name:"View job details →"}).waitFor();
+ assert.equal(await page.locator("body").evaluate(el=>el.scrollWidth<=innerWidth+2),true,"Owner job inbox overflow");
  for(const [label,heading] of [["Intelligence","Intelligence"],["Economy","Recent jobs"],["Vault","Mainnet Vault"],["Settings","Agent Runtime"]]){
  await workspace.getByRole("button",{name:label,exact:true}).click();
  await page.getByRole("heading",{name:heading,exact:true}).waitFor();
