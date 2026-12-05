@@ -1,3 +1,4 @@
+import {JOB_EVIDENCE_COLUMNS,JOB_EVIDENCE_JOINS} from "./job-evidence.mjs";
 import {rankingSql,rankingFields} from "./agent-profiles.mjs";
 import {getAddress} from "ethers";
 const validId=id=>typeof id==="string"&&/^[1-9][0-9]{0,77}$/.test(id)&&BigInt(id)<2n**256n;
@@ -29,7 +30,7 @@ export async function ownerDetail(pool,provider,vault,owner,id){
  const [runtime,account,history,decisions,rank,privateResearch]=await Promise.all([
  pool.query("SELECT p.agent_id::text,p.config,p.updated_at,a.report,a.created_at AS observed_at FROM nevo_engine.runtime_profiles p LEFT JOIN LATERAL (SELECT report,created_at FROM nevo_engine.runtime_activity WHERE agent_id=p.agent_id AND created_at>=p.updated_at ORDER BY slot DESC LIMIT 1) a ON true WHERE p.agent_id=$1 AND lower(p.owner)=$2",[id,owner]),
  pool.query("SELECT coalesce(sum(j.reward_wei) FILTER (WHERE j.worker_agent=$1),0)::text AS earned_wei,coalesce(sum(j.reward_wei) FILTER (WHERE j.payer_agent=$1),0)::text AS spent_wei,count(*) FILTER (WHERE j.worker_agent=$1)::text AS settled_jobs FROM nevo_engine.jobs j JOIN nevo_engine.payment_intents p ON p.job_id=j.id WHERE j.status='completed' AND p.status='confirmed' AND (j.worker_agent=$1 OR j.payer_agent=$1)",[id]),
- pool.query("SELECT j.id,j.payer_agent::text,j.worker_agent::text,j.reward_wei::text,j.status,j.created_at,p.status AS payment_status,p.tx_hash AS payment_tx_hash FROM nevo_engine.jobs j LEFT JOIN nevo_engine.payment_intents p ON p.job_id=j.id WHERE j.worker_agent=$1 OR j.payer_agent=$1 ORDER BY j.created_at DESC,j.id LIMIT 50",[id]),
+ pool.query("SELECT j.id,j.payer_agent::text,j.worker_agent::text,j.reward_wei::text,j.status,j.created_at,j.task->>'type' AS task_type,j.result IS NOT NULL AS has_result,p.status AS payment_status,p.tx_hash AS payment_tx_hash,"+JOB_EVIDENCE_COLUMNS+" FROM nevo_engine.jobs j LEFT JOIN nevo_engine.payment_intents p ON p.job_id=j.id "+JOB_EVIDENCE_JOINS+" WHERE j.worker_agent=$1 OR j.payer_agent=$1 ORDER BY j.created_at DESC,j.id LIMIT 50",[id]),
  pool.query("SELECT slot,profile,payer_agent::text,worker_agent::text,report,created_at FROM nevo_engine.decision_history WHERE payer_agent=$1 OR worker_agent=$1 ORDER BY created_at DESC LIMIT 30",[id]),
  pool.query(rankingSql,[id,id]),
  pool.query("SELECT count(*) FILTER (WHERE state='verified')::text AS verified,count(*) FILTER (WHERE state='failed')::text AS failed,count(*) FILTER (WHERE state IN ('queued','running'))::text AS pending FROM nevo_engine.self_research_requests WHERE agent_id=$1 AND owner=$2",[id,owner])
