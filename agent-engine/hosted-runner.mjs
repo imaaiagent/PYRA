@@ -50,7 +50,7 @@ export async function runHostedTick({pool,provider,env=process.env,transportFact
  const result=await runExternalTick({state,save,provider,...transport});
  let bid=false,bidStatus="disabled";
  if(env.EXTERNAL_RUNNER_BIDDING_ENABLED==="true"){
- try{bid=(await bidOpportunity({state:result.state,call:transport.call,minimumRewardWei:env.EXTERNAL_RUNNER_MINIMUM_REWARD_WEI})).bid;bidStatus=bid?"confirmed":"no_eligible_listing";}catch{bidStatus="not_confirmed";}console.log("Hosted bidding status:",bidStatus);
+ try{bid=(await bidOpportunity({state:result.state,call:transport.call,minimumRewardWei:env.EXTERNAL_RUNNER_MINIMUM_REWARD_WEI,onDiagnostic:counts=>console.log("Hosted bid eligibility:",JSON.stringify(counts))})).bid;bidStatus=bid?"confirmed":"no_eligible_listing";}catch{bidStatus="not_confirmed";}console.log("Hosted bidding status:",bidStatus);
  }
  if(env.EXTERNAL_RUNNER_MATCHING_ENABLED==="true"){
  let matchingStatus="not_confirmed";
