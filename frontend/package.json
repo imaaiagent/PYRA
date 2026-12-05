@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "npm run test:mcp && vite build",
     "preview": "vite preview --host 0.0.0.0 --port ${PORT:-4173}",
-    "test:mcp": "node --test mcp-gateway.test.mjs mcp-http.test.mjs"
+    "test:mcp": "node --test mcp-gateway.test.mjs mcp-http.test.mjs job-report.test.mjs"
   },
   "dependencies": {
     "react": "^18.3.1",
