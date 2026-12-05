@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {Wallet} from "ethers";
 import {approvalMessage,approveJob} from "./job-api.mjs";
 const owner=Wallet.createRandom();
-const job={id:"00000000-0000-4000-8000-000000000001",payer_agent:"1",worker_agent:"2",reward_wei:"1000",result:{digest:"abc"},status:"pending"};
+const job={id:"00000000-0000-4000-8000-000000000001",payer_agent:"1",worker_agent:"2",reward_wei:"1000",task:{type:"chain_snapshot"},result:{digest:"abc"},status:"pending"};
 const provider={getNetwork:async()=>({chainId:99901n})};
 const vault={agents:async()=>({owner:owner.address})};
 function fixture(row=job){
@@ -31,4 +31,13 @@ test("changed reward invalidates signature",async()=>{
 test("already approved job cannot be approved again",async()=>{
  const {pool}=fixture({...job,status:"approved"});
  await assert.rejects(approveJob(pool,vault,provider,job.id,await owner.signMessage(approvalMessage(job))),/Job not ready/);
+});
+
+test("missing and unknown task types cannot authorize settlement",async()=>{
+ for(const task of [undefined,{type:"unknown"},{type:"abi_codec_development"}]){
+  const row={...job,task}, {pool,queries}=fixture(row);
+  assert.throws(()=>approvalMessage(row),/Unsupported settlement task|Development settlement disabled/);
+  await assert.rejects(approveJob(pool,vault,provider,row.id,"invalid"),/Unsupported settlement task|Development settlement disabled/);
+  assert.ok(queries.includes("ROLLBACK"));assert.ok(!queries.some(q=>q.startsWith("UPDATE")));
+ }
 });
