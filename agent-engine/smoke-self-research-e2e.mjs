@@ -230,4 +230,46 @@ try{
  assert.equal(forecastFinal.payments,0);
  const fr=forecastStored.result.result;
  console.log("PASS isolated forecast assignment",JSON.stringify({originBlock:fr.pool.blockNumber,targetBlock:fr.targetBlock,samples:fr.samples.length,forecastLogReturnBps:fr.forecastLogReturnBps,drift:fr.backtest.drift,baseline:fr.backtest.baseline,evidence:forecastStored.evidence_status,digest:forecastStored.result.digest,paymentAuthorized:false,ownership:"fixture",database:"ephemeral_postgres"}));
+
+ const finalTasks=[
+  {task:{...forecastTask,type:"v4_trading_analysis_report",pool:{...forecastTask.pool,blockNumber:await worker.getBlockNumber()-16},fromBlock:0},flag:"TRADING_RESEARCH_PILOT_ENABLED"},
+  {task:{type:"abi_codec_development",functions:[{name:"totalSupply",inputs:[],outputs:["uint256"],mutability:"view"}]},flag:"DEVELOPMENT_PILOT_ENABLED"}
+ ];
+ finalTasks[0].task.fromBlock=finalTasks[0].task.pool.blockNumber-119;
+ for(const {task:finalTask,flag} of finalTasks){
+  const input={id:randomUUID(),payer:"1",worker:"2",rewardWei:"10",expiresAt:now()+300,task:finalTask};
+  const signed={...input,signature:await owner.signMessage(creationMessage(input))};
+  await assert.rejects(createSignedJob(pool,assignmentVault,worker,signed,now(),assignmentEnv),/pilot access/);
+  const created=await createSignedJob(pool,assignmentVault,worker,signed,now(),{...assignmentEnv,[flag]:"true"});
+  assert.equal(created.paymentAuthorized,false);
+  const client=await pool.connect();
+  try{
+   await client.query("BEGIN");
+   const {rows:[job]}=await client.query("SELECT id,task FROM nevo_engine.jobs WHERE id=$1 AND status='pending' AND result IS NULL FOR UPDATE",[input.id]);
+   assert.ok(job);
+   const out=await executeRegisteredTask(job.task,worker);
+   assert.equal(out.paymentAuthorized,false);
+   if(finalTask.type==="v4_trading_analysis_report"){
+    assert.equal(out.result.summary.executionAuthorized,false);
+    assert.equal(out.result.summary.tradeRecommendation,null);
+    assert.equal(out.result.sections.forecast.result.samples.length,12);
+   }else{
+    assert.equal(out.result.acceptance.referenceCodecRoundTrips,"passed");
+    assert.equal(out.result.acceptance.vectorCount,2);
+    assert.equal(out.result.artifact.filename,"abi-codec.mjs");
+   }
+   await publishNativeResult(client,job,out,verifier);
+   await client.query("COMMIT");
+  }catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}
+  const {rows:[stored]}=await pool.query("SELECT j.*,"+JOB_EVIDENCE_COLUMNS+" FROM nevo_engine.jobs j "+JOB_EVIDENCE_JOINS+" WHERE j.id=$1",[input.id]);
+  assert.equal(stored.evidence_status,"verified");
+  assert.equal(stored.status,"pending");
+  assert.equal(stored.evidence_result_digest,stored.result.digest);
+  assert.throws(()=>approvalMessage(stored),/settlement disabled/);
+  const checked=await verifyRegisteredTask(finalTask,stored.result,verifier);
+  assert.equal(checked.resultDigest,stored.result.digest);
+  const {rows:[counts]}=await pool.query("SELECT count(*)::int AS payments FROM nevo_engine.payment_intents");
+  assert.equal(counts.payments,0);
+  console.log("PASS isolated final capability assignment",JSON.stringify({task:finalTask.type,evidence:stored.evidence_status,digest:stored.result.digest,paymentAuthorized:false,ownership:"fixture",database:"ephemeral_postgres"}));
+ }
 }finally{worker.destroy();verifier.destroy();await pool.end();}
