@@ -17,7 +17,7 @@ test("MCP HTTP transport authenticates each request and isolates agent responses
  });
  await new Promise(resolve=>upstream.listen(0,"127.0.0.1",resolve));
  t.after(()=>{upstream.closeAllConnections();upstream.close();});
- const child=spawn(process.execPath,[fileURLToPath(new URL("./serve.mjs",import.meta.url))],{env:{...process.env,PORT:"0",ENGINE_INTERNAL_URL:"http://127.0.0.1:"+upstream.address().port,ENGINE_API_TOKEN:"internal-test-token",EXTERNAL_MCP_ENABLED:"true",EXTERNAL_MCP_ALLOWED_ORIGIN:"https://allowed.example"},stdio:["ignore","pipe","pipe"]});
+ const child=spawn(process.execPath,[fileURLToPath(new URL("./serve.mjs",import.meta.url))],{env:{...process.env,PORT:"0",ENGINE_INTERNAL_URL:"http://127.0.0.1:"+upstream.address().port,ENGINE_API_TOKEN:"internal-test-token",NEVOCOPS_PUBLIC_PREVIEW:"false",EXTERNAL_MCP_ENABLED:"true",EXTERNAL_MCP_ALLOWED_ORIGIN:"https://allowed.example"},stdio:["ignore","pipe","pipe"]});
  t.after(async()=>{if(child.exitCode===null&&child.signalCode===null){const done=once(child,"exit");child.kill();await done;}});
  const port=await new Promise((resolve,reject)=>{
   let output="";const timer=setTimeout(()=>reject(Error("Server startup timed out")),5000);
