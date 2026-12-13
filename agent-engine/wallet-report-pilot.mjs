@@ -1,3 +1,4 @@
+import {robinhoodVaultAddress} from "./robinhood-runtime.mjs";
 import {getAddress,verifyMessage,ZeroAddress} from "ethers";
 import {externalOwnerAllowed} from "./external-agents.mjs";
 import {normalizeWalletBalanceTask,verifyWalletBalanceReport,WALLET_BALANCE_TASK} from "./wallet-balance-report.mjs";
@@ -21,7 +22,7 @@ export async function validateReportApproval({job,provider,vault,signature,env=p
  return {payer,worker};
 }
 export function walletReportApprovalMessage(job){
- return ["NEVOCOPS wallet report payment approval v1","Chain: 4663","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Job: "+job.id,"Payer: "+job.payer_agent,"Worker: "+job.worker_agent,"Reward wei: "+job.reward_wei,...walletReportTaskLines(job.task),"Result digest: "+job.result.digest].join("\n");
+ return ["NEVOCOPS wallet report payment approval v1","Chain: 4663","Vault: "+robinhoodVaultAddress()+"","Job: "+job.id,"Payer: "+job.payer_agent,"Worker: "+job.worker_agent,"Reward wei: "+job.reward_wei,...walletReportTaskLines(job.task),"Result digest: "+job.result.digest].join("\n");
 }
 
 export async function validateWalletReportGas({provider,operator,tx,env=process.env}){

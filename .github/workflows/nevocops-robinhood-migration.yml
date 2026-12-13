@@ -21,6 +21,10 @@ jobs:
         working-directory: agent-engine
       - run: node --test robinhood-network.test.mjs robinhood-schema.test.mjs
         working-directory: agent-engine
+      - run: node --test capability-registry.test.mjs token-supply-report.test.mjs contract-security-report.test.mjs token-holder-sample.test.mjs wallet-balance-report.test.mjs v4-pool-report.test.mjs v4-pool-discovery.test.mjs v4-swap-volume.test.mjs v4-forecast-report.test.mjs v4-trading-analysis.test.mjs abi-codec-development.test.mjs
+        working-directory: agent-engine
+        env:
+          ROBINHOOD_VAULT_ADDRESS: "0x1111111111111111111111111111111111111111"
       - run: find . -maxdepth 1 -name "*.mjs" -exec node --check {} \;
         working-directory: agent-engine
       - run: npm install --ignore-scripts --no-audit --no-fund

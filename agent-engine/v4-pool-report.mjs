@@ -1,8 +1,9 @@
+import {ROBINHOOD_V4} from "./robinhood-network.mjs";
 import {createHash} from "node:crypto";
 import {AbiCoder,Interface,keccak256,toQuantity} from "ethers";
 export const V4_RESEARCH_TASK="v4_pool_report";
-export const V4_MANAGER=(process.env.ROBINHOOD_V4_POOL_MANAGER||"").toLowerCase();
-export const V4_STATE_VIEW=(process.env.ROBINHOOD_V4_STATE_VIEW||"").toLowerCase();
+export const V4_MANAGER=(process.env.ROBINHOOD_V4_POOL_MANAGER||ROBINHOOD_V4.poolManager).toLowerCase();
+export const V4_STATE_VIEW=(process.env.ROBINHOOD_V4_STATE_VIEW||ROBINHOOD_V4.stateView).toLowerCase();
 const ZERO="0x"+"0".repeat(40);
 const abi=new Interface(["function poolManager() view returns(address)","function getSlot0(bytes32) view returns(uint160,int24,uint24,uint24)","function getLiquidity(bytes32) view returns(uint128)","function decimals() view returns(uint8)"]);
 const exact=(o,k)=>o!==null&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).sort().join(",")===[...k].sort().join(",");

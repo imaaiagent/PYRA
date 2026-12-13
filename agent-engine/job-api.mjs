@@ -1,3 +1,4 @@
+import {robinhoodVaultAddress} from "./robinhood-runtime.mjs";
 import {researchPaymentEnabled,researchApprovalMessage,validateResearchApproval,RESEARCH_PAYMENT_TYPES} from "./research-settlement-pilot.mjs";
 import {assertPayableTask} from "./token-research-pilot.mjs";
 import {walletReportApprovalMessage,validateReportApproval} from "./wallet-report-pilot.mjs";
@@ -8,7 +9,7 @@ export function approvalMessage(job,env=process.env){
  if(RESEARCH_PAYMENT_TYPES.includes(job.task?.type)&&researchPaymentEnabled(job,env))return researchApprovalMessage(job);
  assertPayableTask(job);
  if(job.task?.type==="wallet_balance_report")return walletReportApprovalMessage(job);
- return ["NEVOCOPS job payment approval","Chain: 4663","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Job: "+job.id,"Payer: "+job.payer_agent,"Worker: "+job.worker_agent,"Reward wei: "+job.reward_wei,"Result digest: "+job.result.digest].join("\n");
+ return ["NEVOCOPS job payment approval","Chain: 4663","Vault: "+robinhoodVaultAddress()+"","Job: "+job.id,"Payer: "+job.payer_agent,"Worker: "+job.worker_agent,"Reward wei: "+job.reward_wei,"Result digest: "+job.result.digest].join("\n");
 }
 export async function createJob(pool,body){
  const payer=uint(body.payer),worker=uint(body.worker),reward=uint(body.rewardWei);

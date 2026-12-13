@@ -1,3 +1,4 @@
+import {robinhoodVaultAddress} from "./robinhood-runtime.mjs";
 import {getAddress,verifyMessage,ZeroAddress} from "ethers";
 import {verifyRegisteredTask,isNativeQueueEnabled} from "./capability-registry.mjs";
 import {externalOwnerAllowed} from "./external-agents.mjs";
@@ -9,7 +10,7 @@ export function researchPaymentEnabled(job,env=process.env){
 }
 export function researchApprovalMessage(job){
  if(!RESEARCH_PAYMENT_TYPES.includes(job?.task?.type)||!uuid.test(job.id)||!uint.test(String(job.payer_agent))||!uint.test(String(job.worker_agent))||String(job.payer_agent)===String(job.worker_agent)||!uint.test(String(job.reward_wei))||! /^[0-9a-f]{64}$/.test(job.result?.digest??""))throw Error("Invalid research approval");
- return ["NEVOCOPS research payment approval v1","Chain: 4663","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Job: "+job.id,"Payer: "+job.payer_agent,"Worker: "+job.worker_agent,"Reward wei: "+job.reward_wei,"Task: "+job.task.type,"Result digest: "+job.result.digest].join("\n");
+ return ["NEVOCOPS research payment approval v1","Chain: 4663","Vault: "+robinhoodVaultAddress()+"","Job: "+job.id,"Payer: "+job.payer_agent,"Worker: "+job.worker_agent,"Reward wei: "+job.reward_wei,"Task: "+job.task.type,"Result digest: "+job.result.digest].join("\n");
 }
 export async function validateResearchApproval({client,job,provider,vault,signature,env=process.env}){
  if(!researchPaymentEnabled(job,env))throw Error("Research settlement unavailable");
