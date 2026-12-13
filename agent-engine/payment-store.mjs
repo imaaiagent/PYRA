@@ -1,3 +1,4 @@
+import {researchPaymentEnabled,validateResearchApproval,validateResearchGas,RESEARCH_PAYMENT_TYPES} from "./research-settlement-pilot.mjs";
 import {recheckPayableEvidence,assertCurrentPaymentOperator} from "./settlement-evidence.mjs";
 import {assertPayableTask} from "./token-research-pilot.mjs";
 import {validateReportApproval,validateWalletReportGas} from "./wallet-report-pilot.mjs";
@@ -21,14 +22,16 @@ export async function stagePayment(pool,provider,signer,jobId,{delegated=false,e
  await c.query("SELECT pg_advisory_xact_lock(hashtext($1))",[operator]);
  const {rows:[job]}=await c.query("SELECT * FROM nevo_engine.jobs WHERE id=$1 AND status='approved' FOR UPDATE",[jobId]);
  if(!job||!job.approved_at)throw Error("Persisted owner approval required");
- assertPayableTask(job);
+ const research=RESEARCH_PAYMENT_TYPES.includes(job.task?.type);
+ if(research){if(delegated||!researchPaymentEnabled(job,env))throw Error("Manual research settlement unavailable");}else assertPayableTask(job);
  const vault=new Contract("0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD",["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],provider);
  if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
  const agent=await vault.agents(job.payer_agent);
  let authorization=null;
  if(delegated){authorization=await revalidateSettlement({client:c,provider,job,operator,env});}
- else if(!job.approval_signature||getAddress(verifyMessage(approvalMessage(job),job.approval_signature))!==getAddress(agent.owner))throw Error("Invalid persisted approval");
+ else if(!job.approval_signature||getAddress(verifyMessage(approvalMessage(job,env),job.approval_signature))!==getAddress(agent.owner))throw Error("Invalid persisted approval");
  assertCurrentPaymentOperator(agent,operator);
+ if(research)await validateResearchApproval({client:c,job,provider,vault,signature:job.approval_signature,env});
  if(!delegated&&job.task?.type==="chain_snapshot")await recheckPayableEvidence({client:c,provider,job});
  const report=job.task?.type==="wallet_balance_report";
  if(report){if(delegated)throw Error("Manual report approval required");const a=await validateReportApproval({job,provider,vault,signature:job.approval_signature,env,requirePayment:true});if(getAddress(a.payer.operator)!==getAddress(operator))throw Error("Report operator mismatch");}
@@ -39,6 +42,7 @@ export async function stagePayment(pool,provider,signer,jobId,{delegated=false,e
  const nonce=Math.max(pending,last.nonce===null?0:Number(last.nonce)+1);
  const p=await preparePayment({provider,signer,from:BigInt(job.payer_agent),to:BigInt(job.worker_agent),amount:BigInt(job.reward_wei),nonce});
  if(authorization)checkSignedGas(Transaction.from(p.raw),authorization.policy,authorization.balance);
+ if(research)await validateResearchGas({provider,operator,tx:Transaction.from(p.raw),env});
  if(report)await validateWalletReportGas({provider,operator,tx:Transaction.from(p.raw),env});
  await c.query("INSERT INTO nevo_engine.payment_intents(job_id,chain_id,operator_address,nonce,tx_hash,signed_transaction,status) VALUES($1,99901,$2,$3,$4,$5,'signed')",[jobId,operator,nonce,p.hash,p.raw]);
  await c.query("COMMIT");
@@ -59,14 +63,16 @@ export async function recoverPayment(pool,provider,jobId,{broadcast=false,delega
  if(env.SETTLEMENT_PAUSED==="true")throw Error("Settlement paused");
  const {rows:[job]}=await c.query("SELECT * FROM nevo_engine.jobs WHERE id=$1 FOR UPDATE",[jobId]);
  if(!job||job.status!=="approved")throw Error("Approved job required");
- assertPayableTask(job);
+ const research=RESEARCH_PAYMENT_TYPES.includes(job.task?.type);
+ if(research){if(delegated||!researchPaymentEnabled(job,env))throw Error("Manual research settlement unavailable");}else assertPayableTask(job);
  if(delegated){const a=await revalidateSettlement({client:c,provider,job,operator:p.operator_address,env});checkSignedGas(Transaction.from(p.signed_transaction),a.policy,a.balance);}
  else {
   if(!job.approval_signature)throw Error("Manual approval required");
   const vault=injectedVault??new Contract("0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD",["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],provider);
   const agent=await vault.agents(job.payer_agent);
   assertCurrentPaymentOperator(agent,p.operator_address);
-  if(getAddress(verifyMessage(approvalMessage(job),job.approval_signature))!==getAddress(agent.owner))throw Error("Invalid persisted approval");
+  if(getAddress(verifyMessage(approvalMessage(job,env),job.approval_signature))!==getAddress(agent.owner))throw Error("Invalid persisted approval");
+  if(research){await validateResearchApproval({client:c,job,provider,vault,signature:job.approval_signature,env});await validateResearchGas({provider,operator:p.operator_address,tx:Transaction.from(p.signed_transaction),env});}
   if(job.task.type==="chain_snapshot")await recheckPayableEvidence({client:c,provider,job});
  }
  if(job.task?.type==="wallet_balance_report"){
