@@ -36,12 +36,12 @@ export function rankCapabilityBids(listing,bids){
 }
 export async function recommendMatch(pool,id,provider,vault){
  if(typeof id!=="string"||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id))throw Error("Invalid listing ID");
- const {rows:[listing]}=await pool.query("SELECT * FROM nevo_engine.open_listings WHERE id=$1 AND status='open' AND expires_at>now()",[id]);
+ const {rows:[listing]}=await pool.query("SELECT * FROM nevo_robinhood.open_listings WHERE id=$1 AND status='open' AND expires_at>now()",[id]);
  if(!listing)throw Error("Listing unavailable");
  if(getCapability(listing.task_type)?.admission!=="open_bidding")throw Error("Capability not open for bids");
- const {rows}=await pool.query("SELECT b.worker_agent::text,b.ask_wei::text,cp.owner AS preference_owner,cp.capabilities,COALESCE(h.completed_jobs,'0') AS completed_jobs,COALESCE(h.same_task_jobs,'0') AS same_task_jobs FROM nevo_engine.market_bids b LEFT JOIN nevo_engine.agent_capability_preferences cp ON cp.agent_id=b.worker_agent LEFT JOIN LATERAL (SELECT count(*)::text AS completed_jobs,count(*) FILTER (WHERE j.task->>'type'=$2)::text AS same_task_jobs FROM nevo_engine.jobs j JOIN nevo_engine.payment_intents p ON p.job_id=j.id WHERE j.worker_agent=b.worker_agent AND j.status='completed' AND p.status='confirmed') h ON true WHERE b.listing_id=$1 ORDER BY b.worker_agent LIMIT $3",[id,listing.task_type,MAX_BIDS+1]);
+ const {rows}=await pool.query("SELECT b.worker_agent::text,b.ask_wei::text,cp.owner AS preference_owner,cp.capabilities,COALESCE(h.completed_jobs,'0') AS completed_jobs,COALESCE(h.same_task_jobs,'0') AS same_task_jobs FROM nevo_robinhood.market_bids b LEFT JOIN nevo_robinhood.agent_capability_preferences cp ON cp.agent_id=b.worker_agent LEFT JOIN LATERAL (SELECT count(*)::text AS completed_jobs,count(*) FILTER (WHERE j.task->>'type'=$2)::text AS same_task_jobs FROM nevo_robinhood.jobs j JOIN nevo_robinhood.payment_intents p ON p.job_id=j.id WHERE j.worker_agent=b.worker_agent AND j.status='completed' AND p.status='confirmed') h ON true WHERE b.listing_id=$1 ORDER BY b.worker_agent LIMIT $3",[id,listing.task_type,MAX_BIDS+1]);
  if(rows.length>MAX_BIDS)throw Error("Candidate limit exceeded");
- if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  const block=await provider.getBlock("latest");
  if(!block||!Number.isSafeInteger(block.number)||block.number<1||!/^0x[0-9a-f]{64}$/i.test(block.hash??""))throw Error("Matching block unavailable");
  const candidates=[];
@@ -57,7 +57,7 @@ export async function recommendMatch(pool,id,provider,vault){
  }
  const canonical=await provider.getBlock(block.number);
  if(canonical?.number!==block.number||canonical.hash?.toLowerCase()!==block.hash.toLowerCase())throw Error("Matching block changed");
- const {rows:[current]}=await pool.query("SELECT payer_agent::text,reward_wei::text,task_type FROM nevo_engine.open_listings WHERE id=$1 AND status='open' AND expires_at>now()",[id]);
+ const {rows:[current]}=await pool.query("SELECT payer_agent::text,reward_wei::text,task_type FROM nevo_robinhood.open_listings WHERE id=$1 AND status='open' AND expires_at>now()",[id]);
  if(!current||String(current.payer_agent)!==String(listing.payer_agent)||String(current.reward_wei)!==String(listing.reward_wei)||current.task_type!==listing.task_type)throw Error("Listing changed");
  return {listingId:id,taskType:listing.task_type,ranked:rankCapabilityBids(listing,candidates),mode:"advisory",rankingPolicy:"declared_capability_same_task_settlements_total_settlements_price_agent_id",evidenceBlock:block.number,evidenceBlockHash:block.hash,candidateLimit:MAX_BIDS,assignmentAuthorized:false,paymentAuthorized:false};
 }

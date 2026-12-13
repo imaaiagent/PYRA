@@ -3,7 +3,7 @@ const ZERO="0x0000000000000000000000000000000000000000";
 const min=(a,b)=>a<b?a:b;
 function id(v){if(typeof v!=="string"||!/^\d{1,78}$/.test(v)||BigInt(v)<1n||BigInt(v)>=2n**256n)throw Error("Invalid agent");return BigInt(v);}
 export async function rankOpportunities({provider,vault,operator,input}){
- if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  if(!Array.isArray(input.opportunities)||input.opportunities.length<1||input.opportunities.length>10)throw Error("Invalid opportunities");
  const block=await provider.getBlock("latest");
  if(!block)throw Error("Missing block");
@@ -23,7 +23,7 @@ export async function rankOpportunities({provider,vault,operator,input}){
  ranked.push({...result,payer:payer.toString(),worker:worker.toString(),taskType:o.taskType});
  }
  ranked.sort((a,b)=>a.decision!==b.decision?(a.decision==="recommend"?-1:1):BigInt(a.estimatedProfitWei)>BigInt(b.estimatedProfitWei)?-1:BigInt(a.estimatedProfitWei)<BigInt(b.estimatedProfitWei)?1:0);
- return {chainId:99901,block:block.number,ranked,mode:"advisory",costSource:"caller_estimate",paymentAuthorized:false};
+ return {chainId:4663,block:block.number,ranked,mode:"advisory",costSource:"caller_estimate",paymentAuthorized:false};
 }
 export async function explainRanking(report,{apiKey,model,fetcher=fetch}={}){
  if(!apiKey||!model)return {available:false,reason:"model_not_configured"};

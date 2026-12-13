@@ -1,6 +1,6 @@
 import {rankingSql,rankingFields} from "./agent-profiles.mjs";
 export async function discoverJobs(pool){
- const {rows}=await pool.query("SELECT id,payer_agent,worker_agent,reward_wei,task->>'type' AS task_type,status,created_at FROM nevo_engine.jobs WHERE status='pending' AND result IS NULL ORDER BY created_at DESC,id LIMIT 50");
+ const {rows}=await pool.query("SELECT id,payer_agent,worker_agent,reward_wei,task->>'type' AS task_type,status,created_at FROM nevo_robinhood.jobs WHERE status='pending' AND result IS NULL ORDER BY created_at DESC,id LIMIT 50");
  return {jobs:rows,mode:"assigned_jobs",escrowed:false};
 }
 export async function reputation(pool){
