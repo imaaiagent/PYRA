@@ -9,16 +9,16 @@ export function researchPaymentEnabled(job,env=process.env){
 }
 export function researchApprovalMessage(job){
  if(!RESEARCH_PAYMENT_TYPES.includes(job?.task?.type)||!uuid.test(job.id)||!uint.test(String(job.payer_agent))||!uint.test(String(job.worker_agent))||String(job.payer_agent)===String(job.worker_agent)||!uint.test(String(job.reward_wei))||! /^[0-9a-f]{64}$/.test(job.result?.digest??""))throw Error("Invalid research approval");
- return ["NEVOCOPS research payment approval v1","Chain: 99901","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Job: "+job.id,"Payer: "+job.payer_agent,"Worker: "+job.worker_agent,"Reward wei: "+job.reward_wei,"Task: "+job.task.type,"Result digest: "+job.result.digest].join("\n");
+ return ["NEVOCOPS research payment approval v1","Chain: 4663","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Job: "+job.id,"Payer: "+job.payer_agent,"Worker: "+job.worker_agent,"Reward wei: "+job.reward_wei,"Task: "+job.task.type,"Result digest: "+job.result.digest].join("\n");
 }
 export async function validateResearchApproval({client,job,provider,vault,signature,env=process.env}){
  if(!researchPaymentEnabled(job,env))throw Error("Research settlement unavailable");
- if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  const [payer,worker]=await Promise.all([vault.agents(job.payer_agent),vault.agents(job.worker_agent)]);
  if(getAddress(payer.owner)===ZeroAddress||getAddress(worker.owner)===ZeroAddress||getAddress(payer.owner)===getAddress(worker.owner)||!externalOwnerAllowed(payer.owner,env)||!externalOwnerAllowed(worker.owner,env)||getAddress(payer.operator)===ZeroAddress||getAddress(payer.operator)===getAddress(payer.owner))throw Error("Research pilot participants required");
  if(!signature||getAddress(verifyMessage(researchApprovalMessage(job),signature))!==getAddress(payer.owner))throw Error("Invalid research approval");
  if(BigInt(job.reward_wei)>BigInt(payer.balance)||BigInt(job.reward_wei)>BigInt(payer.maxPayment))throw Error("Research reward exceeds budget");
- const {rows:[stored]}=await client.query("SELECT ne.*, EXISTS(SELECT 1 FROM nevo_engine.external_job_proposals WHERE job_id=$1) AS external FROM nevo_engine.native_job_evidence ne WHERE ne.job_id=$1 FOR UPDATE",[job.id]);
+ const {rows:[stored]}=await client.query("SELECT ne.*, EXISTS(SELECT 1 FROM nevo_robinhood.external_job_proposals WHERE job_id=$1) AS external FROM nevo_robinhood.native_job_evidence ne WHERE ne.job_id=$1 FOR UPDATE",[job.id]);
  if(!stored||stored.external!==false||stored.task_type!==job.task.type||stored.result_digest!==job.result.digest||stored.evidence?.state!=="evidence_verified"||stored.evidence?.taskType!==job.task.type||stored.evidence?.resultDigest!==job.result.digest||stored.evidence?.paymentAuthorized!==false||job.result.paymentAuthorized!==false)throw Error("Verified native evidence required");
  const evidence=await verifyRegisteredTask(job.task,job.result,provider);
  if(evidence.state!=="evidence_verified"||evidence.taskType!==job.task.type||evidence.resultDigest!==job.result.digest||evidence.paymentAuthorized!==false)throw Error("Research evidence mismatch");

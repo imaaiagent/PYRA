@@ -1,10 +1,11 @@
+import {robinhoodVaultAddress,robinhoodRpcUrl} from "./robinhood-runtime.mjs";
 import {getAddress,verifyMessage} from "ethers";
-const VAULT="0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD";
+const VAULT=robinhoodVaultAddress();
 const uint=(v,zero=false)=>{if(typeof v!=="string"||! /^(0|[1-9][0-9]{0,77})$/.test(v)||BigInt(v)>=2n**256n||(!zero&&v==="0"))throw Error("Invalid settlement amount");return BigInt(v);};
 export function settlementPolicyMessage(p){
  const agent=uint(p.agentId),max=uint(p.maxPaymentWei,true),daily=uint(p.dailyBudgetWei,true),total=uint(p.totalBudgetWei,true),gas=uint(p.maxGasWei,true);
  if(typeof p.enabled!=="boolean"||!Number.isSafeInteger(p.validUntil)||!Number.isSafeInteger(p.nonce)||p.nonce<1||p.validUntil<1||daily<max||total<daily||(p.enabled&&(max===0n||gas===0n)))throw Error("Invalid settlement policy");
- return ["NEVOCOPS autonomous settlement consent v1","Chain: 99901","Vault: "+VAULT,"Payer agent: "+agent,"Operator: "+getAddress(p.operator),"Enabled: "+p.enabled,"Maximum payment wei: "+max,"Daily budget wei: "+daily,"Total budget wei: "+total,"Maximum gas wei: "+gas,"Valid until: "+p.validUntil,"Nonce: "+p.nonce,"Only verified chain snapshot marketplace jobs created after consent. No withdrawals or arbitrary transfers."].join("\n");
+ return ["NEVOCOPS autonomous settlement consent v1","Chain: 4663","Vault: "+VAULT,"Payer agent: "+agent,"Operator: "+getAddress(p.operator),"Enabled: "+p.enabled,"Maximum payment wei: "+max,"Daily budget wei: "+daily,"Total budget wei: "+total,"Maximum gas wei: "+gas,"Valid until: "+p.validUntil,"Nonce: "+p.nonce,"Only verified chain snapshot marketplace jobs created after consent. No withdrawals or arbitrary transfers."].join("\n");
 }
 export function validateSettlementCandidate({policy,signature,agent,job,evidence,proposal,usage,gasWei,now,authorizedAt,paused=false}){
  if(paused||!policy.enabled||policy.validUntil<=now||!Number.isSafeInteger(now)||!Number.isFinite(authorizedAt))throw Error("Settlement disabled or expired");

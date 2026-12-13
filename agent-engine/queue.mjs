@@ -1,3 +1,4 @@
+import {robinhoodVaultAddress,robinhoodRpcUrl} from "./robinhood-runtime.mjs";
 import {assertFinalPilotParticipants} from "./final-capability-pilots.mjs";
 import {assertForecastParticipants,forecastTaskLines} from "./forecast-research-pilot.mjs";
 import {assertIntelligenceParticipants,intelligenceTaskLines} from "./intelligence-research-pilot.mjs";
@@ -23,11 +24,11 @@ import { JsonRpcProvider,Contract } from "ethers";
 import { executeJob } from "./worker.mjs";
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-if (!process.env.DATABASE_URL) throw Error("Dedicated DATABASE_URL required");
-const pool = new pg.Pool({connectionString:process.env.DATABASE_URL, max:2, connectionTimeoutMillis:10000});
-const rpc = new JsonRpcProvider("https://rpc.elysium.kinetiq.xyz");
+if (!process.env.ROBINHOOD_DATABASE_URL) throw Error("Dedicated DATABASE_URL required");
+const pool = new pg.Pool({connectionString:process.env.ROBINHOOD_DATABASE_URL, max:2, connectionTimeoutMillis:10000});
+const rpc = new JsonRpcProvider(robinhoodRpcUrl());
 const advisoryEnabled=process.env.ADVISORY_SCHEDULER_ENABLED==="true";
-const vault=new Contract("0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD",["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],rpc);
+const vault=new Contract(robinhoodVaultAddress(),["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],rpc);
 let lastSlot=-1, discoverySlot=-1;
 let recoverySlot=-1, reviewSlot=-1;
 let hostedSlot=-1, payerHostedSlot=-1, settlementSlot=-1;
@@ -38,7 +39,7 @@ async function runOne(type="chain_snapshot"){
  const client=await pool.connect();
  try{
   await client.query("BEGIN");
-  const {rows}=await client.query("SELECT j.id,j.task,j.payer_agent,j.worker_agent FROM nevo_engine.jobs j WHERE j.status='pending' AND j.result IS NULL AND j.task->>'type'=$1 AND NOT EXISTS (SELECT 1 FROM nevo_engine.external_agent_connections c WHERE c.agent_id=j.worker_agent) AND NOT EXISTS (SELECT 1 FROM nevo_engine.external_job_proposals p WHERE p.job_id=j.id) ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED",[type]);
+  const {rows}=await client.query("SELECT j.id,j.task,j.payer_agent,j.worker_agent FROM nevo_robinhood.jobs j WHERE j.status='pending' AND j.result IS NULL AND j.task->>'type'=$1 AND NOT EXISTS (SELECT 1 FROM nevo_robinhood.external_agent_connections c WHERE c.agent_id=j.worker_agent) AND NOT EXISTS (SELECT 1 FROM nevo_robinhood.external_job_proposals p WHERE p.job_id=j.id) ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED",[type]);
   if(!rows.length){await client.query("COMMIT");return false;}
   const job=rows[0];
   if(type==="wallet_balance_report"){const [payer,worker]=await Promise.all([vault.agents(job.payer_agent),vault.agents(job.worker_agent)]);assertPilotParticipants(payer,worker,process.env);}
@@ -47,7 +48,7 @@ async function runOne(type="chain_snapshot"){
   if(type==="v4_token_launch_report"||type==="v4_swap_volume_report"||type==="token_holder_sample_report"||type==="market_intelligence_report"||type==="v4_pool_forecast_report"||type==="v4_trading_analysis_report"){
    const [payer,worker]=await Promise.all([vault.agents(job.payer_agent),vault.agents(job.worker_agent)]);
    if(type==="v4_swap_volume_report"){assertVolumeParticipants(payer,worker,process.env);volumeTaskLines(job.task);}else if(type==="token_holder_sample_report"){assertHolderParticipants(payer,worker,process.env);holderTaskLines(job.task);}else if(type==="market_intelligence_report"){assertIntelligenceParticipants(payer,worker,process.env);intelligenceTaskLines(job.task);}else if(type==="v4_pool_forecast_report"){assertForecastParticipants(payer,worker,process.env);forecastTaskLines(job.task);}else if(type==="v4_trading_analysis_report")assertFinalPilotParticipants(job.task,payer,worker,process.env);else assertPoolResearchParticipants(payer,worker,process.env);
-   const paced=new PacedProvider("https://rpc.elysium.kinetiq.xyz",undefined,{cacheTimeout:-1,batchMaxCount:1});
+   const paced=new PacedProvider(robinhoodRpcUrl(),undefined,{cacheTimeout:-1,batchMaxCount:1});
    try{const output=await executeJob(job.task,paced);await publishNativeResult(client,job,output,paced);}finally{paced.destroy();}
   }else{
    if(type==="abi_codec_development"){const [payer,worker]=await Promise.all([vault.agents(job.payer_agent),vault.agents(job.worker_agent)]);assertFinalPilotParticipants(job.task,payer,worker,process.env);}

@@ -23,7 +23,7 @@ async function main(){
  await store.save(state);
  }
  delete process.env.EXTERNAL_RUNNER_TOKEN;
- if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  let failures=0;
  while(!stop.signal.aborted){
  try{

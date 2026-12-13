@@ -13,7 +13,7 @@ export function assertExternalResultBinding(job,proposal){
 export async function recheckPayableEvidence({client,provider,job}){
  assertCapabilitySettlement(job?.task);
  if(job.task.type!=="chain_snapshot")throw Error("Snapshot evidence required");
- const {rows:[proposal]}=await client.query("SELECT * FROM nevo_engine.external_job_proposals WHERE job_id=$1 FOR UPDATE",[job.id]);
+ const {rows:[proposal]}=await client.query("SELECT * FROM nevo_robinhood.external_job_proposals WHERE job_id=$1 FOR UPDATE",[job.id]);
  if(proposal){
   assertExternalResultBinding(job,proposal);
   return verifyExternalSnapshot({provider,proposal,job:{...job,status:"pending"}});

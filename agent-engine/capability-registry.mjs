@@ -18,16 +18,16 @@ export const REGISTRY_VERSION=1;
 const SNAPSHOT="chain_snapshot";
 function normalizeSnapshot(t){if(!exact(t,["type"])||t.type!==SNAPSHOT)throw Error("Invalid snapshot task");return {type:SNAPSHOT};}
 async function executeSnapshot(t,p){
- if((await p.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ if((await p.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  const b=await p.getBlock("latest");if(!b||!b.hash)throw Error("Block unavailable");
- const result={type:SNAPSHOT,chainId:99901,blockNumber:b.number,blockHash:b.hash,timestamp:b.timestamp};
+ const result={type:SNAPSHOT,chainId:4663,blockNumber:b.number,blockHash:b.hash,timestamp:b.timestamp};
  return {result,digest:digest(result),paymentAuthorized:false};
 }
 async function verifySnapshot(t,out,p){
  normalizeSnapshot(t);
  const r=out?.result;
- if(!exact(out,["result","digest","paymentAuthorized"])||out.paymentAuthorized!==false||!exact(r,["type","chainId","blockNumber","blockHash","timestamp"])||r.type!==SNAPSHOT||r.chainId!==99901||!Number.isSafeInteger(r.blockNumber)||r.blockNumber<1||!Number.isSafeInteger(r.timestamp)||r.timestamp<1||!/^0x[0-9a-f]{64}$/i.test(r.blockHash??"")||out.digest!==digest({type:r.type,chainId:r.chainId,blockNumber:r.blockNumber,blockHash:r.blockHash,timestamp:r.timestamp}))throw Error("Invalid snapshot evidence");
- if((await p.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ if(!exact(out,["result","digest","paymentAuthorized"])||out.paymentAuthorized!==false||!exact(r,["type","chainId","blockNumber","blockHash","timestamp"])||r.type!==SNAPSHOT||r.chainId!==4663||!Number.isSafeInteger(r.blockNumber)||r.blockNumber<1||!Number.isSafeInteger(r.timestamp)||r.timestamp<1||!/^0x[0-9a-f]{64}$/i.test(r.blockHash??"")||out.digest!==digest({type:r.type,chainId:r.chainId,blockNumber:r.blockNumber,blockHash:r.blockHash,timestamp:r.timestamp}))throw Error("Invalid snapshot evidence");
+ if((await p.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  const b=await p.getBlock(r.blockNumber);
  if(!b||b.number!==r.blockNumber||b.hash?.toLowerCase()!==r.blockHash.toLowerCase()||b.timestamp!==r.timestamp)throw Error("Canonical snapshot mismatch");
  return {state:"evidence_verified",taskType:SNAPSHOT,resultDigest:out.digest,paymentAuthorized:false};
