@@ -4,7 +4,7 @@ import {Wallet,Transaction,Interface} from "ethers";
 import {validateStoredPayment} from "./payment-store.mjs";
 const wallet=Wallet.createRandom();
 const abi=new Interface(["function pay(uint256,uint256,uint256)"]);
-const base={chainId:99901,nonce:0,to:"0xd22c2f4a5cc681397a37aa29fb8ad0ce23b661dd",value:0n,data:abi.encodeFunctionData("pay",[1,2,100000000000000n]),gasLimit:150000n,gasPrice:1000000000n,type:0};
+const base={chainId:4663,nonce:0,to:"0x1111111111111111111111111111111111111111",value:0n,data:abi.encodeFunctionData("pay",[1,2,100000000000000n]),gasLimit:150000n,gasPrice:1000000000n,type:0};
 async function fixture(overrides={}){
  const raw=await wallet.signTransaction({...base,...overrides});
  return {signed_transaction:raw,tx_hash:Transaction.from(raw).hash,operator_address:wallet.address,nonce:0,payer_agent:"1",worker_agent:"2",reward_wei:"100000000000000"};

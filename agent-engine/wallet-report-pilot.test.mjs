@@ -9,7 +9,7 @@ const payer=Wallet.createRandom(),worker=Wallet.createRandom();
 const id="12345678-1234-4123-8123-123456789abc";
 const task={type:"wallet_balance_report",address:"0x"+"ab".repeat(20),fromBlock:100,toBlock:120};
 const env={WALLET_REPORT_PILOT_ENABLED:"true",EXTERNAL_AGENT_ACCESS_MODE:"pilot",EXTERNAL_AGENT_PILOT_OWNERS:payer.address+","+worker.address,WALLET_REPORT_MANUAL_SETTLEMENT_ENABLED:"true",SETTLEMENT_EXECUTION_ENABLED:"true",SETTLEMENT_POLICY_ENABLED:"true",WALLET_REPORT_PAYMENT_JOB_ID:id,WALLET_REPORT_MAX_GAS_WEI:"1000"};
-const provider={getNetwork:async()=>({chainId:99901n}),getBlockNumber:async()=>150,getBlock:async n=>{n=n==="latest"?150:n;return {number:n,hash:"0x"+n.toString(16).padStart(64,"0"),timestamp:1700000000+n};},getBalance:async (address,n)=>n===100?1000n:800n};
+const provider={getNetwork:async()=>({chainId:4663n}),getBlockNumber:async()=>150,getBlock:async n=>{n=n==="latest"?150:n;return {number:n,hash:"0x"+n.toString(16).padStart(64,"0"),timestamp:1700000000+n};},getBalance:async (address,n)=>n===100?1000n:800n};
 const vault={agents:async id=>({owner:id==="1"?payer.address:worker.address,balance:10000n})};
 const body={id,payer:"1",worker:"2",rewardWei:"10",expiresAt:1200,task};
 function store(connected=false){const inserts=[];return {inserts,query:async (sql,args)=>{if(sql.startsWith("SELECT EXISTS"))return {rows:[{connected}]};inserts.push(args);return {rowCount:1};}};}

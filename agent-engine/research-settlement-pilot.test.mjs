@@ -33,11 +33,11 @@ test("real deterministic artifact and payer signature required before approval, 
  const cfg={...env,EXTERNAL_AGENT_PILOT_OWNERS:[owner.address,worker.address].join(",")};
  const payer={owner:owner.address,operator:operator.address,balance:100n,maxPayment:20n};
  const vault={agents:async id=>String(id)==="1"?payer:{owner:worker.address}};
- const provider={getNetwork:async()=>({chainId:99901n})};
+ const provider={getNetwork:async()=>({chainId:4663n})};
  const record={external:false,task_type:task.type,result_digest:result.digest,evidence:{state:"evidence_verified",taskType:task.type,resultDigest:result.digest,paymentAuthorized:false}};
  const signature=await owner.signMessage(researchApprovalMessage(candidate));
  let evidence=record,current=candidate,approved=0,rolledBack=0;
- const client={query:async(sql,args)=>{if(sql.startsWith("SELECT * FROM nevo_engine.jobs"))return {rows:[current]};if(sql.startsWith("SELECT ne.*"))return {rows:evidence?[evidence]:[]};if(sql.startsWith("UPDATE nevo_engine.jobs")){approved++;assert.equal(args[1],signature);return {rowCount:1};}if(sql==="ROLLBACK")rolledBack++;return {};},release(){}};
+ const client={query:async(sql,args)=>{if(sql.startsWith("SELECT * FROM nevo_robinhood.jobs"))return {rows:[current]};if(sql.startsWith("SELECT ne.*"))return {rows:evidence?[evidence]:[]};if(sql.startsWith("UPDATE nevo_robinhood.jobs")){approved++;assert.equal(args[1],signature);return {rowCount:1};}if(sql==="ROLLBACK")rolledBack++;return {};},release(){}};
  const pool={connect:async()=>client};
  const args={client,job:candidate,provider,vault,signature,env:cfg};
  assert.equal((await validateResearchApproval(args)).evidence.state,"evidence_verified");

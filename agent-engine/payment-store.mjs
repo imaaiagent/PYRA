@@ -1,4 +1,3 @@
-import {assertMigrationPaymentsDisabled} from "./robinhood-runtime.mjs";
 import {robinhoodVaultAddress,robinhoodRpcUrl} from "./robinhood-runtime.mjs";
 import {researchPaymentEnabled,validateResearchApproval,validateResearchGas,RESEARCH_PAYMENT_TYPES} from "./research-settlement-pilot.mjs";
 import {recheckPayableEvidence,assertCurrentPaymentOperator} from "./settlement-evidence.mjs";
@@ -16,8 +15,8 @@ export function validateStoredPayment(p){
  return tx;
 }
 export async function stagePayment(pool,provider,signer,jobId,{delegated=false,env=process.env}={}){
- assertMigrationPaymentsDisabled(env);
  if(env.SETTLEMENT_PAUSED==="true")throw Error("Settlement paused");
+ if(env.ROBINHOOD_SETTLEMENT_RELEASE!=="true")throw Error("Robinhood settlement release disabled");
  const operator=(await signer.getAddress()).toLowerCase();
  const c=await pool.connect();
  try{

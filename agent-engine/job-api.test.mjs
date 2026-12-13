@@ -4,7 +4,7 @@ import {Wallet} from "ethers";
 import {approvalMessage,approveJob} from "./job-api.mjs";
 const owner=Wallet.createRandom();
 const job={id:"00000000-0000-4000-8000-000000000001",payer_agent:"1",worker_agent:"2",reward_wei:"1000",task:{type:"chain_snapshot"},result:{digest:"abc"},status:"pending"};
-const provider={getNetwork:async()=>({chainId:99901n})};
+const provider={getNetwork:async()=>({chainId:4663n})};
 const vault={agents:async()=>({owner:owner.address})};
 function fixture(row=job){
  const queries=[];

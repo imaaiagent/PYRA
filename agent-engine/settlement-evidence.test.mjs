@@ -4,7 +4,7 @@ import {createHash} from "node:crypto";
 import {assertExternalResultBinding,assertCurrentPaymentOperator,recheckPayableEvidence} from "./settlement-evidence.mjs";
 import {executeRegisteredTask} from "./capability-registry.mjs";
 const block={number:100,hash:"0x"+"a".repeat(64),timestamp:1700000000};
-const provider={getNetwork:async()=>({chainId:99901n}),getBlock:async n=>n==="latest"?{...block,number:120}:block};
+const provider={getNetwork:async()=>({chainId:4663n}),getBlock:async n=>n==="latest"?{...block,number:120}:block};
 const task={type:"chain_snapshot"};
 const id="12345678-1234-4123-8123-123456789abc";
 const client=proposal=>({query:async(sql,args)=>{assert.match(sql,/FOR UPDATE/);assert.deepEqual(args,[id]);return {rows:proposal?[proposal]:[]};}});

@@ -5,9 +5,9 @@ import {recoverPayment} from "./payment-store.mjs";
 import {approvalMessage} from "./job-api.mjs";
 import {executeRegisteredTask} from "./capability-registry.mjs";
 test("recovery retries identical signed bytes and completes only after three confirmations",async()=>{
- const w=Wallet.createRandom(), vault="0xd22c2f4a5cc681397a37aa29fb8ad0ce23b661dd";
+ const w=Wallet.createRandom(), vault="0x1111111111111111111111111111111111111111";
  const abi=new Interface(["function pay(uint256,uint256,uint256)","event NevoPayment(uint256 indexed from,uint256 indexed to,uint256 amount)"]);
- const raw=await w.signTransaction({chainId:99901,nonce:0,to:vault,value:0n,data:abi.encodeFunctionData("pay",[1,2,100000000000000n]),gasLimit:150000n,gasPrice:1000000000n,type:0});
+ const raw=await w.signTransaction({chainId:4663,nonce:0,to:vault,value:0n,data:abi.encodeFunctionData("pay",[1,2,100000000000000n]),gasLimit:150000n,gasPrice:1000000000n,type:0});
  const row={job_id:"test",status:"signed",signed_transaction:raw,tx_hash:Transaction.from(raw).hash,operator_address:w.address,nonce:0,payer_agent:"1",worker_agent:"2",reward_wei:"100000000000000"};
  let receipt=null, confirmations=1, completed=0;
  const owner=Wallet.createRandom();
@@ -15,11 +15,11 @@ test("recovery retries identical signed bytes and completes only after three con
  let currentOwner=owner.address,currentOperator=w.address;
  const broadcasts=[];
  const log=abi.encodeEventLog(abi.getEvent("NevoPayment"),[1,2,100000000000000n]);
- const provider={getNetwork:async()=>({chainId:99901n}),getBlock:async n=>({number:n==="latest"?120:n,hash:"0x"+"a".repeat(64),timestamp:1700000000}),getTransactionReceipt:async()=>receipt,broadcastTransaction:async bytes=>{broadcasts.push(bytes);}};
+ const provider={getNetwork:async()=>({chainId:4663n}),getBlock:async n=>({number:n==="latest"?120:n,hash:"0x"+"a".repeat(64),timestamp:1700000000}),getTransactionReceipt:async()=>receipt,broadcastTransaction:async bytes=>{broadcasts.push(bytes);}};
  job.result=await executeRegisteredTask(job.task,{...provider,getBlock:async()=>({number:100,hash:"0x"+"a".repeat(64),timestamp:1700000000})});
  const signature=await owner.signMessage(approvalMessage(job));job.approval_signature=signature;
- const options={broadcast:true,vault:{agents:async()=>({owner:currentOwner,operator:currentOperator})},env:{}};
- const client={release(){},async query(sql,args){if(sql.startsWith("SELECT p.*"))return {rows:[row]};if(sql.startsWith("SELECT * FROM nevo_engine.jobs"))return {rows:[job]};if(sql.startsWith("UPDATE nevo_engine.payment_intents"))row.status=args[0];if(sql.startsWith("UPDATE nevo_engine.jobs"))completed++;return {rows:[]};}};
+ const options={broadcast:true,vault:{agents:async()=>({owner:currentOwner,operator:currentOperator})},env:{ROBINHOOD_SETTLEMENT_RELEASE:"true"}};
+ const client={release(){},async query(sql,args){if(sql.startsWith("SELECT p.*"))return {rows:[row]};if(sql.startsWith("SELECT * FROM nevo_robinhood.jobs"))return {rows:[job]};if(sql.startsWith("UPDATE nevo_robinhood.payment_intents"))row.status=args[0];if(sql.startsWith("UPDATE nevo_robinhood.jobs"))completed++;return {rows:[]};}};
  const pool={connect:async()=>client};
  assert.equal(await recoverPayment(pool,provider,"test"),"uncertain");
  assert.equal(broadcasts.length,0);
