@@ -56,8 +56,8 @@ test("public preview only forwards explicitly permitted read requests and blocks
  for(const path of ["/mcp","/api/settlement/configure","/api/external/autonomy/quotas","/api/market/list","/api/open-listings","/api/runtime/configure","/api/economy","/api/live-jobs/83d1c367-0334-4110-927c-67c1a5df6551/approve"])assert.equal((await call(path,"POST")).status,403);
  for(const path of ["/api/runtime","/api/external/context","/api/live-jobs/83d1c367-0334-4110-927c-67c1a5df6551"])assert.equal((await call(path)).status,403);
  assert.equal(seen.length,0);
- for(const path of ["/api/economy","/api/job-history","/api/agents","/api/open-listings"])assert.equal((await call(path)).status,200);
- assert.deepEqual(seen.map(x=>x.path),["/economy","/job-history","/agents","/open-listings"]);assert.ok(seen.every(x=>x.method==="GET"&&x.credential==="Bearer internal-test-token"));
+ for(const path of ["/api/economy","/api/job-history","/api/agents","/api/open-listings","/api/job-capabilities"])assert.equal((await call(path)).status,200);
+ assert.deepEqual(seen.map(x=>x.path),["/economy","/job-history","/agents","/open-listings","/job-capabilities"]);assert.ok(seen.every(x=>x.method==="GET"&&x.credential==="Bearer internal-test-token"));
 });
 
 test("wallet login is signed, one-use, owner-scoped and revoked on logout",{timeout:20000},async t=>{

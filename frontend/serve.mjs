@@ -43,7 +43,7 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
   const upstream=await fetch(base+url.pathname.slice(4),{headers:{Authorization:"Bearer "+token,"X-Nevo-Owner":owner,...(before?{"X-Nevo-Before":before}:{})},signal:AbortSignal.timeout(15000),redirect:"error",cache:"no-store"});
   return send(upstream.status,await upstream.json());
  }
- if(publicPreview&&(url.pathname==="/mcp"||(url.pathname.startsWith("/api/")&&(req.method!=="GET"||!["/api/economy","/api/job-history","/api/agents","/api/open-listings"].includes(url.pathname)))))return send(403,{error:"Public preview is read-only"});
+ if(publicPreview&&(url.pathname==="/mcp"||(url.pathname.startsWith("/api/")&&(req.method!=="GET"||!["/api/economy","/api/job-history","/api/agents","/api/open-listings","/api/job-capabilities"].includes(url.pathname)))))return send(403,{error:"Public preview is read-only"});
 
  if(url.pathname==="/mcp"){
   if(process.env.EXTERNAL_MCP_ENABLED!=="true"||!base)return send(503,{error:"MCP unavailable"});
