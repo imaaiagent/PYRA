@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {executeWalletBalanceReport,verifyWalletBalanceReport,normalizeWalletBalanceTask} from "./wallet-balance-report.mjs";
 const task={type:"wallet_balance_report",address:"0x"+"ab".repeat(20),fromBlock:100,toBlock:120};
 const fixture=()=>({
- getNetwork:async()=>({chainId:99901n}),
+ getNetwork:async()=>({chainId:4663n}),
  getBlockNumber:async()=>140,
  getBlock:async n=>({number:n,hash:"0x"+n.toString(16).padStart(64,"0"),timestamp:1700000000+n}),
  getBalance:async (address,n)=>{assert.equal(address,task.address);return n===100?1000n:750n;}

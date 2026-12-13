@@ -14,7 +14,7 @@ const calls=new Interface(["function poolManager() view returns(address)","funct
 const log=(index,x,y,tx="b")=>({address:V4_MANAGER,removed:false,blockNumber:105,blockHash:h("a"),transactionHash:h(tx),index,...events.encodeEventLog("Swap",[poolId,a("4"),x,y,2n**96n,100n,0,20000])});
 const logs=[log(0,-10n,200n),log(1,15n,-300n),log(2,0n,0n,"c")];
 function fixture(input=logs){
- return {getNetwork:async()=>({chainId:99901n}),getBlockNumber:async()=>140,getBlock:async n=>({number:n,hash:h("a"),timestamp:1700000000+n}),getCode:async()=>"0x6000",
+ return {getNetwork:async()=>({chainId:4663n}),getBlockNumber:async()=>140,getBlock:async n=>({number:n,hash:h("a"),timestamp:1700000000+n}),getCode:async()=>"0x6000",
  getLogs:async f=>{assert.equal(f.address,V4_MANAGER);assert.deepEqual(f.topics,[SWAP_TOPIC,poolId]);return input.filter(l=>l.blockNumber>=f.fromBlock&&l.blockNumber<=f.toBlock);},
  send:async(method,[call,tag])=>{assert.equal(method,"eth_call");assert.equal(tag,"0x78");const f=calls.getFunction(call.data.slice(0,10));if(f.name==="decimals")return calls.encodeFunctionResult(f,[6]);assert.equal(call.to,V4_STATE_VIEW);return calls.encodeFunctionResult(f,f.name==="poolManager"?[V4_MANAGER]:f.name==="getSlot0"?[2n**96n,0,0,20000]:[100n]);}
  };

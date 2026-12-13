@@ -11,7 +11,7 @@ const options={trustedFactories:[task.factory]};
 const abi=new Interface(["function factory() view returns(address)","function token0() view returns(address)","function token1() view returns(address)","function getPair(address,address) view returns(address)","function getReserves() view returns(uint112,uint112,uint32)","function decimals() view returns(uint8)","function balanceOf(address) view returns(uint256)"]);
 function fixture({reverse=false,empty=false,mismatch=false,wrongPair=false,wrongFactory=false}={}){
  const tr=empty?0n:200n*10n**18n,qr=500n*10n**6n;
- return {getNetwork:async()=>({chainId:99901n}),getBlockNumber:async()=>120,getBlock:async n=>({number:n,hash:"0x"+"a".repeat(64),timestamp:1700000000}),getCode:async()=> "0x6000",
+ return {getNetwork:async()=>({chainId:4663n}),getBlockNumber:async()=>120,getBlock:async n=>({number:n,hash:"0x"+"a".repeat(64),timestamp:1700000000}),getCode:async()=> "0x6000",
  send:async (method,[call,tag])=>{
   assert.equal(method,"eth_call");assert.equal(tag,"0x64");
   const f=abi.getFunction(call.data.slice(0,10));

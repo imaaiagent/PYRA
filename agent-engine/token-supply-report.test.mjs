@@ -6,7 +6,7 @@ import {executeJob} from "./worker.mjs";
 const abi=new Interface(["function name() view returns(string)","function symbol() view returns(string)","function decimals() view returns(uint8)","function totalSupply() view returns(uint256)"]);
 const task={type:"token_supply_report",token:"0x"+"ab".repeat(20),blockNumber:100};
 const fixture=(overrides={})=>({
- getNetwork:async()=>({chainId:99901n}),getBlockNumber:async()=>120,
+ getNetwork:async()=>({chainId:4663n}),getBlockNumber:async()=>120,
  getBlock:async n=>({number:n,hash:"0x"+"a".repeat(64),timestamp:1700000000}),
  getCode:async (address,n)=>{assert.equal(address,task.token);assert.equal(n,100);return "0x6000";},
  send:async (method,[call,tag])=>{

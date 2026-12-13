@@ -31,7 +31,7 @@ test("pilot gates and settlement default deny remain separate",()=>{
 });
 test("snapshot verifies its original block rather than latest block",async()=>{
  const h="0x"+"a".repeat(64),task={type:"chain_snapshot"};
- const p={getNetwork:async()=>({chainId:99901n}),getBlock:async n=>({number:n==="latest"?100:n,hash:h,timestamp:1000})};
+ const p={getNetwork:async()=>({chainId:4663n}),getBlock:async n=>({number:n==="latest"?100:n,hash:h,timestamp:1000})};
  const out=await executeRegisteredTask(task,p);
  assert.equal((await verifyRegisteredTask(task,out,{...p,getBlock:async n=>{assert.equal(n,100);return {number:n,hash:h,timestamp:1000};}})).state,"evidence_verified");
  await assert.rejects(verifyRegisteredTask(task,out,{...p,getBlock:async n=>({number:n,hash:"0x"+"b".repeat(64),timestamp:1000})}),/Canonical snapshot mismatch/);

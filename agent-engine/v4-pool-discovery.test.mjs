@@ -11,7 +11,7 @@ const encoded=abi.encodeEventLog("Initialize",[id,...Object.values(key),2n**96n,
 const log={address:V4_MANAGER,removed:false,blockNumber:105,blockHash:h("a"),transactionHash:h("b"),index:1,...encoded};
 const scope={token:key.currency1,fromBlock:100,toBlock:120};
 function fixture(logs=[log]){
- return {getNetwork:async()=>({chainId:99901n}),getBlockNumber:async()=>140,getCode:async()=>"0x6000",getBlock:async n=>({number:n,hash:h("a")}),getLogs:async filter=>{
+ return {getNetwork:async()=>({chainId:4663n}),getBlockNumber:async()=>140,getCode:async()=>"0x6000",getBlock:async n=>({number:n,hash:h("a")}),getLogs:async filter=>{
   assert.equal(filter.address,V4_MANAGER);assert.equal(filter.topics[0],V4_INITIALIZE_TOPIC);
   return logs.filter(l=>l.blockNumber>=filter.fromBlock&&l.blockNumber<=filter.toBlock&&filter.topics.every((t,i)=>t===null||t.toLowerCase()===l.topics[i].toLowerCase()));
  }};

@@ -13,7 +13,7 @@ const task={type:FORECAST_TASK,pool:{type:"v4_pool_report",...key,token:key.curr
 const abi=new Interface(["function poolManager() view returns(address)","function getSlot0(bytes32) view returns(uint160,int24,uint24,uint24)","function getLiquidity(bytes32) view returns(uint128)"]);
 function fixture({head=150,flat=false,empty=false}={}){
  const calls=[];
- return {calls,getNetwork:async()=>({chainId:99901n}),getBlockNumber:async()=>head,getBlock:async n=>({number:n,hash:h("a"),timestamp:1700000000+n}),getCode:async()=>"0x6000",send:async(method,[call,tag])=>{
+ return {calls,getNetwork:async()=>({chainId:4663n}),getBlockNumber:async()=>head,getBlock:async n=>({number:n,hash:h("a"),timestamp:1700000000+n}),getCode:async()=>"0x6000",send:async(method,[call,tag])=>{
   assert.equal(method,"eth_call");assert.equal(call.to,V4_STATE_VIEW);
   const n=Number(BigInt(tag)),f=abi.getFunction(call.data.slice(0,10));calls.push(n);
   const sqrt=(2n**96n)*(flat?100n:BigInt(n+100))/100n;

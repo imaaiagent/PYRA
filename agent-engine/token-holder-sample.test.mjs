@@ -8,7 +8,7 @@ const a=c=>"0x"+c.repeat(40);
 const task={type:HOLDER_SAMPLE_TASK,token:a("1"),blockNumber:100,addresses:[a("3"),a("2")]};
 const abi=new Interface(["function name() view returns(string)","function symbol() view returns(string)","function decimals() view returns(uint8)","function totalSupply() view returns(uint256)","function balanceOf(address) view returns(uint256)"]);
 function fixture(total=1000n,balances=[100n,250n]){
- return {getNetwork:async()=>({chainId:99901n}),getBlockNumber:async()=>120,getBlock:async n=>({number:n,hash:"0x"+"a".repeat(64),timestamp:1700000000}),getCode:async()=>"0x6000",send:async(method,[call,tag])=>{
+ return {getNetwork:async()=>({chainId:4663n}),getBlockNumber:async()=>120,getBlock:async n=>({number:n,hash:"0x"+"a".repeat(64),timestamp:1700000000}),getCode:async()=>"0x6000",send:async(method,[call,tag])=>{
   assert.equal(method,"eth_call");assert.equal(call.to,task.token);assert.equal(tag,"0x64");
   const f=abi.getFunction(call.data.slice(0,10));
   const args=abi.decodeFunctionData(f,call.data);

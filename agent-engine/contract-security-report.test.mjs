@@ -8,7 +8,7 @@ const a=c=>"0x"+c.repeat(40),zero=a("0"),word=x=>zeroPadValue(x,32);
 const task={type:SECURITY_TASK,contract:a("1"),blockNumber:100};
 const abi=new Interface(["function owner() view returns(address)","function paused() view returns(bool)","function implementation() view returns(address)"]);
 function fixture({slots={},runtime="0x6000",owner=a("2"),paused=false,missingTarget=false}={}){
- return {getNetwork:async()=>({chainId:99901n}),getBlockNumber:async()=>120,getBlock:async n=>({number:n,hash:"0x"+"a".repeat(64),timestamp:1700000000}),
+ return {getNetwork:async()=>({chainId:4663n}),getBlockNumber:async()=>120,getBlock:async n=>({number:n,hash:"0x"+"a".repeat(64),timestamp:1700000000}),
  getCode:async address=>address===task.contract?runtime:missingTarget?"0x":"0x6001",
  getStorage:async(address,slot,n)=>{assert.equal(address,task.contract);assert.equal(n,100);return slots[slot]??word(zero);},
  send:async(method,[call,tag])=>{assert.equal(method,"eth_call");assert.equal(tag,"0x64");const f=abi.getFunction(call.data);const value=f.name==="owner"?owner:f.name==="paused"?paused:a("4");if(value instanceof Error)throw value;if(value===null)return "0x";return abi.encodeFunctionResult(f,[value]);}

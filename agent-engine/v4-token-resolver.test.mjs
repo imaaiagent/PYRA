@@ -7,7 +7,7 @@ import {assertPayableTask} from "./token-research-pilot.mjs";
 const token="0x"+"2".repeat(40),hash="0x"+"a".repeat(64);
 const task={type:V4_TOKEN_TASK,token,blockNumber:120};
 function fixture(){
- return {getNetwork:async()=>({chainId:99901n}),getBlockNumber:async()=>136,getBlock:async n=>({number:n,hash}),getCode:async(a,n)=>a===V4_MANAGER||n>=50?"0x6000":"0x",getLogs:async()=>[]};
+ return {getNetwork:async()=>({chainId:4663n}),getBlockNumber:async()=>136,getBlock:async n=>({number:n,hash}),getCode:async(a,n)=>a===V4_MANAGER||n>=50?"0x6000":"0x",getLogs:async()=>[]};
 }
 test("auto-select confirmed block and bounded code transition without asserting creation proof",async()=>{
  const result=await resolveV4Launch(token,fixture());

@@ -11,7 +11,7 @@ const poolId=keccak256(AbiCoder.defaultAbiCoder().encode(["address","address","u
 const task={type:"v4_pool_report",...key,poolId,token:key.currency0,blockNumber:100};
 const abi=new Interface(["function poolManager() view returns(address)","function getSlot0(bytes32) view returns(uint160,int24,uint24,uint24)","function getLiquidity(bytes32) view returns(uint128)","function decimals() view returns(uint8)"]);
 function fixture({manager=V4_MANAGER,sqrt=2n**96n,liquidity=100n,decimals=6n}={}){
- return {getNetwork:async()=>({chainId:99901n}),getBlockNumber:async()=>120,getCode:async()=> "0x6000",getBlock:async n=>({number:n,hash:"0x"+"a".repeat(64),timestamp:1700000000}),send:async(method,[call,tag])=>{
+ return {getNetwork:async()=>({chainId:4663n}),getBlockNumber:async()=>120,getCode:async()=> "0x6000",getBlock:async n=>({number:n,hash:"0x"+"a".repeat(64),timestamp:1700000000}),send:async(method,[call,tag])=>{
   assert.equal(method,"eth_call");assert.equal(tag,"0x64");
   const f=abi.getFunction(call.data.slice(0,10));assert.ok(f);
   const args=abi.decodeFunctionData(f,call.data);

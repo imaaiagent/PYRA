@@ -15,7 +15,7 @@ const log=(n,i,x,y,tx)=>({address:V4_MANAGER,removed:false,blockNumber:n,blockHa
 const logs=[log(680,0,-99n,99n,"c"),log(681,0,-10n,20n,"d"),log(2681,0,15n,-30n,"e"),log(5000,0,-20n,40n,"f")];
 // 20-second fixture blocks: exact 24h means 4320 blocks, with 680 excluded.
 function fixture(input=logs){
- return {getNetwork:async()=>({chainId:99901n}),getBlockNumber:async()=>5020,getBlock:async n=>({number:n,hash:h("a"),timestamp:1700000000+n*20}),getCode:async()=>"0x6000",
+ return {getNetwork:async()=>({chainId:4663n}),getBlockNumber:async()=>5020,getBlock:async n=>({number:n,hash:h("a"),timestamp:1700000000+n*20}),getCode:async()=>"0x6000",
  getLogs:async f=>input.filter(l=>l.blockNumber>=f.fromBlock&&l.blockNumber<=f.toBlock),
  send:async(method,[call])=>{const f=abi.getFunction(call.data.slice(0,10));if(f.name==="decimals")return abi.encodeFunctionResult(f,[6]);assert.equal(call.to,V4_STATE_VIEW);return abi.encodeFunctionResult(f,f.name==="poolManager"?[V4_MANAGER]:f.name==="getSlot0"?[2n**96n,0,0,20000]:[100n]);}
  };
