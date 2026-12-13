@@ -38,6 +38,15 @@ jobs:
       - uses: foundry-rs/foundry-toolchain@v1
       - run: forge test
         working-directory: contracts
+      - run: forge build
+        working-directory: contracts
+      - run: node script/build-wallet-deployment.mjs
+        working-directory: contracts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nevocops-robinhood-wallet-deployment
+          path: contracts/wallet-deployment/
+          if-no-files-found: error
   live-readonly:
     runs-on: ubuntu-latest
     timeout-minutes: 5

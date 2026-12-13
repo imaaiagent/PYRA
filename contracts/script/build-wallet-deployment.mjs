@@ -1,0 +1,15 @@
+import {readFileSync,writeFileSync,mkdirSync} from "node:fs";
+import {createHash} from "node:crypto";
+import {Script} from "node:vm";
+const artifact=JSON.parse(readFileSync(new URL("../out/NevoAgentVault.sol/NevoAgentVault.json",import.meta.url),"utf8"));
+const creation=artifact.bytecode.object,runtime=artifact.deployedBytecode.object;
+for(const x of [creation,runtime])if(!/^0x(?:[0-9a-f]{2})+$/i.test(x))throw Error("Unlinked or invalid bytecode");
+const commit=process.env.GITHUB_SHA;
+if(!/^[0-9a-f]{40}$/.test(commit||""))throw Error("Source commit required");
+const template=readFileSync(new URL("./deploy-wallet.html",import.meta.url),"utf8");
+const html=template.replace("__COMMIT__",commit).replace("__HASH__",createHash("sha256").update(Buffer.from(creation.slice(2),"hex")).digest("hex")).replace("__CREATION__",JSON.stringify(creation)).replace("__RUNTIME__",JSON.stringify(runtime));
+new Script(html.split("<script>")[1].split("</script>")[0]);
+const dir=new URL("../wallet-deployment/",import.meta.url);mkdirSync(dir,{recursive:true});
+writeFileSync(new URL("deploy.html",dir),html);
+writeFileSync(new URL("NevoAgentVault.json",dir),JSON.stringify({sourceCommit:commit,chainId:4663,abi:artifact.abi,bytecode:creation,deployedBytecode:runtime},null,2));
+console.log("Built owner-operated wallet deployment artifact; no broadcast performed.");
