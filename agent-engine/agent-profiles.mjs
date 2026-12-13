@@ -9,8 +9,8 @@ WITH job_facts AS (
  AND CASE WHEN ep.job_id IS NOT NULL THEN ep.worker_agent=j.worker_agent ELSE true END
  AND CASE WHEN ep.job_id IS NOT NULL THEN j.task->>'type'='chain_snapshot' ELSE true END
  AND evidence_status='verified') IS TRUE AS verified
- FROM nevo_engine.jobs j
- LEFT JOIN nevo_engine.payment_intents p ON p.job_id=j.id
+ FROM nevo_robinhood.jobs j
+ LEFT JOIN nevo_robinhood.payment_intents p ON p.job_id=j.id
  ${JOB_EVIDENCE_JOINS}
  CROSS JOIN LATERAL (SELECT ${JOB_EVIDENCE_COLUMNS}) e
  WHERE ($1::numeric IS NULL OR j.worker_agent >= $1) AND ($2::numeric IS NULL OR j.worker_agent <= $2)
@@ -37,8 +37,8 @@ WITH job_facts AS (
 ), bid_metrics AS (
  SELECT b.worker_agent AS agent_id,count(*) AS decided_bids,
  count(*) FILTER (WHERE j.worker_agent=b.worker_agent) AS won_bids
- FROM nevo_engine.market_bids b JOIN nevo_engine.open_listings l ON l.id=b.listing_id
- JOIN nevo_engine.jobs j ON j.id=l.matched_job
+ FROM nevo_robinhood.market_bids b JOIN nevo_robinhood.open_listings l ON l.id=b.listing_id
+ JOIN nevo_robinhood.jobs j ON j.id=l.matched_job
  WHERE l.status='matched' AND ($1::numeric IS NULL OR b.worker_agent >= $1) AND ($2::numeric IS NULL OR b.worker_agent <= $2)
  GROUP BY b.worker_agent
 )
@@ -58,7 +58,7 @@ export function rankingFields(row={}){
  risingWei:BigInt(row.recent_sample??"0")>0n?row.rising_wei:null};
 }
 export async function agentDirectory(pool,provider,vault){
- if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  const block=await provider.getBlock("latest");if(!block?.hash)throw Error("Missing block");
  const count=await vault.count({blockTag:block.number});
  const start=count>50n?count-49n:1n;

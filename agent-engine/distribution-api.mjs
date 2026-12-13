@@ -13,11 +13,11 @@ export async function createDistributionDraft(pool,provider,input,env=process.en
  const snapshot=await discoverHolders({provider,token,deploymentBlock:Number(env.HOLDER_DEPLOYMENT_BLOCK),blockNumber});
  const preview=previewDiscoveredDistribution(snapshot,input.budgetWei,env.HOLDER_EXCLUSIONS.split(",").map(s=>s.trim()).filter(Boolean));
  const id=randomUUID();
- await pool.query("INSERT INTO nevo_engine.holder_distribution_drafts(id,snapshot_block,token_address,budget_wei,allocations) VALUES($1,$2,$3,$4,$5::jsonb)",[id,blockNumber,snapshot.tokenAddress.toLowerCase(),input.budgetWei,JSON.stringify(preview)]);
+ await pool.query("INSERT INTO nevo_robinhood.holder_distribution_drafts(id,snapshot_block,token_address,budget_wei,allocations) VALUES($1,$2,$3,$4,$5::jsonb)",[id,blockNumber,snapshot.tokenAddress.toLowerCase(),input.budgetWei,JSON.stringify(preview)]);
  return {id,...preview};
  }finally{busy=false;}
 }
 export async function distributionHistory(pool){
- const {rows}=await pool.query("SELECT id,snapshot_block,token_address,budget_wei::text,created_at,allocations->>'allocatedWei' AS allocated_wei,allocations->>'remainderWei' AS remainder_wei,jsonb_array_length(allocations->'allocations') AS holder_count FROM nevo_engine.holder_distribution_drafts ORDER BY created_at DESC LIMIT 30");
+ const {rows}=await pool.query("SELECT id,snapshot_block,token_address,budget_wei::text,created_at,allocations->>'allocatedWei' AS allocated_wei,allocations->>'remainderWei' AS remainder_wei,jsonb_array_length(allocations->'allocations') AS holder_count FROM nevo_robinhood.holder_distribution_drafts ORDER BY created_at DESC LIMIT 30");
  return {drafts:rows,mode:"preview",paymentAuthorized:false,treasuryFundingVerified:false};
 }

@@ -12,7 +12,7 @@ export async function runExternalTick({state,save,provider,call,renew,now=()=>Da
  }
  const response=await call(state.token,"discover_jobs",{});
  if(response.agentId!==state.agentId||response.paymentAuthorized!==false||!Array.isArray(response.jobs)||response.jobs.length>20)throw Error("Invalid job context");
- if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  let submitted=0;
  const pending={...state.pending};
  for(const job of response.jobs){
@@ -26,7 +26,7 @@ export async function runExternalTick({state,save,provider,call,renew,now=()=>Da
  const block=await provider.getBlock(head.number-11);
  const created=Math.ceil(new Date(job.created_at).getTime()/1000);
  if(!block||block.number!==head.number-11||!Number.isSafeInteger(block.timestamp)||!Number.isFinite(created)||block.timestamp<created||block.timestamp>Math.floor(now()/1000)||!/^0x[0-9a-fA-F]{64}$/.test(block.hash||""))continue;
- result=JSON.stringify({type:"chain_snapshot",chainId:99901,blockNumber:block.number,blockHash:block.hash,timestamp:block.timestamp});
+ result=JSON.stringify({type:"chain_snapshot",chainId:4663,blockNumber:block.number,blockHash:block.hash,timestamp:block.timestamp});
  pending[job.id]={result,done:false};state={...state,pending:{...pending}};await save(state);
  }
  const receipt=await call(state.token,"submit_job_result",{jobId:job.id,result});
