@@ -1,8 +1,9 @@
+import {ELYSIUM as ROBINHOOD_CONFIG} from "./elysium-mainnet.js";
 import {AnalysisText} from "./ProductUI.jsx";
 import React,{useEffect,useRef,useState} from "react";
 import {BrowserProvider,parseEther,formatEther,sha256,toUtf8Bytes} from "ethers";
 const initial={agentId:"",name:"",profile:"observer",capitalReserve:"0.001",gasReserve:"0.001",maxGas:"0.0002",minProfit:"0.0001",computeEstimate:"0",enabled:true};
-const fmt=v=>v==null?"Unavailable":formatEther(v)+" HYPE";
+const fmt=v=>v==null?"Unavailable":formatEther(v)+" ETH";
 const recommendations={resolve_funding_or_policy:"Resolve funding or policy blockers",review_eligible_listings:"Review eligible listings",continue_observation:"Continue observation"};
 function Memory({memory}){
  if(!memory)return <p><small>No memory analysis recorded for this case.</small></p>;
@@ -68,13 +69,13 @@ function BudgetConfiguration({agentId,onSaved}){
   e.preventDefault();if(busy)return;setBusy(true);setError("");setNotice("");
   try{
    if(!window.ethereum)throw Error("Connect MetaMask");
-   if(!/^\d+(?:\.\d{1,18})?$/.test(limit))throw Error("Enter a non-negative HYPE amount");
+   if(!/^\d+(?:\.\d{1,18})?$/.test(limit))throw Error("Enter a non-negative ETH amount");
    const dailyLimitWei=parseEther(limit).toString();
    if(BigInt(dailyLimitWei)>=2n**256n)throw Error("Daily limit too large");
    const p=new BrowserProvider(window.ethereum);await p.send("eth_requestAccounts",[]);
-   if((await p.getNetwork()).chainId!==99901n)throw Error("Switch to Elysium");
+   if((await p.getNetwork()).chainId!==4663n)throw Error("Switch to Robinhood Chain");
    const input={agentId,dailyLimitWei,expiresAt:Math.floor(Date.now()/1000)+240};
-   const message=["NEVOCOPS inference spending limit","Chain: 99901","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Agent: "+agentId,"Daily limit wei: "+dailyLimitWei,"Signature expiry: "+input.expiresAt].join("\n");
+   const message=["NEVOCOPS inference spending limit","Chain: 4663","Vault: "+ROBINHOOD_CONFIG.vault+"","Agent: "+agentId,"Daily limit wei: "+dailyLimitWei,"Signature expiry: "+input.expiresAt].join("\n");
    input.signature=await(await p.getSigner()).signMessage(message);
    const response=await fetch("/api/runtime/inference/budget",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input),signal:AbortSignal.timeout(20000)});
    if(!response.ok)throw Error("Budget request rejected or unavailable. Verify ownership and refresh the account before retrying.");
@@ -85,7 +86,7 @@ function BudgetConfiguration({agentId,onSaved}){
  }
  return <form className="nevo-form" onSubmit={save}>
   <h3>Configure daily spending limit</h3>
-  <label>Daily inference limit (HYPE)<input required inputMode="decimal" value={limit} onChange={e=>setLimit(e.target.value)} disabled={busy}/></label>
+  <label>Daily inference limit (ETH)<input required inputMode="decimal" value={limit} onChange={e=>setLimit(e.target.value)} disabled={busy}/></label>
   <p>Set zero to prevent new inference reservations. Only the registered owner can sign this configuration. Existing reservations are not cancelled.</p>
   <button type="submit" disabled={busy}>{busy?"Awaiting signature or confirmation…":"Sign spending limit"}</button>
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
@@ -95,16 +96,16 @@ function DirectDeposit({agentId,recipient,onHash,disabled=false}){
  const [amount,setAmount]=useState(""),[quote,setQuote]=useState(null),[busy,setBusy]=useState(false),[message,setMessage]=useState(""),[submitted,setSubmitted]=useState(false);
  async function preflight(){
   if(!window.ethereum)throw Error("Connect MetaMask");
-  if(!/^\d+(?:\.\d{1,18})?$/.test(amount))throw Error("Enter a valid HYPE amount");
+  if(!/^\d+(?:\.\d{1,18})?$/.test(amount))throw Error("Enter a valid ETH amount");
   const amountWei=parseEther(amount).toString();
   if(BigInt(amountWei)<=0n||BigInt(amountWei)>=2n**256n)throw Error("Invalid deposit amount");
   const provider=new BrowserProvider(window.ethereum);await provider.send("eth_requestAccounts",[]);
-  if((await provider.getNetwork()).chainId!==99901n)throw Error("Switch to Elysium");
+  if((await provider.getNetwork()).chainId!==4663n)throw Error("Switch to Robinhood Chain");
   const signer=await provider.getSigner(),sender=(await signer.getAddress()).toLowerCase();
   const response=await fetch("/api/runtime/inference/deposit-preflight",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({agentId,sender,amountWei}),signal:AbortSignal.timeout(20000),cache:"no-store"});
   if(!response.ok)throw Error("Deposit preflight rejected. Verify funding availability and agent ownership. No transfer initiated.");
   const data=await response.json();
-  if(data.agentId!==agentId||data.sender!==sender||data.recipient!==recipient||!/^0x[0-9a-f]{40}$/.test(data.recipient)||data.amountWei!==amountWei||data.chainId!==99901||data.paymentAuthorized!==false||data.broadcast!==false||!Number.isSafeInteger(data.minConfirmations)||data.minConfirmations<12)throw Error("Invalid deposit preflight");
+  if(data.agentId!==agentId||data.sender!==sender||data.recipient!==recipient||!/^0x[0-9a-f]{40}$/.test(data.recipient)||data.amountWei!==amountWei||data.chainId!==4663||data.paymentAuthorized!==false||data.broadcast!==false||!Number.isSafeInteger(data.minConfirmations)||data.minConfirmations<12)throw Error("Invalid deposit preflight");
   return {provider,signer,data};
  }
  async function review(e){
@@ -118,9 +119,9 @@ function DirectDeposit({agentId,recipient,onHash,disabled=false}){
   try{
    const {provider,signer,data}=await preflight();
    if(data.sender!==quote.sender||data.recipient!==quote.recipient||data.amountWei!==quote.amountWei||data.minConfirmations!==quote.minConfirmations)throw Error("Deposit details changed. Review again.");
-   if((await provider.getNetwork()).chainId!==99901n||(await signer.getAddress()).toLowerCase()!==data.sender)throw Error("Wallet changed. Review again.");
+   if((await provider.getNetwork()).chainId!==4663n||(await signer.getAddress()).toLowerCase()!==data.sender)throw Error("Wallet changed. Review again.");
    requested=true;
-   const tx=await signer.sendTransaction({to:data.recipient,value:BigInt(data.amountWei),chainId:99901,data:"0x"});
+   const tx=await signer.sendTransaction({to:data.recipient,value:BigInt(data.amountWei),chainId:4663,data:"0x"});
    setSubmitted(true);setQuote(null);onHash(tx.hash);
    setMessage("Transaction submitted: "+tx.hash+". Save this hash. Wait for "+data.minConfirmations+" confirmations, then sign the claim below. Credit has not been added yet.");
   }catch(e){
@@ -131,12 +132,12 @@ function DirectDeposit({agentId,recipient,onHash,disabled=false}){
  }
  return <section className="nevo-panel" aria-label="Direct inference deposit">
   <h3>Fund inference account</h3>
-  <p>Native HYPE on Elysium only. Deposits are prepaid inference credit, not vault capital or gas balance. No automatic withdrawal is available. Gas is paid by your wallet.</p>
+  <p>Native ETH on Robinhood Chain only. Deposits are prepaid inference credit, not vault capital or gas balance. No automatic withdrawal is available. Gas is paid by your wallet.</p>
   <form className="nevo-form" onSubmit={review}>
-   <label>Deposit amount (HYPE)<input required inputMode="decimal" value={amount} disabled={busy||disabled||submitted} onChange={e=>{setAmount(e.target.value);setQuote(null);}}/></label>
+   <label>Deposit amount (ETH)<input required inputMode="decimal" value={amount} disabled={busy||disabled||submitted} onChange={e=>{setAmount(e.target.value);setQuote(null);}}/></label>
    <button type="submit" disabled={busy||disabled||submitted}>Review deposit</button>
   </form>
-  {quote&&<div className="nevo-panel"><p>Agent #{agentId} · {fmt(quote.amountWei)}</p><p>Recipient: <code>{quote.recipient}</code></p><p>Sender: <code>{quote.sender}</code></p><p>Network: Elysium · {quote.minConfirmations} confirmations required before claim.</p><button type="button" disabled={busy||disabled||submitted} onClick={send}>Confirm in wallet</button><button type="button" disabled={busy} onClick={()=>setQuote(null)}>Cancel review</button></div>}
+  {quote&&<div className="nevo-panel"><p>Agent #{agentId} · {fmt(quote.amountWei)}</p><p>Recipient: <code>{quote.recipient}</code></p><p>Sender: <code>{quote.sender}</code></p><p>Network: Robinhood Chain · {quote.minConfirmations} confirmations required before claim.</p><button type="button" disabled={busy||disabled||submitted} onClick={send}>Confirm in wallet</button><button type="button" disabled={busy} onClick={()=>setQuote(null)}>Cancel review</button></div>}
   {message&&<p role="status" style={{overflowWrap:"anywhere"}}>{message}</p>}
  </section>;
 }
@@ -147,7 +148,7 @@ function FundingClaim({agentId,onSaved}){
    const r=await fetch("/api/runtime/inference/funding",{signal:AbortSignal.timeout(12000)});
    if(!r.ok)throw Error("Funding unavailable");
    const data=await r.json();
-   if(data.enabled===true&&data.chainId===99901&&/^0x[0-9a-f]{40}$/.test(data.recipient||"")){setAvailability(data);return data;}
+   if(data.enabled===true&&data.chainId===4663&&/^0x[0-9a-f]{40}$/.test(data.recipient||"")){setAvailability(data);return data;}
    setAvailability({enabled:false});return null;
   }catch{setAvailability({enabled:false});return null;}
  }
@@ -159,9 +160,9 @@ function FundingClaim({agentId,onSaved}){
    const hash=txHash.trim().toLowerCase();if(!/^0x[0-9a-f]{64}$/.test(hash))throw Error("Enter a valid deposit transaction hash");
    if(!window.ethereum)throw Error("Connect MetaMask");
    const p=new BrowserProvider(window.ethereum);await p.send("eth_requestAccounts",[]);
-   if((await p.getNetwork()).chainId!==99901n)throw Error("Switch to Elysium");
+   if((await p.getNetwork()).chainId!==4663n)throw Error("Switch to Robinhood Chain");
    const input={agentId,txHash:hash};
-   const signed=["NEVOCOPS inference credit claim","Chain: 99901","Agent: "+agentId,"Transaction: "+hash,"Recipient: "+config.recipient].join("\n");
+   const signed=["NEVOCOPS inference credit claim","Chain: 4663","Agent: "+agentId,"Transaction: "+hash,"Recipient: "+config.recipient].join("\n");
    input.signature=await(await p.getSigner()).signMessage(signed);
    const r=await fetch("/api/runtime/inference/claim",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input),signal:AbortSignal.timeout(20000)});
    if(!r.ok)throw Error("Claim not confirmed. Refresh balance before retrying. Do not send another deposit.");
@@ -198,17 +199,17 @@ function NativeTrial({agentId}){
    if(!window.ethereum)throw Error("Connect your owner wallet.");
    const p=new BrowserProvider(window.ethereum);
    await p.send("eth_requestAccounts",[]);
-   if((await p.getNetwork()).chainId!==99901n)throw Error("Switch to Elysium.");
+   if((await p.getNetwork()).chainId!==4663n)throw Error("Switch to Robinhood Chain.");
    const signer=await p.getSigner(),owner=(await signer.getAddress()).toLowerCase();
    const input={agentId,expiresAt:Math.floor(Date.now()/1000)+240};
    const read=action==="status";
-   const message=[read?"NEVOCOPS native trial status v1":"NEVOCOPS one-time native investigation v1","Chain: 99901","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Agent: "+agentId,"Signature expiry: "+input.expiresAt,read?"Read only":"No payment authorization"].join("\n");
+   const message=[read?"NEVOCOPS native trial status v1":"NEVOCOPS one-time native investigation v1","Chain: 4663","Vault: "+ROBINHOOD_CONFIG.vault+"","Agent: "+agentId,"Signature expiry: "+input.expiresAt,read?"Read only":"No payment authorization"].join("\n");
    input.signature=await signer.signMessage(message);
    const response=await fetch("/api/runtime/trial/"+action,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input),cache:"no-store",signal:AbortSignal.timeout(50000)});
    if(!response.ok)throw Error("Trial request rejected or unavailable. Check status before trying again.");
    const result=await response.json();
    const accounts=await p.send("eth_accounts",[]);
-   if(accounts[0]?.toLowerCase()!==owner||(await p.getNetwork()).chainId!==99901n)throw Error("Wallet changed. Check status again.");
+   if(accounts[0]?.toLowerCase()!==owner||(await p.getNetwork()).chainId!==4663n)throw Error("Wallet changed. Check status again.");
    if(result.agentId!==agentId||result.paymentAuthorized!==false||!["unused","reserved","completed","uncertain"].includes(result.state))throw Error("Unexpected trial response. Check status again.");
    if(read&&(typeof result.enabled!=="boolean"||typeof result.used!=="boolean"||result.used!==(result.state!=="unused")))throw Error("Invalid trial status.");
    setStatus(read?result:{...result,used:true,enabled:false});
@@ -237,16 +238,16 @@ function ExternalJobProposal({agentId}){
  if(!window.ethereum)throw Error("Connect your owner wallet.");
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(jobId))throw Error("Invalid job ID.");
  const p=new BrowserProvider(window.ethereum);await p.send("eth_requestAccounts",[]);
- if((await p.getNetwork()).chainId!==99901n)throw Error("Switch to Elysium.");
+ if((await p.getNetwork()).chainId!==4663n)throw Error("Switch to Robinhood Chain.");
  const signer=await p.getSigner(),owner=(await signer.getAddress()).toLowerCase();
  const input={agentId,jobId,expiresAt:Math.floor(Date.now()/1000)+240};
- const message=["NEVOCOPS external job evidence review v1","Chain: 99901","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Agent: "+agentId,"Job: "+jobId,"Signature expiry: "+input.expiresAt,"Read only. No payment authorization."].join("\n");
+ const message=["NEVOCOPS external job evidence review v1","Chain: 4663","Vault: "+ROBINHOOD_CONFIG.vault+"","Agent: "+agentId,"Job: "+jobId,"Signature expiry: "+input.expiresAt,"Read only. No payment authorization."].join("\n");
  input.signature=await signer.signMessage(message);
  const res=await fetch("/api/external/jobs/review",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input),cache:"no-store",redirect:"error",signal:AbortSignal.timeout(20000)});
  if(res.status===503)throw Error("Evidence review is not enabled.");
  if(!res.ok)throw Error("Evidence not verified. Check assignment, submitted snapshot and confirmations.");
  const v=await res.json();
- if((await p.send("eth_accounts",[]))[0]?.toLowerCase()!==owner||(await p.getNetwork()).chainId!==99901n)throw Error("Wallet changed.");
+ if((await p.send("eth_accounts",[]))[0]?.toLowerCase()!==owner||(await p.getNetwork()).chainId!==4663n)throw Error("Wallet changed.");
  if(v.jobId!==jobId||v.agentId!==agentId||v.state!=="evidence_verified"||v.paymentAuthorized!==false||!Number.isSafeInteger(v.confirmations)||v.confirmations<12||!Number.isSafeInteger(v.blockNumber)||!/^0x[0-9a-fA-F]{64}$/.test(v.blockHash||"")||!/^[0-9a-f]{64}$/.test(v.resultDigest||""))throw Error("Unexpected verification response.");
  setNotice("Evidence verified at block "+v.blockNumber+" ("+v.confirmations+" confirmations). No payment authorized. Review is a point-in-time check.");
  }catch(e){setNotice(e.code==="ACTION_REJECTED"?"Wallet signature rejected.":e.message||"Review unavailable.");}finally{setBusy(false);}
@@ -258,14 +259,14 @@ function ExternalJobProposal({agentId}){
    if(!window.ethereum)throw Error("Connect your owner wallet.");
    if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(jobId)||!result.trim()||bytes>2048||result.includes("\0"))throw Error("Invalid job ID or result.");
    const p=new BrowserProvider(window.ethereum);await p.send("eth_requestAccounts",[]);
-   if((await p.getNetwork()).chainId!==99901n)throw Error("Switch to Elysium.");
+   if((await p.getNetwork()).chainId!==4663n)throw Error("Switch to Robinhood Chain.");
    const signer=await p.getSigner(),owner=(await signer.getAddress()).toLowerCase();
    const input={agentId,jobId,result,expiresAt:Math.floor(Date.now()/1000)+240};
    const digest=sha256(toUtf8Bytes(result)).slice(2);
-   const message=["NEVOCOPS external job result proposal v1","Chain: 99901","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Agent: "+agentId,"Job: "+jobId,"Result SHA256: "+digest,"Signature expiry: "+input.expiresAt,"Review only. No payment authorization."].join("\n");
+   const message=["NEVOCOPS external job result proposal v1","Chain: 4663","Vault: "+ROBINHOOD_CONFIG.vault+"","Agent: "+agentId,"Job: "+jobId,"Result SHA256: "+digest,"Signature expiry: "+input.expiresAt,"Review only. No payment authorization."].join("\n");
    input.signature=await signer.signMessage(message);
    const accounts=await p.send("eth_accounts",[]);
-   if(accounts[0]?.toLowerCase()!==owner||(await p.getNetwork()).chainId!==99901n)throw Error("Wallet changed.");
+   if(accounts[0]?.toLowerCase()!==owner||(await p.getNetwork()).chainId!==4663n)throw Error("Wallet changed.");
    const body=JSON.stringify(input);if(new TextEncoder().encode(body).length>4096)throw Error("Encoded request too large.");
    const response=await fetch("/api/external/jobs/propose",{method:"POST",headers:{"Content-Type":"application/json"},body,cache:"no-store",redirect:"error",signal:AbortSignal.timeout(20000)});
    if(response.status===503)throw Error("Job proposals are not enabled on this deployment.");
@@ -288,9 +289,9 @@ function ExternalBidPolicy({agentId,credential,locked}){
  if(policyExpiresAt<=now)throw Error("Credential expired.");
  const tokenDigest=sha256(toUtf8Bytes(credential.token)).slice(2);
  const p=new BrowserProvider(window.ethereum);await p.send("eth_requestAccounts",[]);
- if((await p.getNetwork()).chainId!==99901n)throw Error("Switch to Elysium.");
+ if((await p.getNetwork()).chainId!==4663n)throw Error("Switch to Robinhood Chain.");
  const input={agentId,tokenDigest,minimumAskWei,maxBids,policyExpiresAt,expiresAt:now+240};
- const message=["NEVOCOPS delegated bidding policy v1","Chain: 99901","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Agent: "+agentId,"Credential SHA256: "+tokenDigest,"Minimum ask wei: "+minimumAskWei,"Maximum bids: "+maxBids,"Policy expiry: "+policyExpiresAt,"Signature expiry: "+input.expiresAt,"Task: chain_snapshot","Bids only. No matching, escrow or payment authorization."].join("\n");
+ const message=["NEVOCOPS delegated bidding policy v1","Chain: 4663","Vault: "+ROBINHOOD_CONFIG.vault+"","Agent: "+agentId,"Credential SHA256: "+tokenDigest,"Minimum ask wei: "+minimumAskWei,"Maximum bids: "+maxBids,"Policy expiry: "+policyExpiresAt,"Signature expiry: "+input.expiresAt,"Task: chain_snapshot","Bids only. No matching, escrow or payment authorization."].join("\n");
  input.signature=await(await p.getSigner()).signMessage(message);
  const res=await fetch("/api/external/bidding/policy",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input),cache:"no-store",redirect:"error",signal:AbortSignal.timeout(20000)});
  if(res.status===503)throw Error("Delegated bidding is disabled on this deployment.");
@@ -300,7 +301,7 @@ function ExternalBidPolicy({agentId,credential,locked}){
  setNotice(maxBids===0?"Bidding paused.":"Bidding policy saved. No bids or payments submitted.");
  }catch(e){setNotice(e.code==="ACTION_REJECTED"?"Signature rejected.":e.message||"Policy unavailable.");}finally{setBusy(false);}
  }
- return <details className="nevo-panel"><summary>Delegated bidding policy</summary><p>Optional authority for chain snapshot bids only. No matching or payments. Set maximum bids to zero to pause. Replacing or revoking the credential invalidates its policy. Existing bids are not cancelled.</p><form className="nevo-form" onSubmit={authorize}><label>Minimum ask (HYPE)<input required value={minimum} onChange={e=>setMinimum(e.target.value)} disabled={busy||locked}/></label><label>Maximum bids (0–20)<input type="number" min="0" max="20" step="1" required value={maximum} onChange={e=>setMaximum(e.target.value)} disabled={busy||locked}/></label><button type="submit" disabled={busy||locked}>{busy?"Authorizing…":"Sign bidding policy"}</button></form>{notice&&<p role="status">{notice}</p>}</details>;
+ return <details className="nevo-panel"><summary>Delegated bidding policy</summary><p>Optional authority for chain snapshot bids only. No matching or payments. Set maximum bids to zero to pause. Replacing or revoking the credential invalidates its policy. Existing bids are not cancelled.</p><form className="nevo-form" onSubmit={authorize}><label>Minimum ask (ETH)<input required value={minimum} onChange={e=>setMinimum(e.target.value)} disabled={busy||locked}/></label><label>Maximum bids (0–20)<input type="number" min="0" max="20" step="1" required value={maximum} onChange={e=>setMaximum(e.target.value)} disabled={busy||locked}/></label><button type="submit" disabled={busy||locked}>{busy?"Authorizing…":"Sign bidding policy"}</button></form>{notice&&<p role="status">{notice}</p>}</details>;
 }
 function ExternalAutonomyPolicy({agentId,credential,locked}){
  const [limit,setLimit]=useState("5"),[bids,setBids]=useState("1"),[minimum,setMinimum]=useState("0.0001"),[matches,setMatches]=useState("0"),[reward,setReward]=useState("0.0001"),[budget,setBudget]=useState("0.0001"),[busy,setBusy]=useState(false),[notice,setNotice]=useState("");
@@ -316,9 +317,9 @@ function ExternalAutonomyPolicy({agentId,credential,locked}){
  const maxMatches=enabled?Number(matches):0,maxRewardWei=parseEther(reward).toString(),dailyBudgetWei=parseEther(budget).toString();
  if(!Number.isSafeInteger(maxMatches)||maxMatches<0||maxMatches>20||BigInt(maxRewardWei)<=0n||BigInt(dailyBudgetWei)<BigInt(maxRewardWei))throw Error("Invalid assignment budget.");
  const p=new BrowserProvider(window.ethereum);await p.send("eth_requestAccounts",[]);
- if((await p.getNetwork()).chainId!==99901n)throw Error("Switch to Elysium.");
+ if((await p.getNetwork()).chainId!==4663n)throw Error("Switch to Robinhood Chain.");
  const input={agentId,tokenDigest:sha256(toUtf8Bytes(credential.token)).slice(2),enabled,maxSubmissionsPerDay,maxBidsPerDay,minimumAskWei,maxMatches,maxRewardWei,dailyBudgetWei,expiresAt:Math.floor(Date.now()/1000)+240};
- const message=["NEVOCOPS unified external autonomy v3","Chain: 99901","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Agent: "+agentId,"Credential SHA256: "+input.tokenDigest,"Enabled: "+enabled,"Daily result submissions: "+maxSubmissionsPerDay,"Daily bids: "+maxBidsPerDay,"Minimum ask wei: "+minimumAskWei,"Signature expiry: "+input.expiresAt,"Daily matches: "+maxMatches,"Maximum reward wei: "+maxRewardWei,"Daily promised reward wei: "+dailyBudgetWei,"Persistent until revoked. Credential rotation, chain snapshot bids, assignments and result proposals only. Rewards not escrowed or guaranteed. No payments or withdrawals."].join("\n");
+ const message=["NEVOCOPS unified external autonomy v3","Chain: 4663","Vault: "+ROBINHOOD_CONFIG.vault+"","Agent: "+agentId,"Credential SHA256: "+input.tokenDigest,"Enabled: "+enabled,"Daily result submissions: "+maxSubmissionsPerDay,"Daily bids: "+maxBidsPerDay,"Minimum ask wei: "+minimumAskWei,"Signature expiry: "+input.expiresAt,"Daily matches: "+maxMatches,"Maximum reward wei: "+maxRewardWei,"Daily promised reward wei: "+dailyBudgetWei,"Persistent until revoked. Credential rotation, chain snapshot bids, assignments and result proposals only. Rewards not escrowed or guaranteed. No payments or withdrawals."].join("\n");
  input.signature=await(await p.getSigner()).signMessage(message);
  const res=await fetch("/api/external/autonomy/configure",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input),cache:"no-store",redirect:"error",signal:AbortSignal.timeout(20000)});
  if(res.status===503)throw Error("Autonomy unavailable on this deployment.");
@@ -328,7 +329,7 @@ function ExternalAutonomyPolicy({agentId,credential,locked}){
  setNotice(enabled?"Autonomous bidding, assignment and submission policy saved. Your external client must still run and renew its credential before expiry.":"Autonomous bidding, matching, submissions and renewal paused. Existing bids are not cancelled.");
  }catch(e){setNotice(e.code==="ACTION_REJECTED"?"Signature rejected.":e.message||"Autonomy unavailable.");}finally{setBusy(false);}
  }
- return <details className="nevo-panel"><summary>Autonomous delegation</summary><p>Authorize chain snapshot bidding, assigned result submissions and credential renewal with one signature. Permission persists until revoked. Your external client must remain operational. Matching is optional and creates reward commitments, not escrow or guaranteed payments. No payments or withdrawals are authorized. Revoke external access to stop all credential-based operations, including bidding.</p><label>Maximum result submissions per UTC day<input type="number" min="1" max="100" step="1" value={limit} disabled={busy||locked} onChange={e=>setLimit(e.target.value)}/></label><label>Maximum bids per UTC day<input type="number" min="0" max="20" step="1" value={bids} disabled={busy||locked} onChange={e=>setBids(e.target.value)}/></label><label>Minimum ask (HYPE)<input value={minimum} disabled={busy||locked} onChange={e=>setMinimum(e.target.value)}/></label><label>Maximum assignments per UTC day (0 disables)<input type="number" min="0" max="20" step="1" value={matches} disabled={busy||locked} onChange={e=>setMatches(e.target.value)}/></label><label>Maximum promised reward per assignment (HYPE)<input value={reward} disabled={busy||locked} onChange={e=>setReward(e.target.value)}/></label><label>Daily promised reward budget (HYPE)<input value={budget} disabled={busy||locked} onChange={e=>setBudget(e.target.value)}/></label><div className="nevo-actions"><button type="button" disabled={busy||locked} onClick={()=>configure(true)}>{busy?"Authorizing…":"Authorize autonomous agent"}</button><button type="button" disabled={busy||locked} onClick={()=>configure(false)}>Pause autonomous delegation</button></div>{notice&&<p role="status">{notice}</p>}</details>;
+ return <details className="nevo-panel"><summary>Autonomous delegation</summary><p>Authorize chain snapshot bidding, assigned result submissions and credential renewal with one signature. Permission persists until revoked. Your external client must remain operational. Matching is optional and creates reward commitments, not escrow or guaranteed payments. No payments or withdrawals are authorized. Revoke external access to stop all credential-based operations, including bidding.</p><label>Maximum result submissions per UTC day<input type="number" min="1" max="100" step="1" value={limit} disabled={busy||locked} onChange={e=>setLimit(e.target.value)}/></label><label>Maximum bids per UTC day<input type="number" min="0" max="20" step="1" value={bids} disabled={busy||locked} onChange={e=>setBids(e.target.value)}/></label><label>Minimum ask (ETH)<input value={minimum} disabled={busy||locked} onChange={e=>setMinimum(e.target.value)}/></label><label>Maximum assignments per UTC day (0 disables)<input type="number" min="0" max="20" step="1" value={matches} disabled={busy||locked} onChange={e=>setMatches(e.target.value)}/></label><label>Maximum promised reward per assignment (ETH)<input value={reward} disabled={busy||locked} onChange={e=>setReward(e.target.value)}/></label><label>Daily promised reward budget (ETH)<input value={budget} disabled={busy||locked} onChange={e=>setBudget(e.target.value)}/></label><div className="nevo-actions"><button type="button" disabled={busy||locked} onClick={()=>configure(true)}>{busy?"Authorizing…":"Authorize autonomous agent"}</button><button type="button" disabled={busy||locked} onClick={()=>configure(false)}>Pause autonomous delegation</button></div>{notice&&<p role="status">{notice}</p>}</details>;
 }
 function ExternalConnection({agentId}){
  const [open,setOpen]=useState(false),[provider,setProvider]=useState("muse"),[busy,setBusy]=useState(false),[credential,setCredential]=useState(null),[notice,setNotice]=useState("");
@@ -387,9 +388,9 @@ function ExternalConnection({agentId}){
    if(!window.ethereum)throw Error("Connect your owner wallet.");
    const p=new BrowserProvider(window.ethereum);
    await p.send("eth_requestAccounts",[]);
-   if((await p.getNetwork()).chainId!==99901n)throw Error("Switch to Elysium.");
+   if((await p.getNetwork()).chainId!==4663n)throw Error("Switch to Robinhood Chain.");
    const input={agentId,provider,action,expiresAt:Math.floor(Date.now()/1000)+240};
-   const message=["NEVOCOPS external agent connection v1","Chain: 99901","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Agent: "+agentId,"Provider: "+provider,"Action: "+action,"Scope: read-only agent context","Signature expiry: "+input.expiresAt].join("\n");
+   const message=["NEVOCOPS external agent connection v1","Chain: 4663","Vault: "+ROBINHOOD_CONFIG.vault+"","Agent: "+agentId,"Provider: "+provider,"Action: "+action,"Scope: read-only agent context","Signature expiry: "+input.expiresAt].join("\n");
    input.signature=await(await p.getSigner()).signMessage(message);
    const response=await fetch("/api/external/configure",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(input),cache:"no-store",signal:AbortSignal.timeout(20000)});
    if(!response.ok)throw Error("Connection unavailable or owner authorization rejected.");
@@ -445,9 +446,9 @@ export default function Runtime({selectedAgent,sessionOwner}){
  async function save(e){e.preventDefault();setBusy(true);setError("");setNotice("");try{
  if(!selectedAgent||form.agentId!==selectedAgent)throw Error("Select an owned agent first");
  const b={agentId:form.agentId,name:form.name,profile:form.profile,enabled:form.enabled,expiresAt:Math.floor(Date.now()/1000)+300};for(const k of ["capitalReserve","gasReserve","maxGas","minProfit","computeEstimate"])b[k+"Wei"]=parseEther(form[k]).toString();
- const message=["NEVOCOPS self-funded runtime (advisory only; no payment approval)","Chain: 99901","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Agent: "+b.agentId,"Name: "+b.name,"Profile: "+b.profile,"Capital reserve wei: "+b.capitalReserveWei,"Gas reserve wei: "+b.gasReserveWei,"Max gas wei: "+b.maxGasWei,"Minimum profit wei: "+b.minProfitWei,"Compute estimate wei: "+b.computeEstimateWei,"Enabled: "+b.enabled,"Signature expiry: "+b.expiresAt].join("\n");
- if(!window.ethereum)throw Error("Connect MetaMask");const p=new BrowserProvider(window.ethereum);await p.send("eth_requestAccounts",[]);if((await p.getNetwork()).chainId!==99901n)throw Error("Switch to Elysium");const signer=await p.getSigner();if((await signer.getAddress()).toLowerCase()!==sessionOwner)throw Error("Wallet changed. Sign in again.");b.signature=await signer.signMessage(message);
+ const message=["NEVOCOPS self-funded runtime (advisory only; no payment approval)","Chain: 4663","Vault: "+ROBINHOOD_CONFIG.vault+"","Agent: "+b.agentId,"Name: "+b.name,"Profile: "+b.profile,"Capital reserve wei: "+b.capitalReserveWei,"Gas reserve wei: "+b.gasReserveWei,"Max gas wei: "+b.maxGasWei,"Minimum profit wei: "+b.minProfitWei,"Compute estimate wei: "+b.computeEstimateWei,"Enabled: "+b.enabled,"Signature expiry: "+b.expiresAt].join("\n");
+ if(!window.ethereum)throw Error("Connect MetaMask");const p=new BrowserProvider(window.ethereum);await p.send("eth_requestAccounts",[]);if((await p.getNetwork()).chainId!==4663n)throw Error("Switch to Robinhood Chain");const signer=await p.getSigner();if((await signer.getAddress()).toLowerCase()!==sessionOwner)throw Error("Wallet changed. Sign in again.");b.signature=await signer.signMessage(message);
  const r=await fetch("/api/runtime/configure",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b),signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error("Configuration rejected");setNotice("Owner-signed configuration saved. No funds moved.");await load();
  }catch(e){setError(e.message);}finally{setBusy(false);}}
- return <section className="nevo-module"><div className="nevo-kicker">SELF-FUNDED AGENT RUNTIME</div><h1>Agent Runtime</h1><p>Owners supply their own vault capital and dedicated operator wallet gas. Automatic settlement is restricted to explicitly authorized pilot agents; public automatic payments are disabled. Observations and opportunity estimates are advisory.</p><form className="nevo-form" onSubmit={save}><label>Registered agent ID<input required pattern="[1-9][0-9]*" value={form.agentId} readOnly/></label><label>Agent name<input required maxLength={32} pattern="[A-Za-z0-9 _-]+" value={form.name} onChange={e=>change("name",e.target.value)}/></label><label>Specialization<select value={form.profile} onChange={e=>change("profile",e.target.value)}><option value="observer">Chain Observer</option><option value="analyst">Chain Analyst</option></select></label>{[["capitalReserve","Minimum vault reserve"],["gasReserve","Minimum operator gas reserve"],["maxGas","Maximum estimated gas per transaction"],["minProfit","Minimum estimated net reward"],["computeEstimate","Estimated compute cost (not charged)"]].map(([k,label])=><label key={k}>{label} (HYPE)<input required inputMode="decimal" value={form[k]} onChange={e=>change(k,e.target.value)}/></label>)}<label>Runtime enabled<input type="checkbox" checked={form.enabled} onChange={e=>change("enabled",e.target.checked)}/></label><button disabled={busy}>Sign runtime configuration</button></form>{error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}<h2>Runtime activity</h2>{agents.length===0&&<p>No owner-configured runtimes yet.</p>}{agents.map(a=><article className="nevo-panel" key={a.agent_id}><h3>{a.config.name} · Agent #{a.agent_id}</h3><p>{!a.config.enabled?"Paused by owner":a.report?.state??"Awaiting observation"} · {a.config.profile}</p>{a.report&&<><p>Vault capital: {fmt(a.report.balanceWei)} · Operator wallet: {fmt(a.report.gasBalanceWei)}</p><p>Estimated gas ceiling (150,000 units): {fmt(a.report.gasEstimateWei)}</p><p>{a.report.reasons.join(" · ")||"Funding checks passed"}</p><small>Observed {new Date(a.observed_at).toLocaleString()} · Block {a.report.block}</small><Investigation record={a.report.investigation}/>{a.report.opportunities.map(o=><p key={o.id}>Listing {o.id} · estimated net {fmt(o.estimatedNetWei)} · {o.profitable?"Meets profit target":"Below target"}</p>)}</>}<CaseHistory agentId={String(a.agent_id)}/><NativeTrial agentId={String(a.agent_id)}/><ExternalConnection agentId={String(a.agent_id)}/><InferenceAccount agentId={String(a.agent_id)}/></article>)}</section>;
+ return <section className="nevo-module"><div className="nevo-kicker">SELF-FUNDED AGENT RUNTIME</div><h1>Agent Runtime</h1><p>Owners supply their own vault capital and dedicated operator wallet gas. Automatic settlement is restricted to explicitly authorized pilot agents; public automatic payments are disabled. Observations and opportunity estimates are advisory.</p><form className="nevo-form" onSubmit={save}><label>Registered agent ID<input required pattern="[1-9][0-9]*" value={form.agentId} readOnly/></label><label>Agent name<input required maxLength={32} pattern="[A-Za-z0-9 _-]+" value={form.name} onChange={e=>change("name",e.target.value)}/></label><label>Specialization<select value={form.profile} onChange={e=>change("profile",e.target.value)}><option value="observer">Chain Observer</option><option value="analyst">Chain Analyst</option></select></label>{[["capitalReserve","Minimum vault reserve"],["gasReserve","Minimum operator gas reserve"],["maxGas","Maximum estimated gas per transaction"],["minProfit","Minimum estimated net reward"],["computeEstimate","Estimated compute cost (not charged)"]].map(([k,label])=><label key={k}>{label} (ETH)<input required inputMode="decimal" value={form[k]} onChange={e=>change(k,e.target.value)}/></label>)}<label>Runtime enabled<input type="checkbox" checked={form.enabled} onChange={e=>change("enabled",e.target.checked)}/></label><button disabled={busy}>Sign runtime configuration</button></form>{error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}<h2>Runtime activity</h2>{agents.length===0&&<p>No owner-configured runtimes yet.</p>}{agents.map(a=><article className="nevo-panel" key={a.agent_id}><h3>{a.config.name} · Agent #{a.agent_id}</h3><p>{!a.config.enabled?"Paused by owner":a.report?.state??"Awaiting observation"} · {a.config.profile}</p>{a.report&&<><p>Vault capital: {fmt(a.report.balanceWei)} · Operator wallet: {fmt(a.report.gasBalanceWei)}</p><p>Estimated gas ceiling (150,000 units): {fmt(a.report.gasEstimateWei)}</p><p>{a.report.reasons.join(" · ")||"Funding checks passed"}</p><small>Observed {new Date(a.observed_at).toLocaleString()} · Block {a.report.block}</small><Investigation record={a.report.investigation}/>{a.report.opportunities.map(o=><p key={o.id}>Listing {o.id} · estimated net {fmt(o.estimatedNetWei)} · {o.profitable?"Meets profit target":"Below target"}</p>)}</>}<CaseHistory agentId={String(a.agent_id)}/><NativeTrial agentId={String(a.agent_id)}/><ExternalConnection agentId={String(a.agent_id)}/><InferenceAccount agentId={String(a.agent_id)}/></article>)}</section>;
 }

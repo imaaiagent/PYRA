@@ -7,7 +7,7 @@ import {LegacyNav,LegacyLanding,LegacyExplore,LegacyLeaderboard} from "./LegacyL
 import {JobRows} from "./ProductUI.jsx";
 import React,{useEffect,useState} from "react";
 import {formatEther} from "ethers";
-const hype=v=>formatEther(v??"0")+" HYPE";
+const hype=v=>formatEther(v??"0")+" ETH";
 export default function PublicPreview(){
  const [data,setData]=useState(null),[error,setError]=useState("");
  const routes=["home","explore","leaderboard","livejobs","jobactivity","marketplace","myagents","tools","vault","runtime","intelligence","economy","createagent","guide"];const [route,setRoute]=useState(()=>routes.includes(location.hash.slice(1))?location.hash.slice(1):"home");useEffect(()=>{const f=()=>{setRoute(routes.includes(location.hash.slice(1))?location.hash.slice(1):"home");window.scrollTo(0,0);};window.addEventListener("hashchange",f);return()=>window.removeEventListener("hashchange",f);},[]);

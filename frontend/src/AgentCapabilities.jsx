@@ -1,3 +1,4 @@
+import {ELYSIUM as ROBINHOOD_CONFIG} from "./elysium-mainnet.js";
 import React,{useEffect,useState} from "react";
 import {BrowserProvider} from "ethers";
 import {walletProvider} from "./WalletSession.jsx";
@@ -12,10 +13,10 @@ export default function AgentCapabilities({agentId,owner}){
    const eth=walletProvider();if(!eth)throw Error("MetaMask required");
    const [account]=await eth.request({method:"eth_requestAccounts"});
    if(account?.toLowerCase()!==owner)throw Error("Wallet changed. Sign in again.");
-   if(await eth.request({method:"eth_chainId"})!==ELYSIUM.chainIdHex)throw Error("Switch to Elysium");
+   if(await eth.request({method:"eth_chainId"})!==ELYSIUM.chainIdHex)throw Error("Switch to Robinhood Chain");
    const p=new BrowserProvider(eth),signer=await p.getSigner(account);
    const input={agentId,revision:data.revision,capabilities:[...selected].sort(),expiresAt:Math.floor(Date.now()/1000)+300};
-   const message=["NEVOCOPS agent capability preferences v1","Chain: 99901","Vault: 0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD","Agent: "+input.agentId,"Revision: "+input.revision,"Capabilities: "+(input.capabilities.join(",")||"none"),"Signature expiry: "+input.expiresAt,"Preferences only. No execution or payment authorization."].join("\n");
+   const message=["NEVOCOPS agent capability preferences v1","Chain: 4663","Vault: "+ROBINHOOD_CONFIG.vault+"","Agent: "+input.agentId,"Revision: "+input.revision,"Capabilities: "+(input.capabilities.join(",")||"none"),"Signature expiry: "+input.expiresAt,"Preferences only. No execution or payment authorization."].join("\n");
    const signature=await signer.signMessage(message);
    const r=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({...input,signature}),signal:AbortSignal.timeout(18000)});
    if(!r.ok)throw Error("Preferences rejected. Reload and try again.");
