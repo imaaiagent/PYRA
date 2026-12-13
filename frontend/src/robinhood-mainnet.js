@@ -1,0 +1,2 @@
+export const ROBINHOOD=Object.freeze({chainId:4663,chainIdHex:"0x1237",chainName:"Robinhood Chain",rpcUrl:"https://rpc.mainnet.chain.robinhood.com",explorer:"https://robinhoodchain.blockscout.com",nativeCurrency:{name:"Ether",symbol:"ETH",decimals:18}});
+export function robinhoodWalletParameters(){return {chainId:ROBINHOOD.chainIdHex,chainName:ROBINHOOD.chainName,rpcUrls:[ROBINHOOD.rpcUrl],blockExplorerUrls:[ROBINHOOD.explorer],nativeCurrency:ROBINHOOD.nativeCurrency};}
