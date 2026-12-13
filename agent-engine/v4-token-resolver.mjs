@@ -23,7 +23,7 @@ async function hasCode(p,token,n){
 export async function resolveV4Launch(token,p,{blockNumber}={}){
  if(!validAddress(token))throw Error("Invalid token address");
  token=token.toLowerCase();
- if((await p.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ if((await p.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  const head=await p.getBlockNumber();
  const n=blockNumber??head-16;
  if(!validBlock(head)||!validBlock(n)||n<2||head-n+1<12)throw Error("Insufficient confirmations");
@@ -47,7 +47,7 @@ export async function resolveV4Launch(token,p,{blockNumber}={}){
   reports.push({initialization:candidate.initialization,report:out});
  }
  if(await canonical(p,low)!==lowHash||await canonical(p,high)!==highHash||await canonical(p,n)!==before)throw Error("Canonical resolver block changed");
- return {type:V4_TOKEN_TASK,chainId:99901,token,blockNumber:n,blockHash:before,codeBoundary:{absentBlock:low,absentBlockHash:lowHash,presentBlock:high,presentBlockHash:highHash,assumption:"persistent_code_history_not_creation_proof"},discoveryScope:{fromBlock:discovery.fromBlock,toBlock:discovery.toBlock,blockHash:discovery.blockHash},status:reports.length?"launch_window_pools_found":"no_pools_in_launch_window",coverage:"bounded_launch_window_not_all_pools",registryMembershipVerified:false,reports,paymentAuthorized:false};
+ return {type:V4_TOKEN_TASK,chainId:4663,token,blockNumber:n,blockHash:before,codeBoundary:{absentBlock:low,absentBlockHash:lowHash,presentBlock:high,presentBlockHash:highHash,assumption:"persistent_code_history_not_creation_proof"},discoveryScope:{fromBlock:discovery.fromBlock,toBlock:discovery.toBlock,blockHash:discovery.blockHash},status:reports.length?"launch_window_pools_found":"no_pools_in_launch_window",coverage:"bounded_launch_window_not_all_pools",registryMembershipVerified:false,reports,paymentAuthorized:false};
 }
 export async function executeV4TokenReport(task,p){
  if(!exact(task,["type","token","blockNumber"])||task.type!==V4_TOKEN_TASK||!validBlock(task.blockNumber))throw Error("Invalid V4 token report task");

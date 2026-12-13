@@ -13,7 +13,7 @@ export function normalizeTradingAnalysisTask(t){
  return {type:TRADING_ANALYSIS_TASK,pool:f.pool,sampleCount:f.sampleCount,stepBlocks:f.stepBlocks,fromBlock:t.fromBlock};
 }
 function checked(out,type,hashField,anchor){
- if(out?.paymentAuthorized!==false||out.result?.type!==type||out.result.chainId!==99901||out.result[hashField]!==anchor||out.digest!==digest(out.result))throw Error("Trading analysis evidence mismatch");
+ if(out?.paymentAuthorized!==false||out.result?.type!==type||out.result.chainId!==4663||out.result[hashField]!==anchor||out.digest!==digest(out.result))throw Error("Trading analysis evidence mismatch");
  return out;
 }
 export function summarizeTradingEvidence(state,volume,forecast){
@@ -40,7 +40,7 @@ export async function executeTradingAnalysis(task,p){
  if(latest.blockNumber!==n||latest.sqrtPriceX96!==r.sqrtPriceX96||latest.activeLiquidityRaw!==r.activeLiquidityRaw||latest.timestamp!==r.timestamp||volume.result.toTimestamp!==r.timestamp)throw Error("Inconsistent trading analysis anchor");
  const block=await p.getBlock(n);
  if(!block||block.number!==n||block.hash?.toLowerCase()!==hash||block.timestamp!==r.timestamp)throw Error("Trading analysis block changed");
- const result={...t,chainId:99901,blockHash:hash,timestamp:r.timestamp,sections:{state,volume,forecast},summary:summarizeTradingEvidence(state,volume,forecast),coverage:"single_pool_bounded_historical_research",limitations:["not_trade_advice","not_executable_quote","not_market_wide","no_live_performance_proof","no_net_profit_estimate"],paymentAuthorized:false};
+ const result={...t,chainId:4663,blockHash:hash,timestamp:r.timestamp,sections:{state,volume,forecast},summary:summarizeTradingEvidence(state,volume,forecast),coverage:"single_pool_bounded_historical_research",limitations:["not_trade_advice","not_executable_quote","not_market_wide","no_live_performance_proof","no_net_profit_estimate"],paymentAuthorized:false};
  return {result,digest:digest(result),paymentAuthorized:false};
 }
 export async function verifyTradingAnalysis(task,submitted,p){

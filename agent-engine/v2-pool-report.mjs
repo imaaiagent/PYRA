@@ -30,7 +30,7 @@ function ratio(a,b){let x=a,y=b;while(y!==0n){const r=x%y;x=y;y=r;}return [Strin
 export async function executePoolReport(task,provider,{trustedFactories=[]}={}){
  const t=normalizePoolTask(task);
  if(!Array.isArray(trustedFactories)||trustedFactories.length>32||!trustedFactories.every(addr)||!trustedFactories.some(a=>a.toLowerCase()===t.factory))throw Error("Untrusted pool factory");
- if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  const head=await provider.getBlockNumber();
  if(!block(head)||head-t.blockNumber+1<12)throw Error("Insufficient confirmations");
  const n=t.blockNumber,before=await canonical(provider,n);
@@ -46,7 +46,7 @@ export async function executePoolReport(task,provider,{trustedFactories=[]}={}){
  const [priceNumerator,priceDenominator]=priceAvailable?ratio(quoteReserve*10n**td,tokenReserve*10n**qd):[null,null];
  const after=await canonical(provider,n);
  if(before.hash!==after.hash||before.timestamp!==after.timestamp)throw Error("Canonical block changed");
- const result={...t,chainId:99901,blockHash:before.hash,timestamp:before.timestamp,tokenDecimals:Number(td),quoteDecimals:Number(qd),tokenReserveRaw:String(tokenReserve),quoteReserveRaw:String(quoteReserve),tokenBalanceRaw:String(tokenBalance),quoteBalanceRaw:String(quoteBalance),reservesMatchBalances:matches,lastReserveUpdate32:Number(lastUpdate),priceNumerator,priceDenominator,priceKind:"pool_spot_quote_per_token",priceStatus:priceAvailable?"available":matches?"empty_reserves":"reserve_balance_mismatch"};
+ const result={...t,chainId:4663,blockHash:before.hash,timestamp:before.timestamp,tokenDecimals:Number(td),quoteDecimals:Number(qd),tokenReserveRaw:String(tokenReserve),quoteReserveRaw:String(quoteReserve),tokenBalanceRaw:String(tokenBalance),quoteBalanceRaw:String(quoteBalance),reservesMatchBalances:matches,lastReserveUpdate32:Number(lastUpdate),priceNumerator,priceDenominator,priceKind:"pool_spot_quote_per_token",priceStatus:priceAvailable?"available":matches?"empty_reserves":"reserve_balance_mismatch"};
  return {result,digest:digest(result),paymentAuthorized:false};
 }
 export async function verifyPoolReport(task,submitted,provider,options){

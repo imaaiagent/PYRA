@@ -47,7 +47,7 @@ async function recheck(p,s){
 }
 export async function executeForecastReport(task,p){
  const t=normalizeForecastTask(task),end=t.pool.blockNumber;
- if((await p.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ if((await p.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  const head=await p.getBlockNumber();
  if(!Number.isSafeInteger(head)||head-end+1<12)throw Error("Insufficient confirmations");
  const samples=[];
@@ -60,7 +60,7 @@ export async function executeForecastReport(task,p){
  }
  for(const s of samples)await recheck(p,s);
  const forecast=forecastFromSamples(samples,t.pool.token===t.pool.currency0);
- const result={...t,chainId:99901,blockHash:samples.at(-1).blockHash,timestamp:samples.at(-1).timestamp,targetBlock:end+t.stepBlocks,forecastUnit:"log_spot_return_basis_points",horizonKind:"blocks_not_wall_clock",samples,...forecast,coverage:"single_pool_historical_samples",outcomeStatus:"not_evaluated",limitations:["pool_spot_not_executable_quote","active_liquidity_not_depth","no_guarantee_or_trade_signal","historical_backtest_not_live_performance"],paymentAuthorized:false};
+ const result={...t,chainId:4663,blockHash:samples.at(-1).blockHash,timestamp:samples.at(-1).timestamp,targetBlock:end+t.stepBlocks,forecastUnit:"log_spot_return_basis_points",horizonKind:"blocks_not_wall_clock",samples,...forecast,coverage:"single_pool_historical_samples",outcomeStatus:"not_evaluated",limitations:["pool_spot_not_executable_quote","active_liquidity_not_depth","no_guarantee_or_trade_signal","historical_backtest_not_live_performance"],paymentAuthorized:false};
  return {result,digest:digest(result),paymentAuthorized:false};
 }
 export async function verifyForecastReport(task,submitted,p){

@@ -31,7 +31,7 @@ export async function discoverV4Pools({token,fromBlock,toBlock},provider,{hooks=
  if(!address(token)||token.toLowerCase()===ZERO||!block(fromBlock)||!block(toBlock)||toBlock<fromBlock||toBlock-fromBlock+1>MAX_RANGE||
  !Array.isArray(hooks)||hooks.length>16||hooks.some(h=>!address(h)||h.toLowerCase()===ZERO))throw Error("Invalid V4 discovery scope");
  token=token.toLowerCase();
- if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  const head=await provider.getBlockNumber();
  if(!block(head)||head-toBlock+1<12)throw Error("Insufficient confirmations");
  const before=await canonical(provider,toBlock);
@@ -60,5 +60,5 @@ export async function discoverV4Pools({token,fromBlock,toBlock},provider,{hooks=
  for(const [n,h] of seenBlocks)if(await canonical(provider,n)!==h)throw Error("Canonical initialization block changed");
  if(await canonical(provider,toBlock)!==before)throw Error("Canonical discovery block changed");
  const pools=[...byId.values()].sort((a,b)=>a.initialization.blockNumber-b.initialization.blockNumber||a.initialization.logIndex-b.initialization.logIndex||a.task.poolId.localeCompare(b.task.poolId));
- return {chainId:99901,token,fromBlock,toBlock,blockHash:before,source:"pool_manager_initialize",scope:"bounded_initialization_range",hookFilter:hooks.map(h=>h.toLowerCase()),registryMembershipVerified:false,pools,paymentAuthorized:false};
+ return {chainId:4663,token,fromBlock,toBlock,blockHash:before,source:"pool_manager_initialize",scope:"bounded_initialization_range",hookFilter:hooks.map(h=>h.toLowerCase()),registryMembershipVerified:false,pools,paymentAuthorized:false};
 }

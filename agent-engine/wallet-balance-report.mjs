@@ -1,7 +1,7 @@
 import {createHash} from "node:crypto";
 
 export const WALLET_BALANCE_TASK="wallet_balance_report";
-const CHAIN_ID=99901;
+const CHAIN_ID=4663;
 const MAX_SPAN=5000;
 const CONFIRMATIONS=12;
 const hashPattern=/^0x[0-9a-f]{64}$/i;

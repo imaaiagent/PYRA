@@ -1,8 +1,8 @@
 import {createHash} from "node:crypto";
 import {AbiCoder,Interface,keccak256,toQuantity} from "ethers";
 export const V4_RESEARCH_TASK="v4_pool_report";
-export const V4_MANAGER="0xe2e105d3f7209a9da11f83ccf3e7398a753823f1";
-export const V4_STATE_VIEW="0x27ed73ae0652fdcf71d6793412a7525f32be9dfe";
+export const V4_MANAGER=(process.env.ROBINHOOD_V4_POOL_MANAGER||"").toLowerCase();
+export const V4_STATE_VIEW=(process.env.ROBINHOOD_V4_STATE_VIEW||"").toLowerCase();
 const ZERO="0x"+"0".repeat(40);
 const abi=new Interface(["function poolManager() view returns(address)","function getSlot0(bytes32) view returns(uint160,int24,uint24,uint24)","function getLiquidity(bytes32) view returns(uint128)","function decimals() view returns(uint8)"]);
 const exact=(o,k)=>o!==null&&typeof o==="object"&&!Array.isArray(o)&&Object.keys(o).sort().join(",")===[...k].sort().join(",");
@@ -27,8 +27,9 @@ async function canonical(p,n){const b=await p.getBlock(n);if(!b||b.number!==n||!
 async function code(p,a,n){const c=await p.getCode(a,n);if(typeof c!=="string"||c.length>131074||!/^0x(?:[0-9a-f]{2})+$/i.test(c))throw Error("Contract code unavailable");}
 function ratio(a,b){let x=a,y=b;while(y){const r=x%y;x=y;y=r;}return [String(a/x),String(b/x)];}
 export async function readV4State(poolId,blockNumber,p){
+ if(!address(V4_MANAGER)||!address(V4_STATE_VIEW)||V4_MANAGER===ZERO||V4_STATE_VIEW===ZERO||V4_MANAGER===V4_STATE_VIEW)throw Error("Robinhood V4 deployment not configured");
  if(!hash(poolId)||!block(blockNumber))throw Error("Invalid V4 state request");
- if((await p.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ if((await p.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  const head=await p.getBlockNumber();if(!block(head)||head-blockNumber+1<12)throw Error("Insufficient confirmations");
  const before=await canonical(p,blockNumber);
  await Promise.all([code(p,V4_MANAGER,blockNumber),code(p,V4_STATE_VIEW,blockNumber)]);
@@ -38,7 +39,7 @@ export async function readV4State(poolId,blockNumber,p){
  if(sqrt===0n)throw Error("Uninitialized V4 pool");
  if(sqrt<4295128739n||sqrt>=1461446703485210103287273052203988822378723970342n||tick< -887272n||tick>887272n||lpFee>1000000n)throw Error("Invalid V4 pool state");
  const after=await canonical(p,blockNumber);if(before.hash!==after.hash||before.timestamp!==after.timestamp)throw Error("Canonical block changed");
- return {chainId:99901,poolManager:V4_MANAGER,stateView:V4_STATE_VIEW,poolId:poolId.toLowerCase(),blockNumber,blockHash:before.hash,timestamp:before.timestamp,sqrtPriceX96:String(sqrt),tick:Number(tick),protocolFee:Number(protocolFee),lpFee:Number(lpFee),activeLiquidityRaw:String(liquidity)};
+ return {chainId:4663,poolManager:V4_MANAGER,stateView:V4_STATE_VIEW,poolId:poolId.toLowerCase(),blockNumber,blockHash:before.hash,timestamp:before.timestamp,sqrtPriceX96:String(sqrt),tick:Number(tick),protocolFee:Number(protocolFee),lpFee:Number(lpFee),activeLiquidityRaw:String(liquidity)};
 }
 export async function executeV4Report(task,p){
  const t=normalizeV4Task(task),n=t.blockNumber;

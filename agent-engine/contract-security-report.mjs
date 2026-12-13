@@ -53,7 +53,7 @@ async function target(p,a,n){
 }
 export async function executeSecurityReport(task,p){
  const t=normalizeSecurityTask(task),n=t.blockNumber,a=t.contract;
- if((await p.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ if((await p.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  const head=await p.getBlockNumber();
  if(!valid(head)||head-n+1<12)throw Error("Insufficient confirmations");
  const before=await canonical(p,n),code=await codeAt(p,a,n);
@@ -81,7 +81,7 @@ export async function executeSecurityReport(task,p){
  if(paused.status==="value_observed"&&paused.value===true)signals.push("paused_getter_true");
  const after=await canonical(p,n);
  if(after.hash!==before.hash||after.timestamp!==before.timestamp)throw Error("Canonical security block changed");
- const result={...t,chainId:99901,blockHash:before.hash,timestamp:before.timestamp,runtimeCodeHash:keccak256(code),runtimeCodeBytes:(code.length-2)/2,slots,implementation,admin,beacon,minimalProxyTarget,beaconImplementation,beaconTarget,owner,paused,signals,coverage:"read_only_standard_proxy_and_getter_observations",auditStatus:"not_a_security_audit",paymentAuthorized:false};
+ const result={...t,chainId:4663,blockHash:before.hash,timestamp:before.timestamp,runtimeCodeHash:keccak256(code),runtimeCodeBytes:(code.length-2)/2,slots,implementation,admin,beacon,minimalProxyTarget,beaconImplementation,beaconTarget,owner,paused,signals,coverage:"read_only_standard_proxy_and_getter_observations",auditStatus:"not_a_security_audit",paymentAuthorized:false};
  return {result,digest:digest(result),paymentAuthorized:false};
 }
 export async function verifySecurityReport(task,submitted,p){

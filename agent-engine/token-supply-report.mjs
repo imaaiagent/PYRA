@@ -39,7 +39,7 @@ async function optionalMetadata(p,t,method){
 // Metadata is optional under ERC-20. Missing metadata stays null; supply never does.
 export async function executeTokenSupplyReport(task,provider){
  const t=normalizeTokenSupplyTask(task);
- if((await provider.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  const head=await provider.getBlockNumber();
  if(!validBlock(head)||head-t.blockNumber+1<12)throw Error("Insufficient confirmations");
  const before=await blockAt(provider,t.blockNumber);
@@ -50,7 +50,7 @@ export async function executeTokenSupplyReport(task,provider){
  const [name,symbol,decimals]=await Promise.all([optionalMetadata(provider,t,"name"),optionalMetadata(provider,t,"symbol"),read(provider,t,"decimals").then(v=>typeof v==="bigint"&&v>=0n&&v<=255n?Number(v):null).catch(e=>{if(metadataUnavailable(e))return null;throw e;})]);
  const after=await blockAt(provider,t.blockNumber);
  if(before.hash!==after.hash||before.timestamp!==after.timestamp)throw Error("Canonical block changed");
- const result={...t,chainId:99901,blockHash:before.hash,timestamp:before.timestamp,contractCodeSha256:hash(Buffer.from(code.slice(2),"hex")),name,symbol,decimals,totalSupplyRaw:String(supply)};
+ const result={...t,chainId:4663,blockHash:before.hash,timestamp:before.timestamp,contractCodeSha256:hash(Buffer.from(code.slice(2),"hex")),name,symbol,decimals,totalSupplyRaw:String(supply)};
  return {result,digest:hash(JSON.stringify(result)),paymentAuthorized:false};
 }
 export async function verifyTokenSupplyReport(task,submitted,provider){

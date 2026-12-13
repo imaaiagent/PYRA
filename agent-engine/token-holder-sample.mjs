@@ -29,7 +29,7 @@ export async function executeHolderSample(task,p){
  if(sum>total)throw Error("Sample balances exceed reported supply");
  const block=await p.getBlock(t.blockNumber);
  if(!block||block.number!==t.blockNumber||block.hash?.toLowerCase()!==supply.result.blockHash||block.timestamp!==supply.result.timestamp)throw Error("Canonical holder block changed");
- const result={...t,chainId:99901,blockHash:supply.result.blockHash,timestamp:supply.result.timestamp,decimals:supply.result.decimals,totalSupplyRaw:String(total),sampleBalanceRaw:String(sum),sampleShareBps:total===0n?null:String(sum*10000n/total),sampleNonzeroAddresses:holders.filter(h=>h.balanceRaw!=="0").length,holders,coverage:"explicit_address_sample_not_holder_distribution",shareBasis:"reported_total_supply_rounded_down_bps",supplyDigest:supply.digest,paymentAuthorized:false};
+ const result={...t,chainId:4663,blockHash:supply.result.blockHash,timestamp:supply.result.timestamp,decimals:supply.result.decimals,totalSupplyRaw:String(total),sampleBalanceRaw:String(sum),sampleShareBps:total===0n?null:String(sum*10000n/total),sampleNonzeroAddresses:holders.filter(h=>h.balanceRaw!=="0").length,holders,coverage:"explicit_address_sample_not_holder_distribution",shareBasis:"reported_total_supply_rounded_down_bps",supplyDigest:supply.digest,paymentAuthorized:false};
  return {result,digest:digest(result),paymentAuthorized:false};
 }
 export async function verifyHolderSample(task,submitted,p){

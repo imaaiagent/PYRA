@@ -22,14 +22,14 @@ async function anchor(p,n){
  return {hash:b.hash.toLowerCase(),timestamp:b.timestamp};
 }
 function checked(out,expectedType,hash){
- if(!out||out.paymentAuthorized!==false||out.result?.type!==expectedType||out.digest!==digest(out.result)||out.result.chainId!==99901||out.result.blockHash!==hash)throw Error("Inconsistent intelligence section evidence");
+ if(!out||out.paymentAuthorized!==false||out.result?.type!==expectedType||out.digest!==digest(out.result)||out.result.chainId!==4663||out.result.blockHash!==hash)throw Error("Inconsistent intelligence section evidence");
  return out;
 }
 // All sections are pinned to a single historical block. Transport or evidence
 // failures propagate; absent optional inputs are never substituted with zeros.
 export async function executeIntelligenceReport(task,p){
  const t=normalizeIntelligenceTask(task),n=t.blockNumber,token=t.token;
- if((await p.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ if((await p.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  const head=await p.getBlockNumber();
  if(!Number.isSafeInteger(head)||head-n+1<12)throw Error("Insufficient confirmations");
  const before=await anchor(p,n);
@@ -51,7 +51,7 @@ export async function executeIntelligenceReport(task,p){
  }
  const after=await anchor(p,n);
  if(after.hash!==before.hash||after.timestamp!==before.timestamp)throw Error("Intelligence block changed");
- const result={...t,chainId:99901,blockHash:before.hash,timestamp:before.timestamp,sections:{supply,security,launch,holders,markets},availability:{supply:"observed",security:"observations_not_audit",markets:markets.length?"bounded_launch_pools":"no_pools_in_launch_window",holders:holders?"explicit_address_sample":"not_requested",volume24h:"not_computed_requires_indexed_coverage",usdPrice:"not_computed_no_oracle",usdTvl:"not_computed_no_valuation",topHolders:"not_computed_no_complete_index"},coverage:"single_block_bounded_v4_launch_research",registryMembershipVerified:false,paymentAuthorized:false};
+ const result={...t,chainId:4663,blockHash:before.hash,timestamp:before.timestamp,sections:{supply,security,launch,holders,markets},availability:{supply:"observed",security:"observations_not_audit",markets:markets.length?"bounded_launch_pools":"no_pools_in_launch_window",holders:holders?"explicit_address_sample":"not_requested",volume24h:"not_computed_requires_indexed_coverage",usdPrice:"not_computed_no_oracle",usdTvl:"not_computed_no_valuation",topHolders:"not_computed_no_complete_index"},coverage:"single_block_bounded_v4_launch_research",registryMembershipVerified:false,paymentAuthorized:false};
  return {result,digest:digest(result),paymentAuthorized:false};
 }
 export async function verifyIntelligenceReport(task,submitted,p){

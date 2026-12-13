@@ -13,7 +13,7 @@ async function blockAt(p,n){
 }
 export async function planDailyVolume(pool,p){
  const t=normalizeV4Task(pool),end=t.blockNumber;
- if((await p.getNetwork()).chainId!==99901n)throw Error("Wrong chain");
+ if((await p.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  const head=await p.getBlockNumber();
  if(!valid(head)||head-end+1<12)throw Error("Insufficient confirmations");
  const last=await blockAt(p,end),cutoff=last.timestamp-DAY;
@@ -87,7 +87,7 @@ export async function executeDailyVolumeReport(task,p,{maxPages=8}={}){
  }
  if(pool.result.blockHash!==plan.last.hash)throw Error("Daily pool anchor mismatch");
  const is0=plan.pool.token===plan.pool.currency0;
- const result={type:DAILY_VOLUME_TASK,plan,...totals,chainId:99901,tokenDecimals:is0?pool.result.currency0Decimals:pool.result.currency1Decimals,quoteDecimals:is0?pool.result.currency1Decimals:pool.result.currency0Decimals,quoteToken:pool.result.quoteToken,coverage:"single_pool_24h_confirmed_block_window",volumeKind:"core_swap_deltas_excludes_unclassified_and_hook_settlement",paymentAuthorized:false};
+ const result={type:DAILY_VOLUME_TASK,plan,...totals,chainId:4663,tokenDecimals:is0?pool.result.currency0Decimals:pool.result.currency1Decimals,quoteDecimals:is0?pool.result.currency1Decimals:pool.result.currency0Decimals,quoteToken:pool.result.quoteToken,coverage:"single_pool_24h_confirmed_block_window",volumeKind:"core_swap_deltas_excludes_unclassified_and_hook_settlement",paymentAuthorized:false};
  return {result,digest:digest(result),paymentAuthorized:false};
 }
 export async function verifyDailyVolumeReport(task,submitted,p,options){
