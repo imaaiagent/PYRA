@@ -85,3 +85,12 @@ test("forecast assignment validates sampling limits and exports nonpayable histo
  assert.match(r.text,/Forecast log return \(bps\): 12/);
  assert.match(r.text,/Payment status: Not payable/);
 });
+
+test("research settlement labels require explicit server eligibility or recorded native approval",()=>{
+ const research={...job,task_type:"token_supply_report",result:{digest,result:{type:"token_supply_report",totalSupplyRaw:"1000",decimals:2}}};
+ assert.match(buildJobReport(research).text,/Payment status: Not payable/);
+ const eligible={...research,status:"pending",payment_status:null,researchPaymentEligible:true};
+ assert.match(buildJobReport(eligible).text,/Payment status: Not confirmed/);
+ assert.match(buildJobReport({...research,research_payment_authorized:true}).text,/Payment status: Confirmed/);
+ assert.match(buildJobReport({...research,research_payment_authorized:false}).text,/Payment status: Not payable/);
+});
