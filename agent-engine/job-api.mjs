@@ -24,7 +24,7 @@ export async function approveJob(pool,vault,provider,id,signature,env=process.en
  await c.query("BEGIN");
  const {rows:[job]}=await c.query("SELECT * FROM nevo_engine.jobs WHERE id=$1 FOR UPDATE",[id]);
  if(!job||job.status!=="pending"||!job.result?.digest)throw Error("Job not ready");
- if(RESEARCH_PAYMENT_TYPES.includes(job.task?.type))await validateResearchApproval({client:c,job,provider,vault,signature,env});else assertPayableTask(job);
+ if(RESEARCH_PAYMENT_TYPES.includes(job.task?.type)&&researchPaymentEnabled(job,env))await validateResearchApproval({client:c,job,provider,vault,signature,env});else assertPayableTask(job);
  const agent=await vault.agents(job.payer_agent);
  if(getAddress(verifyMessage(approvalMessage(job,env),signature))!==getAddress(agent.owner))throw Error("Owner signature required");
  if(job.task?.type==="wallet_balance_report")await validateReportApproval({job,provider,vault,signature,requirePayment:true});
