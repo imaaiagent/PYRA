@@ -1,11 +1,5 @@
-export const ELYSIUM = Object.freeze({
-  chainId: 99901,
-  chainIdHex: "0x1863d",
-  rpcUrl: "https://rpc.elysium.kinetiq.xyz",
-  nativeCurrency: { name: "HYPE", symbol: "HYPE", decimals: 18 },
-  vault: "0xD22c2F4A5cc681397A37aA29Fb8Ad0Ce23B661dD",
-  deploymentBlock: 15348153,
-});
+import {ROBINHOOD} from "./robinhood-mainnet.js";
+export const ELYSIUM=Object.freeze({...ROBINHOOD,get vault(){const a=import.meta.env?.VITE_ROBINHOOD_VAULT_ADDRESS;if(!/^0x[0-9a-f]{40}$/i.test(a||"")||/^0x0{40}$/i.test(a)||a.toLowerCase()==="0xd22c2f4a5cc681397a37aa29fb8ad0ce23b661dd")throw Error("Robinhood vault not configured");return a;},get deploymentBlock(){const n=Number(import.meta.env?.VITE_ROBINHOOD_VAULT_DEPLOYMENT_BLOCK);if(!Number.isSafeInteger(n)||n<1)throw Error("Robinhood deployment block not configured");return n;}});
 export const VAULT_ABI = [
   "function count() view returns (uint256)",
   "function totalLiability() view returns (uint256)",

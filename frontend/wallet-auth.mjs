@@ -13,7 +13,7 @@ function revoke(req){const raw=cookie(req);if(raw)sessions.delete(digest(raw));}
 export function issueChallenge(address,host,now=Date.now()){
  address=normalize(address);if(typeof host!=="string"||! /^[a-z0-9.\-:[\]]{1,253}$/i.test(host))throw Error("Invalid host");
  prune(challenges,now);const nonce=random(),expires=now+CHALLENGE_MS;
- const message=[host+" wants you to sign in to NEVOCOPS", "Wallet: "+address,"Chain: 99901","Nonce: "+nonce,"Expires: "+new Date(expires).toISOString(),"Sign-in only. No transaction, payment, delegation or withdrawal permission."].join("\n");
+ const message=[host+" wants you to sign in to NEVOCOPS", "Wallet: "+address,"Chain: 4663","Nonce: "+nonce,"Expires: "+new Date(expires).toISOString(),"Sign-in only. No transaction, payment, delegation or withdrawal permission."].join("\n");
  challenges.set(nonce,{address,message,host,expires});return {nonce,message,expiresAt:expires};
 }
 export function consumeChallenge({nonce,signature},host,now=Date.now()){
