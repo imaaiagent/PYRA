@@ -6,14 +6,14 @@ const digest=s=>createHash("sha256").update(s).digest("hex");
 const random=()=>randomBytes(32).toString("hex");
 const normalize=a=>getAddress(a).toLowerCase();
 function prune(map,now){for(const [k,v] of map)if(v.expires<=now)map.delete(k);while(map.size>=MAX)map.delete(map.keys().next().value);}
-function cookie(req){return /(?:^|;\s*)__Host-nevo_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie||"")?.[1];}
-function setCookie(res,value,maxAge){res.setHeader("Set-Cookie","__Host-nevo_session="+value+"; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age="+maxAge);}
+function cookie(req){return /(?:^|;\s*)__Host-verion_session=([a-f0-9]{64})(?:;|$)/.exec(req.headers.cookie||"")?.[1];}
+function setCookie(res,value,maxAge){res.setHeader("Set-Cookie","__Host-verion_session="+value+"; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age="+maxAge);}
 export function sessionOwner(req,now=Date.now()){const raw=cookie(req);if(!raw)return null;const key=digest(raw),s=sessions.get(key);if(!s||s.expires<=now){sessions.delete(key);return null;}return s.address;}
 function revoke(req){const raw=cookie(req);if(raw)sessions.delete(digest(raw));}
 export function issueChallenge(address,host,now=Date.now()){
  address=normalize(address);if(typeof host!=="string"||! /^[a-z0-9.\-:[\]]{1,253}$/i.test(host))throw Error("Invalid host");
  prune(challenges,now);const nonce=random(),expires=now+CHALLENGE_MS;
- const message=[host+" wants you to sign in to NEVOCOPS", "Wallet: "+address,"Chain: 4663","Nonce: "+nonce,"Expires: "+new Date(expires).toISOString(),"Sign-in only. No transaction, payment, delegation or withdrawal permission."].join("\n");
+ const message=[host+" wants you to sign in to VERION", "Wallet: "+address,"Chain: 4663","Nonce: "+nonce,"Expires: "+new Date(expires).toISOString(),"Sign-in only. No transaction, payment, delegation or withdrawal permission."].join("\n");
  challenges.set(nonce,{address,message,host,expires});return {nonce,message,expiresAt:expires};
 }
 export function consumeChallenge({nonce,signature},host,now=Date.now()){

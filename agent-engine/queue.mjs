@@ -1,3 +1,4 @@
+import {initializeRobinhoodSchema} from "./robinhood-schema.mjs";
 import {robinhoodVaultAddress,robinhoodRpcUrl} from "./robinhood-runtime.mjs";
 import {assertFinalPilotParticipants} from "./final-capability-pilots.mjs";
 import {assertForecastParticipants,forecastTaskLines} from "./forecast-research-pilot.mjs";
@@ -60,7 +61,7 @@ async function runOne(type="chain_snapshot"){
  }catch(e){await client.query("ROLLBACK").catch(()=>{});throw e;}finally{client.release();}
 }
 try{
- await pool.query(await readFile(new URL("./jobs.sql",import.meta.url),"utf8"));
+ await initializeRobinhoodSchema(pool);
  while(!stopping){
   const currentRecoverySlot=Math.floor(Date.now()/60000);
   if(currentRecoverySlot!==recoverySlot){

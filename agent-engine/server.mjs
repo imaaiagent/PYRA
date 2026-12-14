@@ -1,3 +1,4 @@
+import {initializeRobinhoodSchema} from "./robinhood-schema.mjs";
 import {robinhoodVaultAddress,robinhoodRpcUrl} from "./robinhood-runtime.mjs";
 import {researchPaymentEnabled} from "./research-settlement-pilot.mjs";
 import {JOB_EVIDENCE_COLUMNS,JOB_EVIDENCE_JOINS} from "./job-evidence.mjs";
@@ -31,6 +32,8 @@ import {evaluateOpportunity} from "./decision.mjs";
 import pg from "pg";
 import {createJob,approveJob,approvalMessage} from "./job-api.mjs";
 const pool=process.env.ROBINHOOD_DATABASE_URL?new pg.Pool({connectionString:process.env.ROBINHOOD_DATABASE_URL,max:4,connectionTimeoutMillis:5000,statement_timeout:15000}):null;
+if(!pool)throw Error("Robinhood database required");
+await initializeRobinhoodSchema(pool);
 import http from "node:http";
 import {timingSafeEqual,createHash} from "node:crypto";
 function authorized(value){const token=process.env.ENGINE_API_TOKEN;if(!token||typeof value!=="string")return false;const a=Buffer.from(value),b=Buffer.from("Bearer "+token);return a.length===b.length&&timingSafeEqual(a,b); }

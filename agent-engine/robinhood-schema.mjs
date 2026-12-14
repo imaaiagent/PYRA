@@ -4,8 +4,13 @@ export function robinhoodSchema(sql){
  if(typeof sql!=="string"||!sql.includes("CREATE SCHEMA IF NOT EXISTS nevo_engine;"))throw Error("Unexpected baseline schema");
  return sql.replaceAll("nevo_engine","nevo_robinhood").replaceAll("99901","4663");
 }
+export async function initializeRobinhoodSchema(pool,env=process.env){
+ if(env.ROBINHOOD_SCHEMA_APPLY!=="true"||!env.ROBINHOOD_DATABASE_URL)throw Error("Explicit Robinhood database authorization required");
+ const client=await pool.connect();
+ try{await client.query("BEGIN");await client.query("SELECT pg_advisory_xact_lock(hashtext($1))",["verion-robinhood-schema"]);await client.query(robinhoodSchema(await readFile(new URL("./jobs.sql",import.meta.url),"utf8")));await client.query("COMMIT");}catch(e){await client.query("ROLLBACK").catch(()=>{});throw e;}finally{client.release();}
+}
 if(process.argv.includes("--apply")){
  if(process.env.ROBINHOOD_SCHEMA_APPLY!=="true"||!process.env.ROBINHOOD_DATABASE_URL)throw Error("Explicit Robinhood database authorization required");
  const pool=new pg.Pool({connectionString:process.env.ROBINHOOD_DATABASE_URL,max:1});
- try{await pool.query(robinhoodSchema(await readFile(new URL("./jobs.sql",import.meta.url),"utf8")));console.log("Robinhood schema initialized; Elysium schema untouched");}finally{await pool.end();}
+ try{await initializeRobinhoodSchema(pool);console.log("Robinhood schema initialized; Elysium schema untouched");}finally{await pool.end();}
 }

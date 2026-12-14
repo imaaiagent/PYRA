@@ -134,7 +134,7 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
 
  if(req.method!=='GET'&&req.method!=='HEAD'){res.writeHead(405);return res.end();}
  const pathname=decodeURIComponent(new URL(req.url,'http://localhost').pathname);
- if(pathname==='/version'&&req.method==='GET'){const revision=process.env.RAILWAY_GIT_COMMIT_SHA||null;return send(200,{app:'NEVOCOPS',revision:revision&&/^[a-f0-9]{40}$/i.test(revision)?revision:null});}
+ if(pathname==='/version'&&req.method==='GET'){const revision=process.env.RAILWAY_GIT_COMMIT_SHA||null;return send(200,{app:'VERION',revision:revision&&/^[a-f0-9]{40}$/i.test(revision)?revision:null});}
  let file=resolve(root,'.'+pathname);
  if(file!==root&&!file.startsWith(root+sep)){res.writeHead(403);return res.end();}
  if(pathname==='/health'){res.writeHead(200,{'Content-Type':'text/plain'});return res.end('ok');}
@@ -143,4 +143,4 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
  res.writeHead(200,{'Content-Type':types[extname(file)]||'application/octet-stream','X-Content-Type-Options':'nosniff'});
  res.end(req.method==='HEAD'?undefined:body);
  }catch(e){if(res.headersSent)return res.end();return send(e instanceof SyntaxError?400:502,{error:e instanceof SyntaxError?"Invalid JSON":"Service unavailable"});}
-}).listen(Number(process.env.PORT||8080),'0.0.0.0',function(){console.log('NEVOCOPS frontend listening',this.address().port);});
+}).listen(Number(process.env.PORT||8080),'0.0.0.0',function(){console.log('VERION frontend listening',this.address().port);});
