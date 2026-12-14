@@ -34,5 +34,5 @@ export async function previewNativeSettlement({pool,provider,vault,jobId,session
  if(!evidenceVerified)blockers.push("evidence_or_confirmations");
  }catch{blockers.push("evidence_recheck_failed");}
  }
- return {jobId:j.id,payerAgent:j.payer_agent,workerAgent:j.worker_agent,rewardWei:j.reward_wei,resultDigest:j.result_digest??null,evidenceVerified,confirmations,checksPassed:blockers.length===0,blockers,mode:"read_only_preflight",paymentAuthorized:false,paymentExecutionEnabled:false};
+ return {reservationEnabled:env.NATIVE_SETTLEMENT_RESERVATION_ENABLED==="true",owner:getAddress(payer.owner),operator:getAddress(payer.operator),jobId:j.id,payerAgent:j.payer_agent,workerAgent:j.worker_agent,rewardWei:j.reward_wei,resultDigest:j.result_digest??null,evidenceVerified,confirmations,checksPassed:blockers.length===0,blockers,mode:"read_only_preflight",paymentAuthorized:false,paymentExecutionEnabled:false};
 }
