@@ -40,6 +40,8 @@ jobs:
         working-directory: contracts
       - run: forge build
         working-directory: contracts
+      - run: node verify-verion-vault.mjs
+        working-directory: agent-engine
       - run: node script/build-wallet-deployment.mjs
         working-directory: contracts
       - uses: actions/upload-artifact@v4

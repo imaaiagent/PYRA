@@ -1,0 +1,8 @@
+{
+  "chainId": 4663,
+  "contract": "VerionAgentVault",
+  "address": "0x4e9b24d205c73e73cfef44615055151f531aa482",
+  "transactionHash": "0x42148891b9eaf461265a989599990519696a0fa9875893c5f75cb1643fad0920",
+  "deploymentBlock": 137455838,
+  "sourceCommit": "c2ee236a11e04bb5e507e133fbdac8690ec46df4"
+}
