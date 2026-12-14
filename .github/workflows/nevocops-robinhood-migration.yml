@@ -44,7 +44,7 @@ jobs:
         working-directory: contracts
       - uses: actions/upload-artifact@v4
         with:
-          name: nevocops-robinhood-wallet-deployment
+          name: verion-robinhood-wallet-deployment
           path: contracts/wallet-deployment/
           if-no-files-found: error
   live-readonly:

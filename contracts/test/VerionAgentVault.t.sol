@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.28;
-import "../src/NevoAgentVault.sol";
+import "../src/VerionAgentVault.sol";
 interface Vm { function deal(address,uint256) external; function prank(address) external; function expectRevert(bytes calldata) external; function warp(uint256) external; }
-contract NevoAgentVaultTest {
+contract VerionAgentVaultTest {
  Vm constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
- NevoAgentVault v;
+ VerionAgentVault v;
  address constant alice = address(0xA11CE);
  address constant bob = address(0xB0B);
  address constant operator = address(0xCAFE);
  function setUp() public {
- v = new NevoAgentVault(); vm.deal(alice, 10 ether);
+ v = new VerionAgentVault(); vm.deal(alice, 10 ether);
  vm.prank(alice); v.register(); vm.prank(bob); v.register();
  vm.prank(alice); v.deposit{value: 2 ether}(1);
  vm.prank(alice); v.setPolicy(1,operator,0.5 ether,0.3 ether);

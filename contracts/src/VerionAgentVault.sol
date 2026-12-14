@@ -3,7 +3,7 @@ pragma solidity 0.8.28;
 
 /// @notice Native-token agent custody. Only real deposits create withdrawable credit.
 /// @dev No administrator, upgradeability, external reward minting or operator withdrawals.
-contract NevoAgentVault {
+contract VerionAgentVault {
     struct Agent { address owner; address operator; uint256 balance; uint256 dailyLimit; uint256 maxPayment; uint256 spent; uint256 day; }
     mapping(uint256 => Agent) public agents;
     uint256 public count;

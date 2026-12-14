@@ -11,7 +11,7 @@ cast chain-id --rpc-url https://rpc.mainnet.chain.robinhood.com
 forge test
 forge script script/DeployRobinhood.s.sol:DeployRobinhood --rpc-url https://rpc.mainnet.chain.robinhood.com --account robinhood-deployer
 ```
-Review simulation and gas before repeating with --broadcast. Record the successful creation transaction, contract address and block. Verify source and runtime bytecode against the compiled NevoAgentVault artifact. No broadcast is performed by CI.
+Review simulation and gas before repeating with --broadcast. Record the successful creation transaction, contract address and block. Verify source and runtime bytecode against the compiled VerionAgentVault artifact. No broadcast is performed by CI.
 
 ## Cutover requirements
 - Set ROBINHOOD_VAULT_ADDRESS and ROBINHOOD_VAULT_DEPLOYMENT_BLOCK from verified receipt; set matching VITE_ variables for frontend.
