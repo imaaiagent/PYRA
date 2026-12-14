@@ -32,7 +32,7 @@ export default function LocalSettlement({jobId,owner,data,reserved}){
  <h4>Local wallet pilot</h4>
  <p>Only the selected pilot job. The server never receives wallet keys. Do not send a second transaction if the first is uncertain.</p>
  {data?.localPilotEnabled&&reserved&&!saved&&<button type="button" disabled={busy} onClick={prepare}>Prepare local wallet attempt</button>}
- {saved&&<><p>Prepared reward: {formatEther(saved.approval.rewardWei)} ETH · Agent #{saved.approval.payerAgent} to #{saved.approval.workerAgent}</p><p>Operator: {saved.approval.operator}</p><p>Reserved nonce: {saved.nonce}. Maximum gas cost: {formatEther(saved.maxGasWei)} ETH.</p><p>Payment prompt is not enabled yet. Keep this attempt for reconciliation.</p></>}
+ {saved&&<><p>Prepared reward: {formatEther(saved.approval.rewardWei)} ETH · Agent #{saved.approval.payerAgent} to #{saved.approval.workerAgent}</p><p>Operator: {saved.approval.operator}</p><p>Reserved nonce: {saved.nonce}. Maximum gas cost: {formatEther(saved.maxGasWei)} ETH.</p><p>Open the dedicated payment page before switching accounts. This does not send funds.</p>{!saved.prompted&&<a href={"#local-settlement/"+jobId}>Open operator payment page →</a>}{saved.prompted&&<p>A wallet prompt was opened. Check wallet history before taking any further action.</p>}</>}
  <label>Transaction hash<input value={hash} onChange={e=>H(e.target.value)} placeholder="0x…"/></label><button type="button" disabled={busy||!hash} onClick={reconcile}>Verify existing transaction</button>
  {msg&&<p role="status">{msg}</p>}</div>;
 }
