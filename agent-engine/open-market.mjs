@@ -45,6 +45,6 @@ export async function marketAction(pool,vault,provider,action,b,now=Math.floor(D
  }catch(e){await c.query("ROLLBACK").catch(()=>{});throw e;}finally{c.release();}
 }
 export async function listOpen(pool){
- const {rows}=await pool.query("SELECT id,payer_agent,reward_wei,task_type,expires_at FROM nevo_robinhood.open_listings WHERE status='open' AND expires_at>now() ORDER BY created_at DESC LIMIT 50");
+ const {rows}=await pool.query("SELECT id,payer_agent::text,reward_wei::text,task_type,expires_at FROM nevo_robinhood.open_listings WHERE status='open' AND expires_at>now() ORDER BY created_at DESC LIMIT 50");
  return {listings:rows,escrowed:false};
 }

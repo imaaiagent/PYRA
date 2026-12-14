@@ -17,7 +17,7 @@ export default function OpenMarket({preview=false}){
  const writable=!preview||pilot;
  const dialog=useRef(null),loadingRef=useRef(false);
  async function request(path,body){const r=await fetch("/api/"+path,{cache:"no-store",...(body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error("Marketplace request rejected");return r.json();}
- async function load(){if(loadingRef.current)return;loadingRef.current=true;setLoading(true);try{
+ async function load(force=false){if(loadingRef.current&&force!==true)return;loadingRef.current=true;setLoading(true);try{
  const tasks=[request("open-listings").then(j=>{if(!Array.isArray(j.listings))throw Error("Invalid listings");setListings(j.listings);setLoadError("");}).catch(()=>setLoadError("Unable to refresh open listings."))];
  if(!preview)tasks.push(Promise.allSettled([request("marketplace"),request("bid-recommendations")]).then(([m,r])=>{if(m.status==="fulfilled"&&Array.isArray(m.value.jobs))setAssignments(m.value.jobs);if(r.status==="fulfilled"&&Array.isArray(r.value.recommendations))setRecommendations(r.value.recommendations);setSecondaryError(m.status==="fulfilled"&&r.status==="fulfilled"?"":"Some marketplace data is unavailable.");}));
  await Promise.all(tasks);
@@ -35,7 +35,7 @@ export default function OpenMarket({preview=false}){
  const eth=window.ethereum?.providers?.find(p=>p.isMetaMask)||(window.ethereum?.isMetaMask?window.ethereum:null);if(!eth)throw Error("MetaMask required");
  const provider=new BrowserProvider(eth);await provider.send("eth_requestAccounts",[]);if((await provider.getNetwork()).chainId!==4663n)throw Error("Switch to Robinhood Chain");
  b.signature=await (await provider.getSigner()).signMessage(message);
- const result=await request("market/"+action,b);if(action==="match"){if(result.jobId!==b.jobId||!jobUuid(result.jobId))throw Error("Unexpected assignment response. Check Job Activity before retrying.");setCreatedJob(result.jobId);}setNotice(action==="match"?"Assigned job: "+result.jobId:action==="list"?"Listing published":"Bid submitted");setRank(null);if(action==="match"||action==="list"){setSelected(null);setModal("");}await load();
+ const result=await request("market/"+action,b);if(result.id!==b.id||result.action!==action||result.paymentAuthorized!==false)throw Error("Unexpected marketplace response. Refresh before retrying.");if(action==="match"){if(result.jobId!==b.jobId||!jobUuid(result.jobId))throw Error("Unexpected assignment response. Check Job Activity before retrying.");setCreatedJob(result.jobId);}setNotice(action==="match"?"Assigned job: "+result.jobId:action==="list"?"Listing published":"Bid submitted");setRank(null);if(action==="match"||action==="list"){setSelected(null);setModal("");}await load(true);
  }catch(e){setError(e.message);}finally{setBusy(false);}}
  async function ranking(){if(!writable||busy||!selected)return;setBusy(true);setError("");try{setRank(await request("market/rank",{id:selected.id}));}catch(e){setError(e.message);}finally{setBusy(false);}}
 

@@ -10,6 +10,7 @@ const quotas={read:{count:0,start:Date.now(),limit:600},write:{count:0,start:Dat
 function allowed(method){const q=method==='GET'?quotas.read:quotas.write;if(Date.now()-q.start>=60000){q.start=Date.now();q.count=0;}return ++q.count<=q.limit;}
 const cache=new Map(),pending=new Map();
 async function readUpstream(path){
+ if(path==="/open-listings"){const r=await fetch(base+path,{headers:{Authorization:"Bearer "+token},signal:AbortSignal.timeout(10000),redirect:"error",cache:"no-store"});return {status:r.status,data:await r.json()};}
  const hit=cache.get(path);if(hit&&Date.now()-hit.at<10000)return hit;
  if(pending.has(path))return pending.get(path);
  const work=(async()=>{const r=await fetch(base+path,{headers:{Authorization:"Bearer "+token},signal:AbortSignal.timeout(10000),redirect:"error"});const value={status:r.status,data:await r.json(),at:Date.now()};if(r.ok)cache.set(path,value);return value;})();
@@ -52,7 +53,7 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
  if(!allowed(req.method))return send(429,{error:"Rate limited"});
  if(!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||""))return send(415,{error:"JSON required"});
  let body="";for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096)return send(413,{error:"Too large"});}
- const upstream=await fetch(base+url.pathname.slice(4),{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json","X-Nevo-Owner":owner},body,signal:AbortSignal.timeout(15000),redirect:"error"});return send(upstream.status,await upstream.json());
+ const upstream=await fetch(base+url.pathname.slice(4),{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json","X-Nevo-Owner":owner},body,signal:AbortSignal.timeout(15000),redirect:"error"});const result=await upstream.json();if(upstream.ok)cache.clear();return send(upstream.status,result);
  }
  if(publicPreview&&url.pathname==="/api/runtime/configure"&&req.method==="POST"){
  const owner=sessionOwner(req);if(!owner)return send(401,{error:"Sign first"});
