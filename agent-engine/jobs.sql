@@ -317,3 +317,9 @@ CREATE TABLE IF NOT EXISTS nevo_engine.local_settlement_attempts (
  UNIQUE(operator_address,nonce),
  CHECK(state='prepared' OR tx_hash IS NOT NULL)
 );
+
+-- Unified read-only accounting: server intents win on overlap; one row per job.
+CREATE OR REPLACE VIEW nevo_engine.confirmed_job_payments AS
+ SELECT job_id,tx_hash,created_at FROM nevo_engine.payment_intents WHERE status='confirmed'
+ UNION ALL
+ SELECT a.job_id,a.tx_hash,a.created_at FROM nevo_engine.local_settlement_attempts a WHERE a.state='confirmed' AND NOT EXISTS(SELECT 1 FROM nevo_engine.payment_intents p WHERE p.job_id=a.job_id OR p.tx_hash=a.tx_hash);

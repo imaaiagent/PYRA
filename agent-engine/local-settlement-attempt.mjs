@@ -43,8 +43,8 @@ export async function reconcileLocalAttempt({pool,provider,vault,jobId,sessionOw
  if(existing)throw Error("Payment intent already exists");
  const state=checked.paymentConfirmed?"confirmed":checked.status==="failed"?"failed":"submitted";
  await c.query("UPDATE nevo_robinhood.local_settlement_attempts SET tx_hash=$2,state=$3 WHERE job_id=$1",[jobId,hash,state]);
- // Do not mark jobs completed yet: the existing accounting requires a signed payment intent.
- // Local confirmed receipts are kept separate until the accounting integration is audited.
+ // Local receipts are counted separately from server-signed intents; complete only after canonical confirmation.
+ if(checked.paymentConfirmed){const updated=await c.query("UPDATE nevo_robinhood.jobs SET status='completed',approved_at=now() WHERE id=$1 AND status='pending'",[jobId]);if(updated.rowCount!==1)throw Error("Local completion transition failed");}
  await c.query("COMMIT");return {jobId,...checked};
  }catch(e){await c.query("ROLLBACK").catch(()=>{});throw e;}finally{c.release();}
 }
