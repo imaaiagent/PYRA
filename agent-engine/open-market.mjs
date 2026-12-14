@@ -11,11 +11,11 @@ export function marketMessage(action,b){
  if(!Number.isSafeInteger(b.expiresAt))throw Error("Invalid expiry");
  return ["VERION market "+action+" (not payment approval)","Chain: 4663","Vault: "+robinhoodVaultAddress().toLowerCase(),"Listing: "+fields[0],"Payer: "+fields[1],"Budget wei: "+fields[2],"Task: chain_snapshot",...(action==="list"?[]:["Worker: "+fields[3],"Ask wei: "+fields[4]]),...(action==="match"?["Job: "+fields[5]]:[]),"Signature expiry: "+b.expiresAt].join("\n");
 }
-export async function marketAction(pool,vault,provider,action,b,now=Math.floor(Date.now()/1000)){
+export async function marketAction(pool,vault,provider,action,b,now=Math.floor(Date.now()/1000),sessionOwner){
  const message=marketMessage(action,b);
  if(b.expiresAt<=now||b.expiresAt>now+300)throw Error("Invalid expiry");
  if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
- const signer=getAddress(verifyMessage(message,b.signature));
+ const signer=getAddress(verifyMessage(message,b.signature));if(typeof sessionOwner!=="string"||getAddress(sessionOwner)!==signer)throw Error("Session owner signature required");
  const block=await provider.getBlock("latest");if(!block)throw Error("Missing block");
  const payer=await vault.agents(b.payer,{blockTag:block.number});
  const worker=action==="list"?null:await vault.agents(b.worker,{blockTag:block.number});
