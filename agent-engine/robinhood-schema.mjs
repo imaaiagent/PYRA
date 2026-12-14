@@ -9,7 +9,7 @@ export function robinhoodSchema(sql){
 export async function initializeRobinhoodSchema(pool,env=process.env){
  if(env.ROBINHOOD_SCHEMA_APPLY!=="true"||!env.ROBINHOOD_DATABASE_URL)throw Error("Explicit Robinhood database authorization required");
  const client=await pool.connect();
- try{await client.query("BEGIN");await client.query("SELECT pg_advisory_xact_lock(hashtext($1))",["verion-robinhood-schema"]);await client.query(robinhoodSchema(await readFile(new URL("./jobs.sql",import.meta.url),"utf8")));await client.query("COMMIT");}catch(e){await client.query("ROLLBACK").catch(()=>{});throw e;}finally{client.release();}
+ try{await client.query("BEGIN");await client.query("SELECT pg_advisory_xact_lock(hashtext($1))",["verion-robinhood-schema"]);await client.query(robinhoodSchema(await readFile(new URL("./jobs.sql",import.meta.url),"utf8")));await client.query("ALTER TABLE nevo_robinhood.assignment_trials DROP CONSTRAINT IF EXISTS assignment_trials_task_check");await client.query("ALTER TABLE nevo_robinhood.assignment_trials ADD CONSTRAINT assignment_trials_task_check CHECK(task->>\'type\' IN (\'chain_snapshot\',\'token_supply_report\',\'contract_security_report\'))");await client.query("COMMIT");}catch(e){await client.query("ROLLBACK").catch(()=>{});throw e;}finally{client.release();}
 }
 if(process.argv.includes("--apply")){
  if(process.env.ROBINHOOD_SCHEMA_APPLY!=="true"||!process.env.ROBINHOOD_DATABASE_URL)throw Error("Explicit Robinhood database authorization required");

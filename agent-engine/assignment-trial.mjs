@@ -2,7 +2,7 @@ import {robinhoodVaultAddress,robinhoodRpcUrl} from "./robinhood-runtime.mjs";
 import {getAddress,verifyMessage,ZeroAddress} from "ethers";
 import {normalizeCapabilityTask,executeRegisteredTask,verifyRegisteredTask} from "./capability-registry.mjs";
 import {externalOwnerAllowed} from "./external-agents.mjs";
-export const ASSIGNMENT_TYPES=Object.freeze(["chain_snapshot"]);
+export const ASSIGNMENT_TYPES=Object.freeze(["chain_snapshot","token_supply_report","contract_security_report"]);
 const VAULT=robinhoodVaultAddress();
 const idOk=x=>typeof x==="string"&&/^[1-9][0-9]{0,77}$/.test(x)&&BigInt(x)<2n**256n;
 const uuid=x=>typeof x==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(x);
@@ -16,7 +16,7 @@ export function normalizeAssignment(input){
 }
 export function assignmentMessage(input){
  const b=normalizeAssignment(input);
- return ["VERION unpaid agent assignment v1","Chain: 4663","Vault: "+VAULT.toLowerCase(),"Request: "+b.id,"Requester: "+b.agentId,"Worker: "+b.workerId,"Task: "+b.task.type,"Execution deadline: "+b.expiresAt,"Internal trial only. No reward, payment, trading or inference charge."].join("\n");
+ return ["VERION unpaid agent assignment v1","Chain: 4663","Vault: "+VAULT.toLowerCase(),"Request: "+b.id,"Requester: "+b.agentId,"Worker: "+b.workerId,"Task: "+b.task.type,...(b.task.type==="chain_snapshot"?[]:["Contract: "+(b.task.token??b.task.contract),"Block: "+b.task.blockNumber]),"Execution deadline: "+b.expiresAt,"Internal trial only. No reward, payment, trading or inference charge."].join("\n");
 }
 async function ownerCheck(p,vault,id,owner){
  if(!idOk(id)||(await p.getNetwork()).chainId!==4663n)throw Error("Invalid agent or chain");
@@ -32,7 +32,7 @@ async function tx(pool,fn){
 }
 export async function listAssignments(pool,p,vault,owner,agentId,env=process.env){
  owner=getAddress(owner).toLowerCase();await ownerCheck(p,vault,agentId,owner);
- const {rows}=await pool.query("SELECT id,agent_id::text,worker_id::text,task,state,result,evidence,created_at,finished_at,expires_at FROM nevo_robinhood.assignment_trials WHERE (agent_id=$1 OR worker_id=$1) AND owner=$2 ORDER BY created_at DESC,id LIMIT 10",[agentId,owner]);
+ const {rows}=await pool.query("SELECT id,agent_id::text,worker_id::text,task,state,result,evidence,created_at,finished_at,expires_at FROM nevo_robinhood.assignment_trials WHERE (agent_id=$1 OR worker_id=$1) AND owner=$2 ORDER BY created_at DESC,id LIMIT 50",[agentId,owner]);
  await ownerCheck(p,vault,agentId,owner);
  return {agentId,owner,enabled:assignmentEnabled(owner,env),supportedTypes:ASSIGNMENT_TYPES,requests:rows,paymentAuthorized:false};
 }
@@ -43,6 +43,7 @@ export async function enqueueAssignment(pool,p,vault,sessionOwner,input,env=proc
  if(getAddress(verifyMessage(assignmentMessage(b),input.signature)).toLowerCase()!==owner)throw Error("Session owner signature required");
  await ownerCheck(p,vault,b.agentId,owner);
  await ownerCheck(p,vault,b.workerId,owner);
+ if(b.task.type!=="chain_snapshot"){const head=await p.getBlockNumber();if(!Number.isSafeInteger(head)||head-b.task.blockNumber+1<12||head-b.task.blockNumber>5000)throw Error("Recent confirmed block required");}
  return tx(pool,async c=>{
   await c.query("SELECT pg_advisory_xact_lock(4663, 8133)");
   await preferenceCheck(c,b.workerId,owner,b.task.type);
