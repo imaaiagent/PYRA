@@ -26,7 +26,7 @@ export default function AgentResearch({agentId,owner}){
    const head=Number(BigInt(await eth.request({method:"eth_blockNumber"})));if(!Number.isSafeInteger(head)||head<17)throw Error("Block unavailable");
    const task={type,[type==="token_supply_report"?"token":"contract"]:contract.toLowerCase(),blockNumber:head-16};
    const input={id:crypto.randomUUID(),agentId,expiresAt:Math.floor(Date.now()/1000)+300,task};
-   const message=["VERION one-time self research v1","Chain: 4663","Vault: "+ROBINHOOD_CONFIG.vault+"","Request: "+input.id,"Agent: "+agentId,"Task: "+type,"Contract: "+contract.toLowerCase(),"Block: "+task.blockNumber,"Execution deadline: "+input.expiresAt,"Read-only. No trade, payment, inference charge or job assignment authorization."].join("\n");
+   const message=["VERION one-time self research v1","Chain: 4663","Vault: "+ROBINHOOD_CONFIG.vault.toLowerCase(),"Request: "+input.id,"Agent: "+agentId,"Task: "+type,"Contract: "+contract.toLowerCase(),"Block: "+task.blockNumber,"Execution deadline: "+input.expiresAt,"Read-only. No trade, payment, inference charge or job assignment authorization."].join("\n");
    const signature=await signer.signMessage(message);
    const response=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({...input,signature}),signal:AbortSignal.timeout(18000)});
    if(!response.ok)throw Error("Research rejected. Check selected capability in Settings, pilot access and quota.");

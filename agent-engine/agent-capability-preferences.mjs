@@ -9,7 +9,7 @@ export function normalizeEnrollment(input){
 }
 export function enrollmentMessage(input){
  const b=normalizeEnrollment(input);
- return ["NEVOCOPS agent capability preferences v1","Chain: 4663","Vault: "+VAULT,"Agent: "+b.agentId,"Revision: "+b.revision,"Capabilities: "+(b.capabilities.join(",")||"none"),"Signature expiry: "+b.expiresAt,"Preferences only. No execution or payment authorization."].join("\n");
+ return ["VERION agent capability preferences v1","Chain: 4663","Vault: "+VAULT.toLowerCase(),"Agent: "+b.agentId,"Revision: "+b.revision,"Capabilities: "+(b.capabilities.join(",")||"none"),"Signature expiry: "+b.expiresAt,"Preferences only. No execution or payment authorization."].join("\n");
 }
 async function checkOwner(provider,vault,agentId,owner){
  if(!idOk(agentId)||(await provider.getNetwork()).chainId!==4663n)throw Error("Invalid agent or chain");

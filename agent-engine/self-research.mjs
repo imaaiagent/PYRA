@@ -16,7 +16,7 @@ export function normalizeResearch(input){
 }
 export function researchMessage(input){
  const b=normalizeResearch(input);
- return ["NEVOCOPS one-time self research v1","Chain: 4663","Vault: "+VAULT,"Request: "+b.id,"Agent: "+b.agentId,"Task: "+b.task.type,"Contract: "+(b.task.token??b.task.contract),"Block: "+b.task.blockNumber,"Execution deadline: "+b.expiresAt,"Read-only. No trade, payment, inference charge or job assignment authorization."].join("\n");
+ return ["VERION one-time self research v1","Chain: 4663","Vault: "+VAULT.toLowerCase(),"Request: "+b.id,"Agent: "+b.agentId,"Task: "+b.task.type,"Contract: "+(b.task.token??b.task.contract),"Block: "+b.task.blockNumber,"Execution deadline: "+b.expiresAt,"Read-only. No trade, payment, inference charge or job assignment authorization."].join("\n");
 }
 async function ownerCheck(p,vault,id,owner){
  if(!idOk(id)||(await p.getNetwork()).chainId!==4663n)throw Error("Invalid agent or chain");

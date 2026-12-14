@@ -26,7 +26,7 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
  const enrollmentRoute=/^\/api\/my-agents\/([1-9][0-9]{0,77})\/(?:capabilities|research)$/.exec(url.pathname);
  if(enrollmentRoute&&["GET","POST"].includes(req.method)){
   const owner=sessionOwner(req);if(!owner)return send(401,{error:"Sign first"});
-  if(publicPreview&&req.method==="POST")return send(403,{error:"Public preview is read-only"});
+  if(publicPreview&&req.method==="POST"&&url.pathname.endsWith("/research")&&process.env.SELF_RESEARCH_PILOT_ENABLED!=="true")return send(403,{error:"Research pilot disabled"});
   if(!base||!token)return send(503,{error:"Not configured"});if(!allowed(req.method))return send(429,{error:"Rate limited"});
   let body;if(req.method==="POST"){
    if(!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||""))return send(415,{error:"JSON required"});
