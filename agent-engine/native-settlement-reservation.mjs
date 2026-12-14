@@ -18,7 +18,9 @@ export async function reserveNativeApproval({pool,provider,vault,vaultAddress,se
  if(env.LOCAL_SETTLEMENT_PILOT_ENABLED!=="true"||env.LOCAL_SETTLEMENT_TEST_JOB_ID!==job.id||env.ROBINHOOD_SETTLEMENT_RELEASE==="true"||env.NATIVE_SETTLEMENT_EXECUTION_ENABLED==="true"||local.state!=="prepared"||local.tx_hash||!local.expired||!prior||Object.keys(prior).some(k=>k!=="validUntil"&&prior[k]!==approval[k])||local.operator_address!==approval.operator.toLowerCase())throw Error("Local renewal rejected");
  const [latest,pending]=await Promise.all([provider.getTransactionCount(local.operator_address,"latest"),provider.getTransactionCount(local.operator_address,"pending")]);
  if(BigInt(latest)!==BigInt(local.nonce)||BigInt(pending)!==BigInt(local.nonce))throw Error("Reserved nonce changed; reconcile instead");
+ if(local.recovery_hash&&recoveryHash!==null)throw Error("Recovery already recorded");
  if(recoveryHash!==null){
+ recoveryHash=recoveryHash.toLowerCase();
  const [tx,receipt]=await Promise.all([provider.getTransaction(recoveryHash),provider.getTransactionReceipt(recoveryHash)]);
  if(tx||receipt)throw Error("Existing transaction found; reconcile instead");
  }
@@ -30,6 +32,7 @@ export async function reserveNativeApproval({pool,provider,vault,vaultAddress,se
  if(!usage||!Number.isInteger(usage.count)||usage.count>=3||BigInt(usage.total)+BigInt(approval.rewardWei)>30000000000000n)throw Error("Native reservation budget exceeded");
  const {rowCount}=await c.query("INSERT INTO nevo_robinhood.native_settlement_reservations(job_id,payer_agent,reward_wei,result_digest,approval,signature,expires_at,usage_day) VALUES($1,$2,$3,$4,$5,$6,to_timestamp($7),(now() AT TIME ZONE 'UTC')::date) ON CONFLICT(job_id) DO UPDATE SET approval=EXCLUDED.approval,signature=EXCLUDED.signature,expires_at=EXCLUDED.expires_at,usage_day=EXCLUDED.usage_day,created_at=now() WHERE nevo_robinhood.native_settlement_reservations.expires_at<=now() AND nevo_robinhood.native_settlement_reservations.payer_agent=EXCLUDED.payer_agent AND nevo_robinhood.native_settlement_reservations.reward_wei=EXCLUDED.reward_wei AND nevo_robinhood.native_settlement_reservations.result_digest=EXCLUDED.result_digest AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents p WHERE p.job_id=EXCLUDED.job_id) AND (NOT EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts l WHERE l.job_id=EXCLUDED.job_id) OR ($8::boolean AND EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts l WHERE l.job_id=EXCLUDED.job_id AND l.state='prepared' AND l.tx_hash IS NULL)))",[job.id,job.payer_agent,approval.rewardWei,approval.resultDigest,JSON.stringify(approval),signature,approval.validUntil,!!local]);
  if(rowCount!==1)throw Error("Native approval already reserved");
+ if(recoveryHash!==null){const saved=await c.query("UPDATE nevo_robinhood.local_settlement_attempts SET recovery_hash=$2 WHERE job_id=$1 AND state=\'prepared\' AND tx_hash IS NULL AND recovery_hash IS NULL",[job.id,recoveryHash]);if(saved.rowCount!==1)throw Error("Recovery already recorded");}
  await c.query("COMMIT");
  return {jobId:job.id,reserved:true,paymentAuthorized:false,paymentExecutionEnabled:false};
  }catch(e){await c.query("ROLLBACK").catch(()=>{});throw e;}finally{c.release();}

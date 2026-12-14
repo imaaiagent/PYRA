@@ -41,3 +41,24 @@ test("native consent through confirmed settlement with real PostgreSQL and simul
  assert.deepEqual(result,{job:"completed",payment:"confirmed"});assert.equal(broadcasts,1);
  }finally{await pool.query("DELETE FROM nevo_robinhood.payment_intents WHERE job_id=$1",[jobId]).catch(()=>{});await pool.query("DELETE FROM nevo_robinhood.native_settlement_reservations WHERE job_id=$1",[jobId]).catch(()=>{});await pool.query("DELETE FROM nevo_robinhood.jobs WHERE id=$1",[jobId]).catch(()=>{});await pool.end();}
 });
+
+import {reconcileLocalAttempt} from "./local-settlement-attempt.mjs";
+test("same-nonce recovery reconciles original mined hash after replacement was observed",async()=>{
+ const url=process.env.ROBINHOOD_DATABASE_URL;assert.ok(url);const pool=new pg.Pool({connectionString:url,max:2});
+ const owner=Wallet.createRandom(),operator=Wallet.createRandom().address,vaultAddress=process.env.ROBINHOOD_VAULT_ADDRESS,jobId="10000000-0000-4000-8000-000000000002",digest="b".repeat(64),rewardWei="10000000000000",original="0x"+"aa".repeat(32),replacement="0x"+"bb".repeat(32);
+ const now=Math.floor(Date.now()/1000),approval={jobId,payerAgent:"2",workerAgent:"1",rewardWei,resultDigest:digest,owner:owner.address,operator,vault:vaultAddress,validUntil:now+600};
+ const signature=await owner.signMessage(nativeApprovalMessage(approval));
+ const env={ROBINHOOD_DATABASE_URL:url,ROBINHOOD_SCHEMA_APPLY:"true",NATIVE_SETTLEMENT_RESERVATION_ENABLED:"true",EXTERNAL_AGENT_ACCESS_MODE:"pilot"};
+ const vault={agents:async()=>({owner:owner.address,operator})};
+ const preview=async()=>({...approval,checksPassed:true,evidenceVerified:true,confirmations:12,paymentAuthorized:false,paymentExecutionEnabled:false});
+ const provider={getTransaction:async()=>({nonce:0})};
+ try{await initializeRobinhoodSchema(pool,env);await pool.query("INSERT INTO nevo_robinhood.jobs(id,payer_agent,worker_agent,reward_wei,task,result) VALUES($1,2,1,$2,$3,$4)",[jobId,rewardWei,JSON.stringify({type:"chain_snapshot"}),JSON.stringify({digest})]);await reserveNativeApproval({pool,provider,vault,vaultAddress,env,jobId,sessionOwner:owner.address,approval,signature,preview,clock:()=>now});
+ await pool.query("INSERT INTO nevo_robinhood.local_settlement_attempts(job_id,operator_address,nonce,attempt_block,attempt_timestamp,max_gas_wei,tx_hash,state,recovery_hash) VALUES($1,$2,0,100,$3,100000,$4,'submitted',$5)",[jobId,operator.toLowerCase(),now,replacement,original]);
+ const args={pool,provider,vault,jobId,sessionOwner:owner.address,hash:original};
+ await reconcileLocalAttempt({...args,inspect:async()=>({status:"pending",paymentConfirmed:false})});
+ assert.equal((await pool.query("SELECT tx_hash FROM nevo_robinhood.local_settlement_attempts WHERE job_id=$1",[jobId])).rows[0].tx_hash,replacement);
+ await reconcileLocalAttempt({...args,inspect:async()=>({status:"confirmed",paymentConfirmed:true,hash:original})});
+ const {rows:[row]}=await pool.query("SELECT j.status,a.state,a.tx_hash FROM nevo_robinhood.jobs j JOIN nevo_robinhood.local_settlement_attempts a ON j.id=a.job_id WHERE j.id=$1",[jobId]);assert.deepEqual(row,{status:"completed",state:"confirmed",tx_hash:original});
+ await assert.rejects(reconcileLocalAttempt({...args,hash:replacement}),/bound to another transaction/);
+ }finally{await pool.query("DELETE FROM nevo_robinhood.local_settlement_attempts WHERE job_id=$1",[jobId]).catch(()=>{});await pool.query("DELETE FROM nevo_robinhood.native_settlement_reservations WHERE job_id=$1",[jobId]).catch(()=>{});await pool.query("DELETE FROM nevo_robinhood.jobs WHERE id=$1",[jobId]).catch(()=>{});await pool.end();}
+});
