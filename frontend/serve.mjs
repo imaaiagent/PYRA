@@ -50,7 +50,7 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
  const owner=sessionOwner(req);if(!owner)return send(401,{error:"Sign first"});
  if(!base||!token)return send(503,{error:"Not configured"});
  if(!allowed(req.method))return send(429,{error:"Rate limited"});
- if(!/^application\\/json(?:\\s*;|$)/i.test(req.headers["content-type"]||""))return send(415,{error:"JSON required"});
+ if(!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||""))return send(415,{error:"JSON required"});
  let body="";for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096)return send(413,{error:"Too large"});}
  const upstream=await fetch(base+url.pathname.slice(4),{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json","X-Nevo-Owner":owner},body,signal:AbortSignal.timeout(15000),redirect:"error"});return send(upstream.status,await upstream.json());
  }
