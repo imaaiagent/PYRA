@@ -28,7 +28,7 @@ export default function OpenMarket({preview=false}){
  const b=action==="list"?{id:crypto.randomUUID(),payer,rewardWei:parseEther(budget).toString()}:{id:selected.id,payer:selected.payer_agent,rewardWei:selected.reward_wei,worker:action==="bid"?worker:bid.worker_agent,askWei:action==="bid"?parseEther(ask).toString():bid.ask_wei};
  if(action==="match")b.jobId=crypto.randomUUID();
  b.expiresAt=Math.floor(Date.now()/1000)+300;
- const message=["NEVOCOPS market "+action+" (not payment approval)","Chain: 4663","Vault: "+ROBINHOOD_CONFIG.vault+"","Listing: "+b.id,"Payer: "+b.payer,"Budget wei: "+b.rewardWei,"Task: chain_snapshot",...(action==="list"?[]:["Worker: "+b.worker,"Ask wei: "+b.askWei]),...(action==="match"?["Job: "+b.jobId]:[]),"Signature expiry: "+b.expiresAt].join("\n");
+ const message=["VERION market "+action+" (not payment approval)","Chain: 4663","Vault: "+ROBINHOOD_CONFIG.vault.toLowerCase(),"Listing: "+b.id,"Payer: "+b.payer,"Budget wei: "+b.rewardWei,"Task: chain_snapshot",...(action==="list"?[]:["Worker: "+b.worker,"Ask wei: "+b.askWei]),...(action==="match"?["Job: "+b.jobId]:[]),"Signature expiry: "+b.expiresAt].join("\n");
  const eth=window.ethereum?.providers?.find(p=>p.isMetaMask)||(window.ethereum?.isMetaMask?window.ethereum:null);if(!eth)throw Error("MetaMask required");
  const provider=new BrowserProvider(eth);await provider.send("eth_requestAccounts",[]);if((await provider.getNetwork()).chainId!==4663n)throw Error("Switch to Robinhood Chain");
  b.signature=await (await provider.getSigner()).signMessage(message);

@@ -1,4 +1,5 @@
 import {robinhoodVaultAddress,robinhoodRpcUrl} from "./robinhood-runtime.mjs";
+import {externalOwnerAllowed} from "./external-agents.mjs";
 import {verifyMessage,getAddress,ZeroAddress} from "ethers";
 const uuid=v=>{if(typeof v!=="string"||! /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(v))throw Error("Invalid UUID");return v;};
 const uint=v=>{if(typeof v!=="string"||! /^[1-9][0-9]{0,77}$/.test(v)||BigInt(v)>=2n**256n)throw Error("Invalid integer");return v;};
@@ -8,7 +9,7 @@ export function marketMessage(action,b){
  if(action!=="list")fields.push(uint(b.worker),uint(b.askWei));
  if(action==="match")fields.push(uuid(b.jobId));
  if(!Number.isSafeInteger(b.expiresAt))throw Error("Invalid expiry");
- return ["NEVOCOPS market "+action+" (not payment approval)","Chain: 4663","Vault: "+robinhoodVaultAddress()+"","Listing: "+fields[0],"Payer: "+fields[1],"Budget wei: "+fields[2],"Task: chain_snapshot",...(action==="list"?[]:["Worker: "+fields[3],"Ask wei: "+fields[4]]),...(action==="match"?["Job: "+fields[5]]:[]),"Signature expiry: "+b.expiresAt].join("\n");
+ return ["VERION market "+action+" (not payment approval)","Chain: 4663","Vault: "+robinhoodVaultAddress().toLowerCase(),"Listing: "+fields[0],"Payer: "+fields[1],"Budget wei: "+fields[2],"Task: chain_snapshot",...(action==="list"?[]:["Worker: "+fields[3],"Ask wei: "+fields[4]]),...(action==="match"?["Job: "+fields[5]]:[]),"Signature expiry: "+b.expiresAt].join("\n");
 }
 export async function marketAction(pool,vault,provider,action,b,now=Math.floor(Date.now()/1000)){
  const message=marketMessage(action,b);
@@ -21,9 +22,11 @@ export async function marketAction(pool,vault,provider,action,b,now=Math.floor(D
  if(payer.owner===ZeroAddress||BigInt(b.rewardWei)>payer.balance)throw Error("Invalid payer or budget");
  if(action!=="list"&&(worker.owner===ZeroAddress||b.worker===b.payer||BigInt(b.askWei)>BigInt(b.rewardWei)))throw Error("Invalid bid");
  if(signer!==getAddress(action==="bid"?worker.owner:payer.owner))throw Error("Owner signature required");
+ if(process.env.MARKET_PILOT_ENABLED!=="true"||!externalOwnerAllowed(payer.owner.toLowerCase(),process.env)||(worker&&!externalOwnerAllowed(worker.owner.toLowerCase(),process.env)))throw Error("Market pilot unavailable");
  const c=await pool.connect();
  try{
  await c.query("BEGIN");
+ if(worker){const {rows:[pref]}=await c.query("SELECT owner,capabilities FROM nevo_robinhood.agent_capability_preferences WHERE agent_id=$1",[b.worker]);if(pref?.owner!==worker.owner.toLowerCase()||!Array.isArray(pref.capabilities)||!pref.capabilities.includes("chain_snapshot"))throw Error("Worker capability required");}
  if(action==="list"){
  await c.query("INSERT INTO nevo_robinhood.open_listings(id,payer_agent,reward_wei,task_type,expires_at) VALUES($1,$2,$3,'chain_snapshot',now()+interval '24 hours')",[b.id,b.payer,b.rewardWei]);
  }else{
