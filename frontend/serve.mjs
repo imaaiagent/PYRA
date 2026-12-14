@@ -24,7 +24,7 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
  const publicPreview=process.env.NEVOCOPS_PUBLIC_PREVIEW==="true";
  if(url.pathname==="/api/access-mode"&&req.method==="GET")return send(200,{mode:publicPreview?"public_preview":"pilot"});
  if(/^\/api\/auth\/(?:challenge|verify|session|logout)$/.test(url.pathname)){if(!allowed(req.method))return send(429,{error:"Rate limited"});return await walletAuth(req,res,send,url.pathname);}
- const enrollmentRoute=/^\/api\/my-agents\/([1-9][0-9]{0,77})\/(?:capabilities|research|assignments)$/.exec(url.pathname);
+ const enrollmentRoute=/^\/api\/my-agents\/([1-9][0-9]{0,77})\/(?:capabilities|research|assignments|market-automation)$/.exec(url.pathname);
  if(enrollmentRoute&&["GET","POST"].includes(req.method)){
   const owner=sessionOwner(req);if(!owner)return send(401,{error:"Sign first"});
   if(req.method==="POST"&&url.pathname.endsWith("/assignments")&&process.env.ASSIGNMENT_PILOT_ENABLED!=="true")return send(403,{error:"Assignment pilot disabled"});

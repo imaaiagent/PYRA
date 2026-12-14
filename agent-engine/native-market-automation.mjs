@@ -26,7 +26,7 @@ export async function runNativeMarketOnce({pool,provider,vault,env=process.env})
  const {rows:[usage]}=await c.query("SELECT count(*)::int AS n FROM nevo_robinhood.native_market_actions WHERE agent_id=$1 AND role=$2 AND created_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'",[p.agent_id,p.role]);if(usage.n>=p.max_actions)continue;
  const {rows:[l]}=await c.query(p.role==="bid"?"SELECT l.id,l.payer_agent::text,l.reward_wei::text FROM nevo_robinhood.open_listings l WHERE l.status='open' AND l.task_type='chain_snapshot' AND l.expires_at>now() AND l.payer_agent<>$1 AND l.reward_wei>=$2 AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.market_bids b WHERE b.listing_id=l.id AND b.worker_agent=$1) ORDER BY l.created_at,l.id LIMIT 1 FOR UPDATE OF l SKIP LOCKED":"SELECT l.id,l.payer_agent::text,l.reward_wei::text,b.worker_agent::text,b.ask_wei::text FROM nevo_robinhood.open_listings l JOIN nevo_robinhood.market_bids b ON b.listing_id=l.id WHERE l.status='open' AND l.task_type='chain_snapshot' AND l.expires_at>now() AND l.payer_agent=$1 AND b.ask_wei<=$2 AND b.ask_wei<=l.reward_wei ORDER BY l.created_at,b.ask_wei,b.worker_agent LIMIT 1 FOR UPDATE OF l SKIP LOCKED",[p.agent_id,p.limit_wei]);if(!l)continue;
  const workerId=p.role==="bid"?p.agent_id:l.worker_agent,payer=await vault.agents(l.payer_agent),worker=await vault.agents(workerId);
- if(payer.owner===ZeroAddress||worker.owner===ZeroAddress||!externalOwnerAllowed(payer.owner.toLowerCase(),env)||!externalOwnerAllowed(worker.owner.toLowerCase(),env)||workerId===l.payer_agent)continue;
+ if((p.role==="bid"?worker.owner:payer.owner).toLowerCase()!==p.owner||payer.owner===ZeroAddress||worker.owner===ZeroAddress||!externalOwnerAllowed(payer.owner.toLowerCase(),env)||!externalOwnerAllowed(worker.owner.toLowerCase(),env)||workerId===l.payer_agent)continue;
  const {rows:[pref]}=await c.query("SELECT owner,capabilities FROM nevo_robinhood.agent_capability_preferences WHERE agent_id=$1",[workerId]);if(pref?.owner!==worker.owner.toLowerCase()||!pref.capabilities?.includes("chain_snapshot"))continue;
  if(BigInt(l.reward_wei)>payer.balance)continue;
  if(p.role==="bid"){await c.query("INSERT INTO nevo_robinhood.market_bids(listing_id,worker_agent,ask_wei) VALUES($1,$2,$3)",[l.id,workerId,p.limit_wei]);}
@@ -34,4 +34,12 @@ export async function runNativeMarketOnce({pool,provider,vault,env=process.env})
  await c.query("INSERT INTO nevo_robinhood.native_market_actions(agent_id,role,listing_id) VALUES($1,$2,$3)",[p.agent_id,p.role,l.id]);return true;
  }return false;
  });
+}
+
+export async function readNativeMarket({pool,provider,vault,agentId,sessionOwner,env=process.env}){
+ const owner=getAddress(sessionOwner).toLowerCase();
+ if(!uint(agentId)||(await provider.getNetwork()).chainId!==4663n||getAddress((await vault.agents(agentId)).owner).toLowerCase()!==owner)throw Error("Owner required");
+ const {rows:policies}=await pool.query("SELECT role,enabled,limit_wei::text,max_actions,valid_until,valid_until>now() AS active FROM nevo_robinhood.native_market_policies WHERE agent_id=$1 AND owner=$2 ORDER BY role",[agentId,owner]);
+ const {rows:actions}=await pool.query("SELECT a.role,a.listing_id,a.created_at FROM nevo_robinhood.native_market_actions a JOIN nevo_robinhood.native_market_policies p ON p.agent_id=a.agent_id AND p.role=a.role WHERE a.agent_id=$1 AND p.owner=$2 ORDER BY a.created_at DESC LIMIT 20",[agentId,owner]);
+ return {agentId,owner,available:enabled(env)&&externalOwnerAllowed(owner,env),policies,actions,paymentAuthorized:false};
 }
