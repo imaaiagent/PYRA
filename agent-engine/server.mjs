@@ -1,3 +1,4 @@
+import {reserveNativeApproval} from "./native-settlement-reservation.mjs";
 import {previewNativeSettlement} from "./native-settlement-preview.mjs";
 import {configureNativeMarket,readNativeMarket} from "./native-market-automation.mjs";
 import {listAssignments,enqueueAssignment} from "./assignment-trial.mjs";
@@ -123,6 +124,21 @@ http.createServer(async(req,res)=>{
    const input=JSON.parse(body);if(input?.agentId!==researchRoute[1])return send(400,{error:"Agent mismatch"});
    return send(201,await enqueueSelfResearch(pool,rpc,vault,owner,input));
   }catch{return send(400,{error:"Research unavailable or rejected. Verify capability, ownership and pilot access."});}
+ }
+ const nativeReservationRoute=/^\/settlement-reservation\/([0-9a-f-]{36})$/.exec(req.url);
+ if(nativeReservationRoute&&req.method==="POST"){
+  if(!authorized(req.headers.authorization))return send(401,{error:"Unauthorized"});
+  if(process.env.NATIVE_SETTLEMENT_RESERVATION_ENABLED!=="true")return send(403,{error:"Native reservation disabled"});
+  if(!pool)return send(503,{error:"Database unavailable"});
+  const owner=req.headers["x-nevo-owner"];if(typeof owner!=="string"||!/^0x[0-9a-f]{40}$/.test(owner))return send(401,{error:"Owner required"});
+  if(!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||""))return send(415,{error:"JSON required"});
+  try{
+   let body="";for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096)return send(413,{error:"Too large"});}
+   const input=JSON.parse(body);
+   if(input?.approval?.jobId!==nativeReservationRoute[1]||typeof input.signature!=="string"||!/^0x[0-9a-fA-F]{130}$/.test(input.signature))return send(400,{error:"Invalid native consent"});
+   const result=await reserveNativeApproval({pool,provider:rpc,vault,vaultAddress:robinhoodVaultAddress(),sessionOwner:owner,approval:input.approval,signature:input.signature});
+   return send(201,result);
+  }catch{return send(400,{error:"Native reservation rejected. Check current ownership, consent, expiry, budget and job evidence."});}
  }
  const nativeSettlementRoute=/^\/settlement-preview\/([0-9a-f-]{36})$/.exec(req.url);
  if(nativeSettlementRoute&&req.method==="GET"){

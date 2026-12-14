@@ -29,6 +29,14 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
  if(!base||!token)return send(503,{error:"Not configured"});if(!allowed(req.method))return send(429,{error:"Rate limited"});
  const upstream=await fetch(base+url.pathname.slice(4),{headers:{Authorization:"Bearer "+token,"X-Nevo-Owner":owner},signal:AbortSignal.timeout(15000),redirect:"error",cache:"no-store"});return send(upstream.status,await upstream.json());
  }
+ if(/^\/api\/settlement-reservation\/[0-9a-f-]{36}$/.test(url.pathname)&&req.method==="POST"){
+  const owner=sessionOwner(req);if(!owner)return send(401,{error:"Sign first"});
+  if(process.env.NATIVE_SETTLEMENT_RESERVATION_ENABLED!=="true")return send(403,{error:"Native reservation disabled"});
+  if(!base||!token)return send(503,{error:"Not configured"});if(!allowed(req.method))return send(429,{error:"Rate limited"});
+  if(!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||""))return send(415,{error:"JSON required"});
+  let body="";for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096)return send(413,{error:"Too large"});}
+  const upstream=await fetch(base+url.pathname.slice(4),{method:"POST",headers:{Authorization:"Bearer "+token,"X-Nevo-Owner":owner,"Content-Type":"application/json"},body,signal:AbortSignal.timeout(20000),redirect:"error",cache:"no-store"});return send(upstream.status,await upstream.json());
+ }
  const enrollmentRoute=/^\/api\/my-agents\/([1-9][0-9]{0,77})\/(?:capabilities|research|assignments|market-automation)$/.exec(url.pathname);
  if(enrollmentRoute&&["GET","POST"].includes(req.method)){
   const owner=sessionOwner(req);if(!owner)return send(401,{error:"Sign first"});
