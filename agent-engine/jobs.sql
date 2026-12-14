@@ -288,3 +288,17 @@ CREATE TABLE IF NOT EXISTS nevo_engine.assignment_trials (
  CHECK((state='verified')=(result IS NOT NULL AND evidence IS NOT NULL))
 );
 CREATE INDEX IF NOT EXISTS assignment_trials_queue_idx ON nevo_engine.assignment_trials(created_at,id) WHERE state='queued';
+
+-- Native approval preparation: isolated from executable payment intents.
+CREATE TABLE IF NOT EXISTS nevo_engine.native_settlement_reservations (
+ job_id uuid PRIMARY KEY REFERENCES nevo_engine.jobs(id),
+ payer_agent numeric(78,0) NOT NULL CHECK(payer_agent>0),
+ reward_wei numeric(78,0) NOT NULL CHECK(reward_wei>0 AND reward_wei<=10000000000000),
+ result_digest text NOT NULL CHECK(result_digest ~ '^[0-9a-f]{64}$'),
+ approval jsonb NOT NULL,
+ signature text NOT NULL,
+ expires_at timestamptz NOT NULL,
+ usage_day date NOT NULL,
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS native_settlement_reservations_payer_day_idx ON nevo_engine.native_settlement_reservations(payer_agent,usage_day);
