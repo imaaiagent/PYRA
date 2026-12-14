@@ -9,9 +9,15 @@ const labels={job_not_unpaid_pending:"Job is no longer awaiting payment",partici
 export default function SettlementPreview({jobId}){
  const [data,D]=useState(null),[busy,B]=useState(false),[error,E]=useState(""),[reserved,R]=useState(false);
  const {address}=useWalletSession();
+ const [paymentResult,setPaymentResult]=useState(null);
+ // A wallet prompt or hash is an unresolved attempt, even when the RPC cannot see it.
+ function recoveryLocked(){
+  if(paymentResult)return true;
+  try{const saved=JSON.parse(sessionStorage.getItem("verion.localSettlement."+jobId)||"null");return Boolean(saved?.prompted||saved?.hash);}catch{return true;}
+ }
  async function check(){if(busy)return;B(true);D(null);E("");R(false);try{const r=await fetch("/api/settlement-preview/"+encodeURIComponent(jobId),{cache:"no-store",signal:AbortSignal.timeout(15000)}),j=await r.json();if(!r.ok||j.jobId!==jobId||j.mode!=="read_only_preflight"||j.paymentAuthorized!==false||j.paymentExecutionEnabled!==false||!Array.isArray(j.blockers))throw Error("Settlement checks unavailable");D(j);R(Number.isSafeInteger(j.consentValidUntil)&&j.consentValidUntil>Math.floor(Date.now()/1000));}catch(e){E(e.message);}finally{B(false);}}
  async function authorize(){
- if(busy||reserved||!(data?.checksPassed||data?.localRenewalAvailable)||!data.reservationEnabled)return;
+ if(busy||reserved||recoveryLocked()||!(data?.checksPassed||data?.localRenewalAvailable)||!data.reservationEnabled)return;
  B(true);E("");
  try{
  const eth=walletProvider();if(!eth||!address)throw Error("Sign in with the owner wallet");
@@ -28,13 +34,15 @@ export default function SettlementPreview({jobId}){
  R(true);D(old=>({...old,consentValidUntil:approval.validUntil}));
  }catch(e){E(e.message);}finally{B(false);}
  }
- const [paymentResult,setPaymentResult]=useState(null);
+
  const blockers=data?.blockers.filter(k=>!(k==="job_not_unpaid_pending"&&data.localAttemptState==="local_prepared"))??[];
  const status=paymentResult?.paymentConfirmed?"Payment confirmed":paymentResult?.status==="failed"?"Payment failed":paymentResult?.status==="not_found"?"Transaction not found":paymentResult?.status==="nonce_consumed"||paymentResult?.status==="receipt_only"?"Recovery required":paymentResult?.status==="nonce_pending"?"Nonce pending":paymentResult?"Awaiting confirmation":data?.localAttemptState==="local_prepared"?"Payment prepared":data?.checksPassed?"Ready for settlement":data?"Checks required":"Payment pending";
  return <div className="settlement-panel"><div className="settlement-heading"><span>Settlement</span><strong>{status}</strong></div><button className="settlement-action" type="button" disabled={busy} onClick={check}>{busy?"Checking…":data?"Refresh status":"Check payment status"}</button>{error&&<p className="settlement-notice" role="alert">{error}</p>}{data&&<div className="settlement-body" aria-live="polite">
  {blockers.length>0&&<div className="settlement-notice">{blockers.map(k=><p key={k}>{labels[k]??k}</p>)}</div>}
- {!paymentResult?.paymentConfirmed&&(data.checksPassed||data.localRenewalAvailable||(reserved&&data.localAttemptState==="local_prepared"))&&data.reservationEnabled&&!reserved&&<button className="settlement-action" type="button" disabled={busy} onClick={authorize}>{data.localRenewalAvailable?"Renew approval":"Approve job reward"}</button>}
+ {!recoveryLocked()&&(data.checksPassed||data.localRenewalAvailable||(reserved&&data.localAttemptState==="local_prepared"))&&data.reservationEnabled&&!reserved&&<button className="settlement-action" type="button" disabled={busy} onClick={authorize}>{data.localRenewalAvailable?"Renew approval":"Approve job reward"}</button>}
  {(data.localPilotEnabled||data.localAttemptState==="local_prepared"||data.localAttemptState==="submitted")&&<LocalSettlement jobId={jobId} owner={address} data={data} reserved={reserved} onResult={setPaymentResult}/>}
+ {recoveryLocked()&&!paymentResult?.paymentConfirmed&&<p className="settlement-notice">Existing payment requires reconciliation before a new approval.</p>}
+ {Number.isSafeInteger(paymentResult?.latestNonce)&&Number.isSafeInteger(paymentResult?.pendingNonce)&&<details className="settlement-technical"><summary>Nonce diagnostics</summary><dl><dt>Reserved nonce</dt><dd>{paymentResult.reservedNonce}</dd><dt>Latest nonce</dt><dd>{paymentResult.latestNonce}</dd><dt>Pending nonce</dt><dd>{paymentResult.pendingNonce}</dd><dt>Retry authorized</dt><dd>No</dd></dl></details>}
  <details className="settlement-technical"><summary>Technical details</summary><dl><dt>Reward</dt><dd>{formatEther(data.rewardWei)} ETH</dd><dt>Evidence</dt><dd>{data.evidenceVerified?"Verified":"Not confirmed"} · {data.confirmations} confirmations</dd><dt>Owner approval</dt><dd>{reserved?"Reserved until "+new Date(data.consentValidUntil*1000).toLocaleTimeString():"Not active"}</dd><dt>Automatic payment</dt><dd>Disabled</dd></dl><p>Approval does not send funds. This internal pilot requires a separate operator wallet confirmation.</p></details>
  </div>}</div>;
 }
