@@ -2,7 +2,9 @@ import {readFile} from "node:fs/promises";
 import pg from "pg";
 export function robinhoodSchema(sql){
  if(typeof sql!=="string"||!sql.includes("CREATE SCHEMA IF NOT EXISTS nevo_engine;"))throw Error("Unexpected baseline schema");
- return sql.replaceAll("nevo_engine","nevo_robinhood").replaceAll("99901","4663");
+ const boundaries=sql.match(/^\s*(?:BEGIN|COMMIT|ROLLBACK)\s*;\s*$/gim)||[];
+ if(boundaries.length!==2||boundaries[0].trim().toUpperCase()!=="BEGIN;"||boundaries[1].trim().toUpperCase()!=="COMMIT;")throw Error("Unexpected baseline transaction boundaries");
+ return sql.replace(/^\s*(?:BEGIN|COMMIT)\s*;\s*$/gim,"\n").replaceAll("nevo_engine","nevo_robinhood").replaceAll("99901","4663");
 }
 export async function initializeRobinhoodSchema(pool,env=process.env){
  if(env.ROBINHOOD_SCHEMA_APPLY!=="true"||!env.ROBINHOOD_DATABASE_URL)throw Error("Explicit Robinhood database authorization required");
