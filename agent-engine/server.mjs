@@ -1,3 +1,4 @@
+import {previewNativeSettlement} from "./native-settlement-preview.mjs";
 import {configureNativeMarket,readNativeMarket} from "./native-market-automation.mjs";
 import {listAssignments,enqueueAssignment} from "./assignment-trial.mjs";
 import {initializeRobinhoodSchema} from "./robinhood-schema.mjs";
@@ -122,6 +123,13 @@ http.createServer(async(req,res)=>{
    const input=JSON.parse(body);if(input?.agentId!==researchRoute[1])return send(400,{error:"Agent mismatch"});
    return send(201,await enqueueSelfResearch(pool,rpc,vault,owner,input));
   }catch{return send(400,{error:"Research unavailable or rejected. Verify capability, ownership and pilot access."});}
+ }
+ const nativeSettlementRoute=/^\/settlement-preview\/([0-9a-f-]{36})$/.exec(req.url);
+ if(nativeSettlementRoute&&req.method==="GET"){
+ if(!authorized(req.headers.authorization))return send(401,{error:"Unauthorized"});
+ if(!pool)return send(503,{error:"Database unavailable"});
+ const owner=req.headers["x-nevo-owner"];if(typeof owner!=="string"||!/^0x[0-9a-f]{40}$/.test(owner))return send(401,{error:"Owner required"});
+ try{return send(200,await previewNativeSettlement({pool,provider:rpc,vault,jobId:nativeSettlementRoute[1],sessionOwner:owner}));}catch{return send(400,{error:"Settlement preview unavailable"});}
  }
  const nativeMarketRoute=/^\/my-agents\/([1-9][0-9]{0,77})\/market-automation$/.exec(req.url);
   if(nativeMarketRoute&&["GET","POST"].includes(req.method)){

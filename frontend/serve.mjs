@@ -24,6 +24,11 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
  const publicPreview=process.env.NEVOCOPS_PUBLIC_PREVIEW==="true";
  if(url.pathname==="/api/access-mode"&&req.method==="GET")return send(200,{mode:publicPreview?"public_preview":"pilot"});
  if(/^\/api\/auth\/(?:challenge|verify|session|logout)$/.test(url.pathname)){if(!allowed(req.method))return send(429,{error:"Rate limited"});return await walletAuth(req,res,send,url.pathname);}
+ if(/^\/api\/settlement-preview\/[0-9a-f-]{36}$/.test(url.pathname)&&req.method==="GET"){
+ const owner=sessionOwner(req);if(!owner)return send(401,{error:"Sign first"});
+ if(!base||!token)return send(503,{error:"Not configured"});if(!allowed(req.method))return send(429,{error:"Rate limited"});
+ const upstream=await fetch(base+url.pathname.slice(4),{headers:{Authorization:"Bearer "+token,"X-Nevo-Owner":owner},signal:AbortSignal.timeout(15000),redirect:"error",cache:"no-store"});return send(upstream.status,await upstream.json());
+ }
  const enrollmentRoute=/^\/api\/my-agents\/([1-9][0-9]{0,77})\/(?:capabilities|research|assignments|market-automation)$/.exec(url.pathname);
  if(enrollmentRoute&&["GET","POST"].includes(req.method)){
   const owner=sessionOwner(req);if(!owner)return send(401,{error:"Sign first"});
