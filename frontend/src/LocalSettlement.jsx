@@ -15,7 +15,7 @@ export default function LocalSettlement({jobId,owner,data,reserved}){
  function persist(v){sessionStorage.setItem(key(jobId),JSON.stringify(v));S(v);}
  async function run(fn){if(lock.current)return;lock.current=true;B(true);M("");try{await fn();}catch(e){M(e.message||"Check transaction history before retrying");}finally{lock.current=false;B(false);}}
  async function prepare(){await run(async()=>{
- if(!reserved||!data?.localPilotEnabled||saved)throw Error("Fresh owner consent required");
+ if(!reserved||!data?.localPilotEnabled||saved)throw Error("Current owner consent required");
  const p=walletProvider(),[account]=await p.request({method:"eth_accounts"});
  if(getAddress(account)!==getAddress(owner)||await p.request({method:"eth_chainId"})!==ELYSIUM.chainIdHex)throw Error("Use owner wallet on Robinhood Chain");
  const r=await api(jobId,"prepare");
