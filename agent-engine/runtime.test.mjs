@@ -12,7 +12,7 @@ test("gas cap enforced",()=>assert.ok(assessFunding({...input,gasPriceWei:4n}).r
 test("missing quote pauses",()=>assert.ok(assessFunding({...input,gasPriceWei:null}).reasons.includes("gas_quote_unavailable")));
 test("owner is not a dedicated operator",()=>assert.ok(assessFunding({...input,operator:owner.address}).reasons.includes("dedicated_operator_required")));
 test("owner disable pauses",()=>assert.equal(assessFunding({...input,config:{...config,enabled:false}}).state,"paused"));
-const provider={getNetwork:async()=>({chainId:99901n})},vault={agents:async()=>({owner:owner.address})};
+const provider={getNetwork:async()=>({chainId:4663n})},vault={agents:async()=>({owner:owner.address})};
 test("owner-signed configuration accepted",async()=>{const signature=await owner.signMessage(runtimeMessage(config));const r=await configureRuntime({query:async()=>({rowCount:1})},provider,vault,{...config,signature},1700000000);assert.equal(r.paymentAuthorized,false);});
 test("wrong signer cannot configure",async()=>{const signature=await operator.signMessage(runtimeMessage(config));await assert.rejects(configureRuntime({},provider,vault,{...config,signature},1700000000),/Owner signature/);});
 test("stale config rejected",async()=>{const signature=await owner.signMessage(runtimeMessage(config));await assert.rejects(configureRuntime({query:async()=>({rowCount:0})},provider,vault,{...config,signature},1700000000),/Stale/);});
@@ -21,14 +21,14 @@ test("gas reserve cannot be smaller than gas cap",()=>assert.throws(()=>runtimeM
 function batchFixture({balance=1000n,actualOwner=owner.address,rows=true,inserted=true}={}){
  const saved=[];
  const pool={query:async(sql,args)=>{
-  if(sql.includes("FROM nevo_engine.runtime_profiles"))return {rows:rows?[{agent_id:"1",owner:owner.address,config:{...config,profile:"analyst"}}]:[]};
-  if(sql.includes("JOIN nevo_engine.runtime_profiles")){assert.deepEqual(args,["1",2,owner.address]);return {rows:[]};}
-  if(sql.includes("FROM nevo_engine.open_listings"))return {rows:[{id:"job1",reward_wei:"400000",payer_agent:"2"},{id:"job2",reward_wei:"100",payer_agent:"3"}]};
-  if(sql.includes("INSERT INTO nevo_engine.runtime_activity")){if(inserted)saved.push(JSON.parse(args[2]));return {rowCount:inserted?1:0};}
-  if(sql.startsWith("UPDATE nevo_engine.runtime_activity SET report=jsonb_set")){assert.equal(args[0],"1");assert.equal(args[1],2);saved[0].investigation.inference=JSON.parse(args[2]);return {rowCount:1};}
+  if(sql.includes("FROM nevo_robinhood.runtime_profiles"))return {rows:rows?[{agent_id:"1",owner:owner.address,config:{...config,profile:"analyst"}}]:[]};
+  if(sql.includes("JOIN nevo_robinhood.runtime_profiles")){assert.deepEqual(args,["1",2,owner.address]);return {rows:[]};}
+  if(sql.includes("FROM nevo_robinhood.open_listings"))return {rows:[{id:"job1",reward_wei:"400000",payer_agent:"2"},{id:"job2",reward_wei:"100",payer_agent:"3"}]};
+  if(sql.includes("INSERT INTO nevo_robinhood.runtime_activity")){if(inserted)saved.push(JSON.parse(args[2]));return {rowCount:inserted?1:0};}
+  if(sql.startsWith("UPDATE nevo_robinhood.runtime_activity SET report=jsonb_set")){assert.equal(args[0],"1");assert.equal(args[1],2);saved[0].investigation.inference=JSON.parse(args[2]);return {rowCount:1};}
   throw Error("Unexpected SQL");
  }};
- const provider={getNetwork:async()=>({chainId:99901n}),getBlock:async()=>({number:42,hash:"0x1234"}),getFeeData:async()=>({gasPrice:2n}),getBalance:async()=>2000000n};
+ const provider={getNetwork:async()=>({chainId:4663n}),getBlock:async()=>({number:42,hash:"0x1234"}),getFeeData:async()=>({gasPrice:2n}),getBalance:async()=>2000000n};
  const vault={agents:async()=>({owner:actualOwner,operator:operator.address,balance})};
  return {pool,provider,vault,saved,now:600000};
 }
@@ -91,4 +91,15 @@ test("disabled, blocked and duplicate runtime cases do not invoke AI brain",asyn
  for(const [options,env] of [[{},{}],[{balance:99n},brainEnv],[{inserted:false},brainEnv]]){
   const f=batchFixture(options);await runRuntimeBatch({...f,env,brain:async()=>{throw Error("Unexpected brain invocation");}});
  }
+});
+
+test("browser lowercase vault signature matches backend checksum address on Robinhood",async()=>{
+ const address=process.env.ROBINHOOD_VAULT_ADDRESS.toLowerCase();
+ const b={...config,enabled:false};
+ const message=["VERION self-funded runtime (advisory only; no payment approval)","Chain: 4663","Vault: "+address,"Agent: "+b.agentId,"Name: "+b.name,"Profile: "+b.profile,"Capital reserve wei: "+b.capitalReserveWei,"Gas reserve wei: "+b.gasReserveWei,"Max gas wei: "+b.maxGasWei,"Minimum profit wei: "+b.minProfitWei,"Compute estimate wei: "+b.computeEstimateWei,"Enabled: "+b.enabled,"Signature expiry: "+b.expiresAt].join("\n");
+ assert.equal(runtimeMessage(b),message);
+ const signature=await owner.signMessage(message);
+ const result=await configureRuntime({query:async()=>({rowCount:1})},provider,vault,{...b,signature},1700000000);
+ assert.equal(result.enabled,false);assert.equal(result.paymentAuthorized,false);
+ await assert.rejects(configureRuntime({}, {getNetwork:async()=>({chainId:99901n})},vault,{...b,signature},1700000000),/Wrong chain/);
 });

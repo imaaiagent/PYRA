@@ -29,6 +29,10 @@ jobs:
         working-directory: agent-engine
         env:
           ROBINHOOD_VAULT_ADDRESS: "0x1111111111111111111111111111111111111111"
+      - run: node --test runtime.test.mjs
+        working-directory: agent-engine
+        env:
+          ROBINHOOD_VAULT_ADDRESS: "0x4e9b24d205c73e73cfef44615055151f531aa482"
       - run: for f in *.mjs; do node --check "$f" || exit 1; done
         working-directory: agent-engine
       - run: npm install --ignore-scripts --no-audit --no-fund
