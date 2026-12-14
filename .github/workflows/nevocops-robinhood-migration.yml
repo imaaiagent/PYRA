@@ -96,3 +96,9 @@ jobs:
         working-directory: agent-engine
         env:
           ROBINHOOD_DATABASE_URL: postgresql://verion:ci-only-password@127.0.0.1:5432/verion_ci
+
+      - run: node --test native-settlement-postgres.test.mjs
+        working-directory: agent-engine
+        env:
+          ROBINHOOD_DATABASE_URL: postgresql://verion:ci-only-password@127.0.0.1:5432/verion_ci
+          ROBINHOOD_VAULT_ADDRESS: "0x1111111111111111111111111111111111111111"
