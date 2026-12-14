@@ -7,6 +7,7 @@ import {preparePayment,reconcilePayment} from "./payment.mjs";
 import {Transaction,Contract,verifyMessage,getAddress,Interface} from "ethers";
 import {approvalMessage} from "./job-api.mjs";
 import {revalidateSettlement,checkSignedGas} from "./settlement-execution.mjs";
+import {assertNoUnresolvedLocalOperator} from "./native-settlement-stage.mjs";
 export function validateStoredPayment(p){
  const tx=Transaction.from(p.signed_transaction);
  const abi=new Interface(["function pay(uint256,uint256,uint256)"]);
@@ -21,7 +22,9 @@ export async function stagePayment(pool,provider,signer,jobId,{delegated=false,e
  const c=await pool.connect();
  try{
  await c.query("BEGIN");
+ await c.query("SELECT pg_advisory_xact_lock(4663,8135)");
  await c.query("SELECT pg_advisory_xact_lock(hashtext($1))",[operator]);
+ await assertNoUnresolvedLocalOperator(c,operator);
  const {rows:[job]}=await c.query("SELECT * FROM nevo_robinhood.jobs WHERE id=$1 AND status='approved' FOR UPDATE",[jobId]);
  if(!job||!job.approved_at)throw Error("Persisted owner approval required");
  const research=RESEARCH_PAYMENT_TYPES.includes(job.task?.type);
@@ -39,7 +42,7 @@ export async function stagePayment(pool,provider,signer,jobId,{delegated=false,e
  if(report){if(delegated)throw Error("Manual report approval required");const a=await validateReportApproval({job,provider,vault,signature:job.approval_signature,env,requirePayment:true});if(getAddress(a.payer.operator)!==getAddress(operator))throw Error("Report operator mismatch");}
  const {rows:[existing]}=await c.query("SELECT job_id,tx_hash,status FROM nevo_robinhood.payment_intents WHERE job_id=$1",[jobId]);
  if(existing){await c.query("COMMIT");return existing;}
- const {rows:[last]}=await c.query("SELECT max(nonce) AS nonce FROM nevo_robinhood.payment_intents WHERE chain_id=4663 AND operator_address=$1",[operator]);
+ const {rows:[last]}=await c.query("SELECT max(nonce) AS nonce FROM (SELECT nonce FROM nevo_robinhood.payment_intents WHERE chain_id=4663 AND operator_address=$1 UNION ALL SELECT nonce FROM nevo_robinhood.local_settlement_attempts WHERE operator_address=$1 AND state IN ('confirmed','failed')) AS used_nonces",[operator]);
  const pending=await provider.getTransactionCount(operator,"pending");
  const nonce=Math.max(pending,last.nonce===null?0:Number(last.nonce)+1);
  const p=await preparePayment({provider,signer,from:BigInt(job.payer_agent),to:BigInt(job.worker_agent),amount:BigInt(job.reward_wei),nonce});
@@ -56,13 +59,16 @@ export async function recoverPayment(pool,provider,jobId,{broadcast=false,delega
  const c=await pool.connect();
  try{
  await c.query("BEGIN");
+ await c.query("SELECT pg_advisory_xact_lock(4663,8135)");
  const {rows:[p]}=await c.query("SELECT p.*,j.payer_agent,j.worker_agent,j.reward_wei FROM nevo_robinhood.payment_intents p JOIN nevo_robinhood.jobs j ON j.id=p.job_id WHERE p.job_id=$1 FOR UPDATE OF p,j",[jobId]);
  if(!p)throw Error("Payment not found");
  if(["confirmed","failed"].includes(p.status)){await c.query("COMMIT");return p.status;}
  validateStoredPayment(p);
  let {status}=await reconcilePayment(provider,{hash:p.tx_hash,from:p.payer_agent,to:p.worker_agent,amount:p.reward_wei});
  if(status==="uncertain"&&broadcast){
- if(env.SETTLEMENT_PAUSED==="true")throw Error("Settlement paused");
+ if(env.SETTLEMENT_PAUSED==="true"||env.ROBINHOOD_SETTLEMENT_RELEASE!=="true")throw Error("Settlement paused or release disabled");
+ await assertNoUnresolvedLocalOperator(c,p.operator_address);
+ if(await provider.getTransactionCount(p.operator_address,"latest")>Number(p.nonce))throw Error("Operator nonce consumed; reconcile before retrying");
  const {rows:[job]}=await c.query("SELECT * FROM nevo_robinhood.jobs WHERE id=$1 FOR UPDATE",[jobId]);
  if(!job||job.status!=="approved")throw Error("Approved job required");
  const research=RESEARCH_PAYMENT_TYPES.includes(job.task?.type);

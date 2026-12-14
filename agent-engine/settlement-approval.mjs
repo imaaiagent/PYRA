@@ -29,15 +29,20 @@ export function settlementRejectionReason(error){
  if(["TIMEOUT","NETWORK_ERROR","SERVER_ERROR"].includes(error?.code))return "rpc_unavailable";
  return "unknown";
 }
+// Auto-approval alone must not reserve jobs when payment execution is not released.
+export function autonomousApprovalEnabled(env={}){
+ return env.ROBINHOOD_SETTLEMENT_RELEASE==="true"&&env.SETTLEMENT_AUTO_APPROVAL_ENABLED==="true"&&env.SETTLEMENT_EXECUTION_ENABLED==="true"&&env.SETTLEMENT_POLICY_ENABLED==="true"&&env.SETTLEMENT_PAUSED==="false"&&env.EXTERNAL_AGENT_ACCESS_MODE==="pilot"&&env.NATIVE_SETTLEMENT_EXECUTION_ENABLED!=="true"&&env.LOCAL_SETTLEMENT_PILOT_ENABLED!=="true";
+}
 // Reserve and approve only in preview-independent, explicitly enabled pilot mode.
 // Payment worker must separately revalidate consent and reservation before signing or broadcasting.
 export async function approveSettlement({pool,provider,vault,jobId,env=process.env}){
- if(env.SETTLEMENT_AUTO_APPROVAL_ENABLED!=="true"||env.SETTLEMENT_PAUSED==="true"||env.EXTERNAL_AGENT_ACCESS_MODE!=="pilot")return false;
+ if(!autonomousApprovalEnabled(env))return false;
  if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  const c=await pool.connect();
  try{
  await c.query("BEGIN");
- const {rows:[job]}=await c.query("SELECT j.*, EXISTS(SELECT 1 FROM nevo_robinhood.open_listings l JOIN nevo_robinhood.market_bids b ON b.listing_id=l.id AND b.worker_agent=j.worker_agent AND b.ask_wei=j.reward_wei WHERE l.matched_job=j.id AND l.status='matched' AND l.payer_agent=j.payer_agent AND l.reward_wei>=j.reward_wei) AS \"marketplaceMatched\" FROM nevo_robinhood.jobs j WHERE j.id=$1 AND j.status='pending' AND j.result IS NOT NULL FOR UPDATE OF j",[jobId]);
+ await c.query("SELECT pg_advisory_xact_lock(4663,8135)");
+ const {rows:[job]}=await c.query("SELECT j.*, EXISTS(SELECT 1 FROM nevo_robinhood.open_listings l JOIN nevo_robinhood.market_bids b ON b.listing_id=l.id AND b.worker_agent=j.worker_agent AND b.ask_wei=j.reward_wei WHERE l.matched_job=j.id AND l.status='matched' AND l.payer_agent=j.payer_agent AND l.reward_wei>=j.reward_wei) AS \"marketplaceMatched\" FROM nevo_robinhood.jobs j WHERE j.id=$1 AND j.status='pending' AND j.result IS NOT NULL AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.native_settlement_reservations n WHERE n.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts a WHERE a.job_id=j.id) FOR UPDATE OF j",[jobId]);
  if(!job){await c.query("ROLLBACK");return false;}
  const {rows:[s]}=await c.query("SELECT s.* FROM nevo_robinhood.settlement_policies s JOIN nevo_robinhood.runtime_profiles r ON r.agent_id=s.agent_id WHERE s.agent_id=$1 AND lower(r.owner)=s.owner AND r.config->>'enabled'='true' FOR UPDATE OF s,r",[job.payer_agent]);
  if(!s||!externalOwnerAllowed(s.owner,env)){await c.query("ROLLBACK");return false;}
@@ -61,7 +66,7 @@ export async function approveSettlement({pool,provider,vault,jobId,env=process.e
  }catch(e){await c.query("ROLLBACK").catch(()=>{});throw e;}finally{c.release();}
 }
 export async function runSettlementApprovals(args){
- if(args.env?.SETTLEMENT_AUTO_APPROVAL_ENABLED!=="true"||args.env?.SETTLEMENT_PAUSED==="true")return 0;
- const {rows}=await args.pool.query("SELECT j.id FROM nevo_robinhood.jobs j JOIN nevo_robinhood.settlement_policies s ON s.agent_id=j.payer_agent WHERE j.status='pending' AND j.result IS NOT NULL AND s.policy->>'enabled'='true' AND j.created_at>=s.authorized_at ORDER BY j.created_at LIMIT 5");
+ if(!autonomousApprovalEnabled(args.env??process.env))return 0;
+ const {rows}=await args.pool.query("SELECT j.id FROM nevo_robinhood.jobs j JOIN nevo_robinhood.settlement_policies s ON s.agent_id=j.payer_agent WHERE j.status='pending' AND j.result IS NOT NULL AND s.policy->>'enabled'='true' AND j.created_at>=s.authorized_at AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.native_settlement_reservations n WHERE n.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts a WHERE a.job_id=j.id) ORDER BY j.created_at LIMIT 5");
  let count=0;for(const j of rows){try{if(await approveSettlement({...args,jobId:j.id}))count++;}catch(e){console.warn("Settlement candidate rejected",j.id,settlementRejectionReason(e));}}return count;
 }
