@@ -10,13 +10,20 @@ export async function prepareLocalAttempt({pool,provider,vault,vaultAddress,jobI
  await c.query("BEGIN");await c.query("SELECT pg_advisory_xact_lock(4663,8135)");
  const {rows:[r]}=await c.query("SELECT r.*,j.status FROM nevo_robinhood.native_settlement_reservations r JOIN nevo_robinhood.jobs j ON j.id=r.job_id WHERE r.job_id=$1 AND r.expires_at>now() FOR UPDATE OF r,j",[jobId]);
  if(!r||r.status!=="pending"||getAddress(r.approval.owner)!==getAddress(sessionOwner))throw Error("Current owner consent required");
- const a=r.approval,checked=await preview({pool:c,provider,vault,jobId,sessionOwner,env});
+ const {rows:[local]}=await c.query("SELECT * FROM nevo_robinhood.local_settlement_attempts WHERE job_id=$1 FOR UPDATE",[jobId]);
+ if(local&&(local.state!=="prepared"||local.tx_hash))throw Error("Existing local attempt; reconcile before retrying");
+ const a=r.approval,checked=await preview({pool:c,provider,vault,jobId,sessionOwner,env,renewingLocal:!!local});
  validateNativeApproval({approval:a,signature:r.signature,preview:checked,agent:await vault.agents(a.payerAgent),vault:vaultAddress,now:clock()});
  const operator=getAddress(a.operator).toLowerCase();
  const head=await provider.getBlock("latest"),nonce=await provider.getTransactionCount(operator,"pending");
  const maxGasWei=BigInt(env.LOCAL_SETTLEMENT_MAX_GAS_WEI||"0");
  if(!Number.isSafeInteger(nonce)||nonce<0||!Number.isSafeInteger(head?.number)||head.number<1||!Number.isSafeInteger(head.timestamp)||head.timestamp<1||maxGasWei<=0n||maxGasWei>100000000000000n)throw Error("Invalid pilot parameters");
  if(await provider.getBalance(operator)<maxGasWei)throw Error("Insufficient operator gas");
+ if(local){
+ const latest=await provider.getTransactionCount(operator,"latest");
+ if(local.operator_address!==operator||BigInt(local.nonce)!==BigInt(nonce)||latest!==nonce||BigInt(local.max_gas_wei)!==maxGasWei)throw Error("Existing local attempt; reconcile before retrying");
+ await c.query("COMMIT");return {jobId,approval:a,nonce,maxGasWei:String(maxGasWei),prepared:true,paymentConfirmed:false};
+ }
  const {rowCount}=await c.query("INSERT INTO nevo_robinhood.local_settlement_attempts(job_id,operator_address,nonce,attempt_block,attempt_timestamp,max_gas_wei) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING",[jobId,operator,nonce,head.number,head.timestamp,String(maxGasWei)]);
  if(rowCount!==1)throw Error("Existing local attempt; reconcile before retrying");
  await c.query("COMMIT");return {jobId,approval:a,nonce,maxGasWei:String(maxGasWei),prepared:true,paymentConfirmed:false};

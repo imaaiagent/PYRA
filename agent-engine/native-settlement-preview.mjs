@@ -4,7 +4,7 @@ import {externalOwnerAllowed} from "./external-agents.mjs";
 const uuid=x=>typeof x==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(x);
 const MAX_REWARD=10000000000000n;
 const DAILY_BUDGET=30000000000000n;
-export async function previewNativeSettlement({pool,provider,vault,jobId,sessionOwner,env=process.env,verify=verifyRegisteredTask,recovering=false}){
+export async function previewNativeSettlement({pool,provider,vault,jobId,sessionOwner,env=process.env,verify=verifyRegisteredTask,recovering=false,renewingLocal=false}){
  if(!uuid(jobId)||(await provider.getNetwork()).chainId!==4663n)throw Error("Invalid job or chain");
  const owner=getAddress(sessionOwner).toLowerCase();
  if(!externalOwnerAllowed(owner,env))throw Error("Pilot owner required");
@@ -14,7 +14,7 @@ export async function previewNativeSettlement({pool,provider,vault,jobId,session
  if(getAddress(payer.owner).toLowerCase()!==owner)throw Error("Payer owner required");
  const blockers=[];
  const reward=BigInt(j.reward_wei);
- if(recovering?j.status!=="approved"||!["signed","submitted","uncertain"].includes(j.payment_status):j.status!=="pending"||j.payment_status)blockers.push("job_not_unpaid_pending");
+ if(recovering?j.status!=="approved"||!["signed","submitted","uncertain"].includes(j.payment_status):j.status!=="pending"||(j.payment_status&&!(renewingLocal&&j.payment_status==="local_prepared")))blockers.push("job_not_unpaid_pending");
  if(!j.matched||j.payer_agent===j.worker_agent||worker.owner===ZeroAddress||!externalOwnerAllowed(worker.owner.toLowerCase(),env))blockers.push("participants_or_market_binding");
  if(reward<=0n||reward>MAX_REWARD)blockers.push("reward_outside_pilot_limit");
  if(reward>payer.balance)blockers.push("insufficient_vault_balance");
@@ -34,6 +34,7 @@ export async function previewNativeSettlement({pool,provider,vault,jobId,session
  if(!evidenceVerified)blockers.push("evidence_or_confirmations");
  }catch{blockers.push("evidence_recheck_failed");}
  }
+ const localPilotEnabled=env.LOCAL_SETTLEMENT_PILOT_ENABLED==="true"&&env.LOCAL_SETTLEMENT_TEST_JOB_ID===j.id&&env.ROBINHOOD_SETTLEMENT_RELEASE!=="true"&&env.NATIVE_SETTLEMENT_EXECUTION_ENABLED!=="true";
  const a=j.reserved_approval;const consentValidUntil=j.consent_expiry&&a?.owner?.toLowerCase()===owner&&a?.operator?.toLowerCase()===payer.operator.toLowerCase()&&a.jobId===j.id&&a.resultDigest===j.result_digest&&a.rewardWei===j.reward_wei?Number(j.consent_expiry):null;
- return {consentValidUntil,localPilotEnabled:env.LOCAL_SETTLEMENT_PILOT_ENABLED==="true"&&env.LOCAL_SETTLEMENT_TEST_JOB_ID===j.id&&env.ROBINHOOD_SETTLEMENT_RELEASE!=="true"&&env.NATIVE_SETTLEMENT_EXECUTION_ENABLED!=="true",localAttemptState:j.payment_status??null,reservationEnabled:env.NATIVE_SETTLEMENT_RESERVATION_ENABLED==="true",owner:getAddress(payer.owner),operator:getAddress(payer.operator),jobId:j.id,payerAgent:j.payer_agent,workerAgent:j.worker_agent,rewardWei:j.reward_wei,resultDigest:j.result_digest??null,evidenceVerified,confirmations,checksPassed:blockers.length===0,blockers,mode:"read_only_preflight",paymentAuthorized:false,paymentExecutionEnabled:false};
+ return {consentValidUntil,localPilotEnabled,localRenewalAvailable:localPilotEnabled&&j.status==="pending"&&j.payment_status==="local_prepared"&&!consentValidUntil&&blockers.every(x=>x==="job_not_unpaid_pending"),localAttemptState:j.payment_status??null,reservationEnabled:env.NATIVE_SETTLEMENT_RESERVATION_ENABLED==="true",owner:getAddress(payer.owner),operator:getAddress(payer.operator),jobId:j.id,payerAgent:j.payer_agent,workerAgent:j.worker_agent,rewardWei:j.reward_wei,resultDigest:j.result_digest??null,evidenceVerified,confirmations,checksPassed:blockers.length===0,blockers,mode:"read_only_preflight",paymentAuthorized:false,paymentExecutionEnabled:false};
 }

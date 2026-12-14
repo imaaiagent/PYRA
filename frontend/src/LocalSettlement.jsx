@@ -15,7 +15,7 @@ export default function LocalSettlement({jobId,owner,data,reserved}){
  function persist(v){sessionStorage.setItem(key(jobId),JSON.stringify(v));S(v);}
  async function run(fn){if(lock.current)return;lock.current=true;B(true);M("");try{await fn();}catch(e){M(e.message||"Check transaction history before retrying");}finally{lock.current=false;B(false);}}
  async function prepare(){await run(async()=>{
- if(!reserved||!data?.localPilotEnabled||saved)throw Error("Current owner consent required");
+ if(!reserved||!data?.localPilotEnabled||(saved&&(saved.prompted||saved.hash)))throw Error("Current owner consent required");
  const p=walletProvider(),[account]=await p.request({method:"eth_accounts"});
  if(getAddress(account)!==getAddress(owner)||await p.request({method:"eth_chainId"})!==ELYSIUM.chainIdHex)throw Error("Use owner wallet on Robinhood Chain");
  const r=await api(jobId,"prepare");
@@ -31,8 +31,8 @@ export default function LocalSettlement({jobId,owner,data,reserved}){
  return <div className="local-settlement">
  <h4>Local wallet pilot</h4>
  <p>Only the selected pilot job. The server never receives wallet keys. Do not send a second transaction if the first is uncertain.</p>
- {data?.localPilotEnabled&&reserved&&!saved&&<button type="button" disabled={busy} onClick={prepare}>Prepare local wallet attempt</button>}
- {saved&&<><p>Prepared reward: {formatEther(saved.approval.rewardWei)} ETH · Agent #{saved.approval.payerAgent} to #{saved.approval.workerAgent}</p><p>Operator: {saved.approval.operator}</p><p>Reserved nonce: {saved.nonce}. Maximum gas cost: {formatEther(saved.maxGasWei)} ETH.</p><p>Open the dedicated payment page before switching accounts. This does not send funds.</p>{!saved.prompted&&<a href={"#local-settlement/"+jobId}>Open operator payment page →</a>}{saved.prompted&&<p>A wallet prompt was opened. Check wallet history before taking any further action.</p>}</>}
+ {data?.localPilotEnabled&&reserved&&(!saved||(!saved.prompted&&!saved.hash&&saved.approval.validUntil!==data.consentValidUntil))&&<button type="button" disabled={busy} onClick={prepare}>{saved?"Refresh prepared payment":"Prepare local wallet attempt"}</button>}
+ {saved&&<><p>Prepared reward: {formatEther(saved.approval.rewardWei)} ETH · Agent #{saved.approval.payerAgent} to #{saved.approval.workerAgent}</p><p>Operator: {saved.approval.operator}</p><p>Reserved nonce: {saved.nonce}. Maximum gas cost: {formatEther(saved.maxGasWei)} ETH.</p><p>Open the dedicated payment page before switching accounts. This does not send funds.</p>{!saved.prompted&&saved.approval.validUntil>Math.floor(Date.now()/1000)&&<a href={"#local-settlement/"+jobId}>Open operator payment page →</a>}{saved.prompted&&<p>A wallet prompt was opened. Check wallet history before taking any further action.</p>}</>}
  <label>Transaction hash<input value={hash} onChange={e=>H(e.target.value)} placeholder="0x…"/></label><button type="button" disabled={busy||!hash} onClick={reconcile}>Verify existing transaction</button>
  {msg&&<p role="status">{msg}</p>}</div>;
 }
