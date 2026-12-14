@@ -39,6 +39,7 @@ try{
  const readinessVault=new Contract(robinhoodVaultAddress(),["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],provider);
  const checked=await inspectSettlementOperators({operators:configured,vault:readinessVault,provider});
  for(const result of checked.results)console.log("Settlement signer readiness:",result.agentId,result.status);
+ if(process.env.SETTLEMENT_SIGNER_READINESS_ENABLED==="true")for(const m of checked.mismatches)console.log("Settlement signer public addresses:",m.agentId,"configured",m.configuredAddress,"expected",m.expectedAddress);
  if(delegated||native)operators=checked.eligible;
  }catch{console.error("Pilot signer configuration or readiness rejected; read-only recovery");}
  }

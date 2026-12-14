@@ -26,9 +26,9 @@ export function loadSettlementOperatorsFromEnv(env,provider){
 }
 
 // Check dedicated operator binding and gas balance without signing or broadcasting.
-// Return only eligible agent IDs and fixed diagnostic codes; never return key material.
+// Report fixed diagnostic codes and, for mismatches, only normalized public addresses. Never report key material.
 export async function inspectSettlementOperators({operators,vault,provider}){
- const eligible=new Map(),results=[],counts=new Map();
+ const eligible=new Map(),results=[],mismatches=[],counts=new Map();
  for(const signer of operators.values()){const address=getAddress(await signer.getAddress());counts.set(address,(counts.get(address)||0)+1);}
  for(const [agentId,signer] of operators){
   let status="unavailable";
@@ -38,11 +38,11 @@ export async function inspectSettlementOperators({operators,vault,provider}){
    if(counts.get(address)!==1)status="shared_operator";
    else if(owner===ZeroAddress||operator===ZeroAddress)status="agent_unconfigured";
    else if(address===owner)status="owner_wallet_disallowed";
-   else if(address!==operator)status="operator_mismatch";
+   else if(address!==operator){status="operator_mismatch";mismatches.push({agentId,configuredAddress:address,expectedAddress:operator});}
    else if(await provider.getBalance(address)<=0n)status="no_operator_gas";
    else {status="ready";eligible.set(agentId,signer);}
   }catch{status="unavailable";}
   results.push({agentId,status});
  }
- return {eligible,results};
+ return {eligible,results,mismatches};
 }
