@@ -272,3 +272,13 @@ CREATE TABLE IF NOT EXISTS nevo_engine.native_job_evidence (
  evidence jsonb NOT NULL CHECK(evidence->>'state'='evidence_verified' AND evidence->>'resultDigest'=result_digest AND evidence->>'taskType'=task_type AND evidence->>'paymentAuthorized'='false'),
  checked_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- Unpaid internal assignments are deliberately outside the settlement tables.
+CREATE TABLE IF NOT EXISTS nevo_engine.assignment_trials (
+ id uuid PRIMARY KEY, agent_id numeric(78,0) NOT NULL CHECK(agent_id>0), worker_id numeric(78,0) NOT NULL CHECK(worker_id>0 AND worker_id<>agent_id),
+ owner text NOT NULL CHECK(owner ~ '^0x[0-9a-f]{40}$'), task jsonb NOT NULL CHECK(task->>'type'='chain_snapshot'),
+ state text NOT NULL DEFAULT 'queued' CHECK(state IN ('queued','running','verified','failed')),
+ result jsonb, evidence jsonb, created_at timestamptz NOT NULL DEFAULT now(), expires_at timestamptz NOT NULL, finished_at timestamptz,
+ CHECK((state='verified')=(result IS NOT NULL AND evidence IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS assignment_trials_queue_idx ON nevo_engine.assignment_trials(created_at,id) WHERE state='queued';

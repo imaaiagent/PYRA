@@ -1,3 +1,4 @@
+import {runAssignmentOnce} from "./assignment-trial.mjs";
 import {initializeRobinhoodSchema} from "./robinhood-schema.mjs";
 import {robinhoodVaultAddress,robinhoodRpcUrl} from "./robinhood-runtime.mjs";
 import {assertFinalPilotParticipants} from "./final-capability-pilots.mjs";
@@ -69,6 +70,7 @@ try{
    try{await recoverStaleInference(pool);}catch(e){console.error("Inference recovery failed",e.code||e.name);}
   }
   for(const type of nativeQueueTypes(process.env)){try{await runOne(type);}catch(e){console.error("Job processing failed",type,e.code||e.name);}}
+  try{await runAssignmentOnce({pool,provider:rpc,vault});}catch(e){console.error("Assignment failed",e.code||e.name);}
   try{await runSelfResearchOnce({pool,provider:rpc,vault});}catch(e){console.error("Self research failed",e.code||e.name);}
   if(advisoryEnabled&&Math.floor(Date.now()/300000)!==lastSlot){
    lastSlot=Math.floor(Date.now()/300000);

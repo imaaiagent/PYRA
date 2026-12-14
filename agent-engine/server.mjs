@@ -1,3 +1,4 @@
+import {listAssignments,enqueueAssignment} from "./assignment-trial.mjs";
 import {initializeRobinhoodSchema} from "./robinhood-schema.mjs";
 import {robinhoodVaultAddress,robinhoodRpcUrl} from "./robinhood-runtime.mjs";
 import {researchPaymentEnabled} from "./research-settlement-pilot.mjs";
@@ -120,6 +121,18 @@ http.createServer(async(req,res)=>{
    const input=JSON.parse(body);if(input?.agentId!==researchRoute[1])return send(400,{error:"Agent mismatch"});
    return send(201,await enqueueSelfResearch(pool,rpc,vault,owner,input));
   }catch{return send(400,{error:"Research unavailable or rejected. Verify capability, ownership and pilot access."});}
+ }
+ const assignmentRoute=/^\/my-agents\/([1-9][0-9]{0,77})\/assignments$/.exec(req.url);
+ if(assignmentRoute&&["GET","POST"].includes(req.method)){
+  if(!authorized(req.headers.authorization))return send(401,{error:"Unauthorized"});
+  if(!pool)return send(503,{error:"Database unavailable"});
+  const owner=req.headers["x-nevo-owner"];if(typeof owner!=="string"||!/^0x[0-9a-f]{40}$/.test(owner))return send(401,{error:"Owner required"});
+  try{
+   if(req.method==="GET")return send(200,await listAssignments(pool,rpc,vault,owner,assignmentRoute[1]));
+   let body="";for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096)return send(413,{error:"Too large"});}
+   const input=JSON.parse(body);if(input?.agentId!==assignmentRoute[1])return send(400,{error:"Agent mismatch"});
+   return send(201,await enqueueAssignment(pool,rpc,vault,owner,input));
+  }catch{return send(400,{error:"Assignment unavailable or rejected. Verify capability, ownership and pilot access."});}
  }
  const enrollmentRoute=/^\/my-agents\/([1-9][0-9]{0,77})\/capabilities$/.exec(req.url);
  if(enrollmentRoute&&["GET","POST"].includes(req.method)){
