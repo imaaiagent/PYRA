@@ -25,7 +25,7 @@ jobs:
         working-directory: agent-engine
         env:
           ROBINHOOD_VAULT_ADDRESS: "0x1111111111111111111111111111111111111111"
-      - run: node --test research-payment-recovery.test.mjs research-settlement-pilot.test.mjs recovery.test.mjs payment-store.test.mjs job-api.test.mjs settlement-policy.test.mjs settlement-evidence.test.mjs settlement-approval.test.mjs wallet-report-pilot.test.mjs
+      - run: node --test research-payment-recovery.test.mjs research-settlement-pilot.test.mjs recovery.test.mjs payment-store.test.mjs job-api.test.mjs settlement-policy.test.mjs settlement-evidence.test.mjs native-settlement-preview.test.mjs settlement-approval.test.mjs wallet-report-pilot.test.mjs
         working-directory: agent-engine
         env:
           ROBINHOOD_VAULT_ADDRESS: "0x1111111111111111111111111111111111111111"
