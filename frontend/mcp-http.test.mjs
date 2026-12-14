@@ -48,7 +48,7 @@ test("public preview only forwards explicitly permitted read requests and blocks
  const seen=[];
  const upstream=http.createServer((req,res)=>{seen.push({path:req.url,method:req.method,credential:req.headers.authorization});res.writeHead(200,{"Content-Type":"application/json"});res.end("{}");});
  await new Promise(resolve=>upstream.listen(0,"127.0.0.1",resolve));t.after(()=>{upstream.closeAllConnections();upstream.close();});
- const child=spawn(process.execPath,[fileURLToPath(new URL("./serve.mjs",import.meta.url))],{env:{...process.env,PORT:"0",ENGINE_INTERNAL_URL:"http://127.0.0.1:"+upstream.address().port,ENGINE_API_TOKEN:"internal-test-token",NEVOCOPS_PUBLIC_PREVIEW:"true",EXTERNAL_MCP_ENABLED:"true"},stdio:["ignore","pipe","pipe"]});
+ const child=spawn(process.execPath,[fileURLToPath(new URL("./serve.mjs",import.meta.url))],{env:{...process.env,PORT:"0",ENGINE_INTERNAL_URL:"http://127.0.0.1:"+upstream.address().port,ENGINE_API_TOKEN:"internal-test-token",NEVOCOPS_PUBLIC_PREVIEW:"true",MARKET_PILOT_ENABLED:"false",EXTERNAL_MCP_ENABLED:"true"},stdio:["ignore","pipe","pipe"]});
  t.after(async()=>{if(child.exitCode===null&&child.signalCode===null){const done=once(child,"exit");child.kill();await done;}});
  const port=await new Promise((resolve,reject)=>{let output="";const timer=setTimeout(()=>reject(Error("Server startup timed out")),5000);child.once("error",e=>{clearTimeout(timer);reject(e);});child.once("exit",()=>{clearTimeout(timer);reject(Error("Server exited"));});child.stdout.on("data",chunk=>{output+=chunk;const m=/VERION frontend listening (\d+)/.exec(output);if(m){clearTimeout(timer);resolve(m[1]);}});});
  const call=(path,method="GET")=>fetch("http://127.0.0.1:"+port+path,{method,signal:AbortSignal.timeout(5000),...(method==="POST"?{headers:{"Content-Type":"application/json"},body:"{}"}:{})});
@@ -56,6 +56,7 @@ test("public preview only forwards explicitly permitted read requests and blocks
  for(const path of ["/mcp","/api/settlement/configure","/api/external/autonomy/quotas","/api/market/list","/api/open-listings","/api/economy","/api/live-jobs/83d1c367-0334-4110-927c-67c1a5df6551/approve"])assert.equal((await call(path,"POST")).status,403);
  for(const path of ["/api/runtime","/api/external/context","/api/live-jobs/83d1c367-0334-4110-927c-67c1a5df6551"])assert.equal((await call(path)).status,403);
  assert.equal((await call("/api/runtime/configure","POST")).status,401);
+ assert.deepEqual(await(await call("/api/market/pilot")).json(),{enabled:false});
  assert.equal(seen.length,0);
  for(const path of ["/api/economy","/api/job-history","/api/agents","/api/open-listings","/api/job-capabilities"])assert.equal((await call(path)).status,200);
  assert.deepEqual(seen.map(x=>x.path),["/economy","/job-history","/agents","/open-listings","/job-capabilities"]);assert.ok(seen.every(x=>x.method==="GET"&&x.credential==="Bearer internal-test-token"));
@@ -82,3 +83,23 @@ test("wallet login is signed, one-use, owner-scoped and revoked on logout",{time
  assert.equal((await call("/api/my-agents",{cookie:cb})).status,200);
  assert.equal((await call("/api/auth/challenge",{body:{address:a.address},headers:{Origin:"https://untrusted.example"}})).status,403);
 });
+
+test("enabled marketplace pilot rejects unauthenticated writes and preserves payment restrictions",{timeout:20000},async t=>{
+ const seen=[];
+ const upstream=http.createServer((req,res)=>{seen.push({path:req.url,method:req.method,credential:req.headers.authorization});res.writeHead(200,{"Content-Type":"application/json"});res.end("{}");});
+ await new Promise(resolve=>upstream.listen(0,"127.0.0.1",resolve));t.after(()=>{upstream.closeAllConnections();upstream.close();});
+ const child=spawn(process.execPath,[fileURLToPath(new URL("./serve.mjs",import.meta.url))],{env:{...process.env,PORT:"0",ENGINE_INTERNAL_URL:"http://127.0.0.1:"+upstream.address().port,ENGINE_API_TOKEN:"internal-test-token",NEVOCOPS_PUBLIC_PREVIEW:"true",MARKET_PILOT_ENABLED:"true",EXTERNAL_MCP_ENABLED:"true"},stdio:["ignore","pipe","pipe"]});
+ t.after(async()=>{if(child.exitCode===null&&child.signalCode===null){const done=once(child,"exit");child.kill();await done;}});
+ const port=await new Promise((resolve,reject)=>{let output="";const timer=setTimeout(()=>reject(Error("Server startup timed out")),5000);child.once("error",e=>{clearTimeout(timer);reject(e);});child.once("exit",()=>{clearTimeout(timer);reject(Error("Server exited"));});child.stdout.on("data",chunk=>{output+=chunk;const m=/VERION frontend listening (\d+)/.exec(output);if(m){clearTimeout(timer);resolve(m[1]);}});});
+ const call=(path,method="GET")=>fetch("http://127.0.0.1:"+port+path,{method,signal:AbortSignal.timeout(5000),...(method==="POST"?{headers:{"Content-Type":"application/json"},body:"{}"}:{})});
+ assert.deepEqual(await(await call("/api/access-mode")).json(),{mode:"public_preview"});
+ for(const path of ["/mcp","/api/settlement/configure","/api/external/autonomy/quotas","/api/open-listings","/api/economy","/api/live-jobs/83d1c367-0334-4110-927c-67c1a5df6551/approve"])assert.equal((await call(path,"POST")).status,403);
+ for(const path of ["/api/runtime","/api/external/context","/api/live-jobs/83d1c367-0334-4110-927c-67c1a5df6551"])assert.equal((await call(path)).status,403);
+ assert.equal((await call("/api/runtime/configure","POST")).status,401);
+ for(const action of ["list","bid","match","rank"])assert.equal((await call("/api/market/"+action,"POST")).status,401);
+ assert.deepEqual(await(await call("/api/market/pilot")).json(),{enabled:false});
+ assert.equal(seen.length,0);
+ for(const path of ["/api/economy","/api/job-history","/api/agents","/api/open-listings","/api/job-capabilities"])assert.equal((await call(path)).status,200);
+ assert.deepEqual(seen.map(x=>x.path),["/economy","/job-history","/agents","/open-listings","/job-capabilities"]);assert.ok(seen.every(x=>x.method==="GET"&&x.credential==="Bearer internal-test-token"));
+});
+
