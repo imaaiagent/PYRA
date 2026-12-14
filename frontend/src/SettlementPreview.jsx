@@ -1,6 +1,7 @@
 import "./settlement-panel.css";
 import LocalSettlement from "./LocalSettlement.jsx";
-import React,{useState} from "react";
+import React,{useState,useEffect} from "react";
+import {existingPaymentHash} from "./local-reconciliation.js";
 import {formatEther,BrowserProvider,getAddress} from "ethers";
 import {walletProvider,useWalletSession} from "./WalletSession.jsx";
 import {ELYSIUM} from "./elysium-mainnet.js";
@@ -18,6 +19,7 @@ export default function SettlementPreview({jobId}){
   try{const saved=JSON.parse(sessionStorage.getItem("verion.localSettlement."+jobId)||"null");return Boolean(saved?.prompted||saved?.hash);}catch{return true;}
  }
  async function check(){if(busy)return;B(true);D(null);E("");R(false);setRecoveryApproved(false);setPaymentResult(null);try{const r=await fetch("/api/settlement-preview/"+encodeURIComponent(jobId),{cache:"no-store",signal:AbortSignal.timeout(15000)}),j=await r.json();if(!r.ok||j.jobId!==jobId||j.mode!=="read_only_preflight"||j.paymentAuthorized!==false||j.paymentExecutionEnabled!==false||!Array.isArray(j.blockers))throw Error("Settlement checks unavailable");D(j);R(Number.isSafeInteger(j.consentValidUntil)&&j.consentValidUntil>Math.floor(Date.now()/1000));}catch(e){E(e.message);}finally{B(false);}}
+ useEffect(()=>{if(existingPaymentHash(recoveryRecord(),jobId,address)){const timer=setTimeout(()=>check(),0);return()=>clearTimeout(timer);}},[jobId,address]);
  async function authorize(recover=false){
  if(busy||reserved||(recover?!canRecover():recoveryLocked())||!(data?.checksPassed||data?.localRenewalAvailable)||!data.reservationEnabled)return;
  const recoveryHash=recover?recoveryRecord().hash:null;
