@@ -243,6 +243,12 @@ CREATE TABLE IF NOT EXISTS nevo_engine.settlement_reservations (
  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS settlement_reservations_payer_day_idx ON nevo_engine.settlement_reservations(payer_agent,usage_day);
+CREATE TABLE IF NOT EXISTS nevo_engine.native_market_policies (
+ agent_id numeric(78,0) NOT NULL, role text NOT NULL CHECK(role IN ('bid','match')), owner text NOT NULL, enabled boolean NOT NULL, limit_wei numeric(78,0) NOT NULL CHECK(limit_wei>0), max_actions integer NOT NULL CHECK(max_actions BETWEEN 1 AND 5), valid_until timestamptz NOT NULL, signature_expiry bigint NOT NULL, PRIMARY KEY(agent_id,role)
+);
+CREATE TABLE IF NOT EXISTS nevo_engine.native_market_actions (
+ agent_id numeric(78,0) NOT NULL, role text NOT NULL CHECK(role IN ('bid','match')), listing_id uuid NOT NULL, created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(agent_id,role,listing_id)
+);
 COMMIT;
 
 CREATE TABLE IF NOT EXISTS nevo_engine.agent_capability_preferences (
