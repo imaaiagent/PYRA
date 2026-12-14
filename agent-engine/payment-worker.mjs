@@ -5,7 +5,7 @@ import {assertMigrationPaymentsDisabled} from "./robinhood-runtime.mjs";
 import {robinhoodVaultAddress,robinhoodRpcUrl} from "./robinhood-runtime.mjs";
 import {RESEARCH_PAYMENT_TYPES,researchPaymentEnabled} from "./research-settlement-pilot.mjs";
 import {walletReportPaymentEnabled} from "./wallet-report-pilot.mjs";
-import {loadSettlementOperatorsFromEnv} from "./settlement-operators.mjs";
+import {loadSettlementOperatorsFromEnv,inspectSettlementOperators} from "./settlement-operators.mjs";
 import pg from "pg";
 import { JsonRpcProvider, Wallet } from "ethers";
 import { stagePayment, recoverPayment } from "./payment-store.mjs";
@@ -33,9 +33,14 @@ try{
  const signer=enabled?new Wallet(process.env.OPERATOR_PRIVATE_KEY,provider):null;
  if(enabled&&signer.address.toLowerCase()!=="0x614d46db9e4799d93e22a6c8b4b199294ed8b936")throw Error("Wrong test operator");
  let operators=new Map();
- if(delegated||native){
- try{operators=loadSettlementOperatorsFromEnv(process.env,provider);}
- catch(e){console.error("Pilot signer configuration rejected; read-only recovery:",e.message); }
+ if(delegated||native||process.env.SETTLEMENT_SIGNER_READINESS_ENABLED==="true"){
+ try{
+ const configured=loadSettlementOperatorsFromEnv(process.env,provider);
+ const readinessVault=new Contract(robinhoodVaultAddress(),["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],provider);
+ const checked=await inspectSettlementOperators({operators:configured,vault:readinessVault,provider});
+ for(const result of checked.results)console.log("Settlement signer readiness:",result.agentId,result.status);
+ if(delegated||native)operators=checked.eligible;
+ }catch{console.error("Pilot signer configuration or readiness rejected; read-only recovery");}
  }
  console.log(delegated&&operators.size>0?"Pilot settlement execution enabled":native&&operators.size>0?"Native pilot settlement execution enabled":enabled?"Test payment execution enabled":"Read-only payment monitoring");
  while(!stop){

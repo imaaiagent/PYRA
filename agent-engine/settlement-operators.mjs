@@ -1,4 +1,4 @@
-import {Wallet} from "ethers";
+import {Wallet,getAddress,ZeroAddress} from "ethers";
 // Never log inputs or errors originating from JSON parsing or wallet construction.
 function operatorFrom(id,value,provider){
  if(typeof id!=="string"||!/^[1-9][0-9]{0,77}$/.test(id)||BigInt(id)>=2n**256n)throw Error("SETTLEMENT_AGENT_ID_INVALID");
@@ -23,4 +23,26 @@ export function loadSettlementOperatorsFromEnv(env,provider){
  return new Map([[id,operatorFrom(id,key,provider)]]);
  }
  return loadSettlementOperators(env.SETTLEMENT_OPERATOR_KEYS_JSON,provider);
+}
+
+// Check dedicated operator binding and gas balance without signing or broadcasting.
+// Return only eligible agent IDs and fixed diagnostic codes; never return key material.
+export async function inspectSettlementOperators({operators,vault,provider}){
+ const eligible=new Map(),results=[],counts=new Map();
+ for(const signer of operators.values()){const address=getAddress(await signer.getAddress());counts.set(address,(counts.get(address)||0)+1);}
+ for(const [agentId,signer] of operators){
+  let status="unavailable";
+  try{
+   const address=getAddress(await signer.getAddress()),agent=await vault.agents(agentId);
+   const owner=getAddress(agent.owner),operator=getAddress(agent.operator);
+   if(counts.get(address)!==1)status="shared_operator";
+   else if(owner===ZeroAddress||operator===ZeroAddress)status="agent_unconfigured";
+   else if(address===owner)status="owner_wallet_disallowed";
+   else if(address!==operator)status="operator_mismatch";
+   else if(await provider.getBalance(address)<=0n)status="no_operator_gas";
+   else {status="ready";eligible.set(agentId,signer);}
+  }catch{status="unavailable";}
+  results.push({agentId,status});
+ }
+ return {eligible,results};
 }
