@@ -34,5 +34,5 @@ export async function previewNativeSettlement({pool,provider,vault,jobId,session
  if(!evidenceVerified)blockers.push("evidence_or_confirmations");
  }catch{blockers.push("evidence_recheck_failed");}
  }
- return {reservationEnabled:env.NATIVE_SETTLEMENT_RESERVATION_ENABLED==="true",owner:getAddress(payer.owner),operator:getAddress(payer.operator),jobId:j.id,payerAgent:j.payer_agent,workerAgent:j.worker_agent,rewardWei:j.reward_wei,resultDigest:j.result_digest??null,evidenceVerified,confirmations,checksPassed:blockers.length===0,blockers,mode:"read_only_preflight",paymentAuthorized:false,paymentExecutionEnabled:false};
+ return {localPilotEnabled:env.LOCAL_SETTLEMENT_PILOT_ENABLED==="true"&&env.LOCAL_SETTLEMENT_TEST_JOB_ID===j.id&&env.ROBINHOOD_SETTLEMENT_RELEASE!=="true"&&env.NATIVE_SETTLEMENT_EXECUTION_ENABLED!=="true",localAttemptState:j.payment_status??null,reservationEnabled:env.NATIVE_SETTLEMENT_RESERVATION_ENABLED==="true",owner:getAddress(payer.owner),operator:getAddress(payer.operator),jobId:j.id,payerAgent:j.payer_agent,workerAgent:j.worker_agent,rewardWei:j.reward_wei,resultDigest:j.result_digest??null,evidenceVerified,confirmations,checksPassed:blockers.length===0,blockers,mode:"read_only_preflight",paymentAuthorized:false,paymentExecutionEnabled:false};
 }

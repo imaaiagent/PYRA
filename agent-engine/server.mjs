@@ -1,3 +1,4 @@
+import {prepareLocalAttempt,reconcileLocalAttempt} from "./local-settlement-attempt.mjs";
 import {reserveNativeApproval} from "./native-settlement-reservation.mjs";
 import {previewNativeSettlement} from "./native-settlement-preview.mjs";
 import {configureNativeMarket,readNativeMarket} from "./native-market-automation.mjs";
@@ -124,6 +125,20 @@ http.createServer(async(req,res)=>{
    const input=JSON.parse(body);if(input?.agentId!==researchRoute[1])return send(400,{error:"Agent mismatch"});
    return send(201,await enqueueSelfResearch(pool,rpc,vault,owner,input));
   }catch{return send(400,{error:"Research unavailable or rejected. Verify capability, ownership and pilot access."});}
+ }
+ const localRoute=/^\/local-settlement\/([0-9a-f-]{36})\/(prepare|reconcile)$/.exec(req.url);
+ if(localRoute&&req.method==="POST"){
+ if(!authorized(req.headers.authorization))return send(401,{error:"Unauthorized"});
+ if(!pool)return send(503,{error:"Database unavailable"});
+ const owner=req.headers["x-nevo-owner"];if(typeof owner!=="string"||!/^0x[0-9a-f]{40}$/.test(owner))return send(401,{error:"Owner required"});
+ if(!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||""))return send(415,{error:"JSON required"});
+ try{
+ let body="";for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096)return send(413,{error:"Too large"});}
+ const input=JSON.parse(body);
+ const args={pool,provider:rpc,vault,vaultAddress:robinhoodVaultAddress(),jobId:localRoute[1],sessionOwner:owner};
+ const result=localRoute[2]==="prepare"?await prepareLocalAttempt(args):await reconcileLocalAttempt({...args,hash:input.hash});
+ return send(200,result);
+ }catch{return send(400,{error:"Local settlement unavailable or rejected. Verify consent, gas, job and transaction status before retrying."});}
  }
  const nativeReservationRoute=/^\/settlement-reservation\/([0-9a-f-]{36})$/.exec(req.url);
  if(nativeReservationRoute&&req.method==="POST"){

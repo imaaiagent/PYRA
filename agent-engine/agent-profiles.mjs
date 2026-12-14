@@ -4,13 +4,13 @@ import {JOB_EVIDENCE_COLUMNS,JOB_EVIDENCE_JOINS} from "./job-evidence.mjs";
 export const rankingSql=`
 WITH job_facts AS (
  SELECT j.worker_agent AS agent_id,j.task->>'type' AS task_type,j.reward_wei,j.created_at,
- (j.status='completed' AND p.status='confirmed') IS TRUE AS settled,
+ (j.status='completed' AND p.job_id IS NOT NULL) IS TRUE AS settled,
  (j.status<>'cancelled' AND j.task->>'type' IN ('chain_snapshot','wallet_balance_report','token_supply_report')
  AND CASE WHEN ep.job_id IS NOT NULL THEN ep.worker_agent=j.worker_agent ELSE true END
  AND CASE WHEN ep.job_id IS NOT NULL THEN j.task->>'type'='chain_snapshot' ELSE true END
  AND evidence_status='verified') IS TRUE AS verified
  FROM nevo_robinhood.jobs j
- LEFT JOIN nevo_robinhood.payment_intents p ON p.job_id=j.id
+ LEFT JOIN nevo_robinhood.confirmed_job_payments p ON p.job_id=j.id
  ${JOB_EVIDENCE_JOINS}
  CROSS JOIN LATERAL (SELECT ${JOB_EVIDENCE_COLUMNS}) e
  WHERE ($1::numeric IS NULL OR j.worker_agent >= $1) AND ($2::numeric IS NULL OR j.worker_agent <= $2)
