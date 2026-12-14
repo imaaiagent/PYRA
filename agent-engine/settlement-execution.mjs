@@ -4,7 +4,8 @@ import {getAddress,verifyMessage,Contract,ZeroAddress} from "ethers";
 import {settlementPolicyMessage,validateSettlementCandidate} from "./settlement-policy.mjs";
 import {verifyExternalSnapshot} from "./external-job-verification.mjs";
 import {externalOwnerAllowed} from "./external-agents.mjs";
-export const settlementExecutionEnabled=e=>e.SETTLEMENT_EXECUTION_ENABLED==="true"&&e.SETTLEMENT_POLICY_ENABLED==="true"&&e.EXTERNAL_AGENT_ACCESS_MODE==="pilot"&&e.SETTLEMENT_PAUSED!=="true";
+// One fail-closed gate shared by approval, signing and delegated broadcast. Existing receipts remain observable when disabled.
+export const settlementExecutionEnabled=(e={})=>e.ROBINHOOD_SETTLEMENT_RELEASE==="true"&&e.SETTLEMENT_EXECUTION_ENABLED==="true"&&e.SETTLEMENT_POLICY_ENABLED==="true"&&e.EXTERNAL_AGENT_ACCESS_MODE==="pilot"&&e.SETTLEMENT_PAUSED==="false"&&e.NATIVE_SETTLEMENT_EXECUTION_ENABLED!=="true"&&e.LOCAL_SETTLEMENT_PILOT_ENABLED!=="true";
 export function signedGasCost(tx){
  const price=tx.maxFeePerGas??tx.gasPrice;
  if(typeof price!=="bigint"||price<=0n||typeof tx.gasLimit!=="bigint"||tx.gasLimit<=0n)throw Error("Invalid signed gas cost");

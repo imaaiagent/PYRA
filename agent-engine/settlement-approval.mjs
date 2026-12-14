@@ -2,6 +2,7 @@ import {robinhoodVaultAddress,robinhoodRpcUrl} from "./robinhood-runtime.mjs";
 import {assertExternalResultBinding} from "./settlement-evidence.mjs";
 import {getAddress,Contract,ZeroAddress} from "ethers";
 import {validateSettlementCandidate} from "./settlement-policy.mjs";
+import {settlementExecutionEnabled} from "./settlement-execution.mjs";
 import {verifyExternalSnapshot} from "./external-job-verification.mjs";
 import {externalOwnerAllowed} from "./external-agents.mjs";
 // Emit only fixed categories. Raw RPC errors can contain sensitive payloads.
@@ -31,7 +32,7 @@ export function settlementRejectionReason(error){
 }
 // Auto-approval alone must not reserve jobs when payment execution is not released.
 export function autonomousApprovalEnabled(env={}){
- return env.ROBINHOOD_SETTLEMENT_RELEASE==="true"&&env.SETTLEMENT_AUTO_APPROVAL_ENABLED==="true"&&env.SETTLEMENT_EXECUTION_ENABLED==="true"&&env.SETTLEMENT_POLICY_ENABLED==="true"&&env.SETTLEMENT_PAUSED==="false"&&env.EXTERNAL_AGENT_ACCESS_MODE==="pilot"&&env.NATIVE_SETTLEMENT_EXECUTION_ENABLED!=="true"&&env.LOCAL_SETTLEMENT_PILOT_ENABLED!=="true";
+ return settlementExecutionEnabled(env)&&env.SETTLEMENT_AUTO_APPROVAL_ENABLED==="true";
 }
 // Reserve and approve only in preview-independent, explicitly enabled pilot mode.
 // Payment worker must separately revalidate consent and reservation before signing or broadcasting.

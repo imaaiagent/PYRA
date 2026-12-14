@@ -37,7 +37,7 @@ try{
  try{operators=loadSettlementOperatorsFromEnv(process.env,provider);}
  catch(e){console.error("Pilot signer configuration rejected; read-only recovery:",e.message); }
  }
- console.log(delegated&&operators.size>0?"Pilot settlement execution enabled":enabled?"Test payment execution enabled":"Read-only payment monitoring");
+ console.log(delegated&&operators.size>0?"Pilot settlement execution enabled":native&&operators.size>0?"Native pilot settlement execution enabled":enabled?"Test payment execution enabled":"Read-only payment monitoring");
  while(!stop){
  try{
  const vaultAddress=robinhoodVaultAddress();
