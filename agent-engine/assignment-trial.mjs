@@ -2,7 +2,7 @@ import {robinhoodVaultAddress,robinhoodRpcUrl} from "./robinhood-runtime.mjs";
 import {getAddress,verifyMessage,ZeroAddress} from "ethers";
 import {normalizeCapabilityTask,executeRegisteredTask,verifyRegisteredTask} from "./capability-registry.mjs";
 import {externalOwnerAllowed} from "./external-agents.mjs";
-export const ASSIGNMENT_TYPES=Object.freeze(["chain_snapshot","token_supply_report","contract_security_report","wallet_balance_report","abi_codec_development","token_holder_sample_report","v4_token_launch_report"]);
+export const ASSIGNMENT_TYPES=Object.freeze(["chain_snapshot","token_supply_report","contract_security_report","wallet_balance_report","abi_codec_development","token_holder_sample_report","v4_token_launch_report","v4_pool_report","v4_swap_volume_report","market_intelligence_report","v4_pool_forecast_report","v4_trading_analysis_report"]);
 const VAULT=robinhoodVaultAddress();
 const idOk=x=>typeof x==="string"&&/^[1-9][0-9]{0,77}$/.test(x)&&BigInt(x)<2n**256n;
 const uuid=x=>typeof x==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(x);
@@ -43,8 +43,8 @@ export async function enqueueAssignment(pool,p,vault,sessionOwner,input,env=proc
  if(getAddress(verifyMessage(assignmentMessage(b),input.signature)).toLowerCase()!==owner)throw Error("Session owner signature required");
  await ownerCheck(p,vault,b.agentId,owner);
  await ownerCheck(p,vault,b.workerId,owner);
- if(!["chain_snapshot","abi_codec_development"].includes(b.task.type)){const head=await p.getBlockNumber(),anchor=b.task.blockNumber??b.task.toBlock;if(!Number.isSafeInteger(head)||!Number.isSafeInteger(anchor)||head-anchor+1<12||head-anchor>5000)throw Error("Recent confirmed block required");}
- if(b.task.type==="token_holder_sample_report"&&b.task.addresses.length>8)throw Error("Sample limit exceeded");
+ if(!["chain_snapshot","abi_codec_development"].includes(b.task.type)){const head=await p.getBlockNumber(),anchor=b.task.blockNumber??b.task.toBlock??b.task.pool?.blockNumber;if(!Number.isSafeInteger(head)||!Number.isSafeInteger(anchor)||head-anchor+1<12||head-anchor>5000)throw Error("Recent confirmed block required");}
+ if((b.task.type==="token_holder_sample_report"&&b.task.addresses.length>8)||(b.task.type==="market_intelligence_report"&&b.task.holderAddresses.length>8))throw Error("Sample limit exceeded");
  return tx(pool,async c=>{
   await c.query("SELECT pg_advisory_xact_lock(4663, 8133)");
   await preferenceCheck(c,b.workerId,owner,b.task.type);
