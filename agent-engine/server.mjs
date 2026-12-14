@@ -1,4 +1,5 @@
 import {prepareLocalAttempt,reconcileLocalAttempt} from "./local-settlement-attempt.mjs";
+import {localSettlementError} from "./local-settlement-diagnostics.mjs";
 import {reserveNativeApproval} from "./native-settlement-reservation.mjs";
 import {previewNativeSettlement} from "./native-settlement-preview.mjs";
 import {configureNativeMarket,readNativeMarket} from "./native-market-automation.mjs";
@@ -138,7 +139,7 @@ http.createServer(async(req,res)=>{
  const args={pool,provider:rpc,vault,vaultAddress:robinhoodVaultAddress(),jobId:localRoute[1],sessionOwner:owner};
  const result=localRoute[2]==="prepare"?await prepareLocalAttempt(args):await reconcileLocalAttempt({...args,hash:input.hash});
  return send(200,result);
- }catch(e){const safe=new Set(["Insufficient operator gas","Current owner consent required","Existing local attempt; reconcile before retrying","Local pilot disabled or job not selected","Invalid pilot parameters"]);return send(400,{error:safe.has(e.message)?e.message:"Local settlement unavailable or rejected. Verify consent, gas, job and transaction status before retrying."});}
+ }catch(e){const message=localSettlementError(e);console.warn("Local settlement "+localRoute[2]+": "+message);return send(400,{error:message});}
  }
  const nativeReservationRoute=/^\/settlement-reservation\/([0-9a-f-]{36})$/.exec(req.url);
  if(nativeReservationRoute&&req.method==="POST"){
