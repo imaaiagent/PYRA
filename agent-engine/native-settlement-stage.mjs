@@ -10,6 +10,12 @@ export function assertNativeSignedTransaction({raw,hash,nonce,approval,maxGasWei
  if(typeof price!=="bigint"||price<=0n||tx.gasLimit<=0n||price*tx.gasLimit>maxGasWei||price*tx.gasLimit>balance)throw Error("Native gas budget exceeded");
  return tx;
 }
+// Both local and server paths share the global settlement transaction lock.
+// An unresolved local reservation blocks automatic use of that operator, even for another job.
+export async function assertNoUnresolvedLocalOperator(client,operator){
+ const {rows:[local]}=await client.query("SELECT job_id FROM nevo_robinhood.local_settlement_attempts WHERE operator_address=$1 AND state IN ('prepared','submitted') LIMIT 1",[getAddress(operator).toLowerCase()]);
+ if(local)throw Error("Operator has unresolved local settlement");
+}
 // Atomic staging only. No broadcast here. Recovery must independently validate before sending.
 export async function stageNativePayment({pool,provider,vault,vaultAddress,signer,jobId,env=process.env,preview=previewNativeSettlement,prepare=preparePayment,clock=()=>Math.floor(Date.now()/1000)}){
  if(!nativeExecutionEnabled(env))throw Error("Native execution disabled");
@@ -22,12 +28,13 @@ export async function stageNativePayment({pool,provider,vault,vaultAddress,signe
  if(!j||j.status!=="pending")throw Error("Pending native job required");
  const {rows:[local]}=await c.query("SELECT job_id FROM nevo_robinhood.local_settlement_attempts WHERE job_id=$1",[jobId]);
  if(local)throw Error("Local settlement attempt exists; automatic staging blocked");
+ await assertNoUnresolvedLocalOperator(c,operator);
  const {rows:[r]}=await c.query("SELECT * FROM nevo_robinhood.native_settlement_reservations WHERE job_id=$1 AND expires_at>now() AND usage_day=(now() AT TIME ZONE 'UTC')::date FOR UPDATE",[jobId]);
  if(!r||r.approval.jobId!==jobId||String(r.payer_agent)!==j.payer_agent||r.approval.payerAgent!==j.payer_agent||String(r.reward_wei)!==r.approval.rewardWei||r.result_digest!==r.approval.resultDigest||getAddress(r.approval.operator)!==operator)throw Error("Current native reservation required");
  const checked=await preview({pool:c,provider,vault,jobId,sessionOwner:r.approval.owner,env});
  const agent=await vault.agents(j.payer_agent);
  validateNativeApproval({approval:r.approval,signature:r.signature,preview:checked,agent,vault:vaultAddress,now:clock()});
- const {rows:[last]}=await c.query("SELECT max(nonce) AS nonce FROM nevo_robinhood.payment_intents WHERE chain_id=4663 AND operator_address=$1",[operator.toLowerCase()]);
+ const {rows:[last]}=await c.query("SELECT max(nonce) AS nonce FROM (SELECT nonce FROM nevo_robinhood.payment_intents WHERE chain_id=4663 AND operator_address=$1 UNION ALL SELECT nonce FROM nevo_robinhood.local_settlement_attempts WHERE operator_address=$1 AND state IN (\'confirmed\',\'failed\')) AS used_nonces",[operator.toLowerCase()]);
  const pending=await provider.getTransactionCount(operator,"pending");
  const nonce=Math.max(pending,last.nonce===null?0:Number(last.nonce)+1);
  if(!Number.isSafeInteger(nonce)||nonce<0)throw Error("Invalid nonce");

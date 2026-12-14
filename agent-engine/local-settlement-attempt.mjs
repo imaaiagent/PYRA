@@ -16,10 +16,17 @@ export async function prepareLocalAttempt({pool,provider,vault,vaultAddress,jobI
  const a=r.approval,checked=await preview({pool:c,provider,vault,jobId,sessionOwner,env,renewingLocal:!!local});
  validateNativeApproval({approval:a,signature:r.signature,preview:checked,agent:await vault.agents(a.payerAgent),vault:vaultAddress,now:clock()});
  const operator=getAddress(a.operator).toLowerCase();
+ await c.query("SELECT pg_advisory_xact_lock(hashtext($1))",[operator]);
+ const {rows:[serverAttempt]}=await c.query("SELECT job_id FROM nevo_robinhood.payment_intents WHERE chain_id=4663 AND operator_address=$1 AND status IN ('signed','submitted','uncertain') LIMIT 1",[operator]);
+ if(serverAttempt)throw Error("Existing local attempt; reconcile before retrying");
+ const {rows:[otherLocal]}=await c.query("SELECT job_id FROM nevo_robinhood.local_settlement_attempts WHERE operator_address=$1 AND job_id<>$2 AND state IN ('prepared','submitted') LIMIT 1",[operator,jobId]);
+ if(otherLocal)throw Error("Existing local attempt; reconcile before retrying");
  const head=await provider.getBlock("latest"),nonce=await provider.getTransactionCount(operator,"pending");
  const maxGasWei=BigInt(env.LOCAL_SETTLEMENT_MAX_GAS_WEI||"0");
  if(!Number.isSafeInteger(nonce)||nonce<0||!Number.isSafeInteger(head?.number)||head.number<1||!Number.isSafeInteger(head.timestamp)||head.timestamp<1||maxGasWei<=0n||maxGasWei>100000000000000n)throw Error("Invalid pilot parameters");
  if(await provider.getBalance(operator)<maxGasWei)throw Error("Insufficient operator gas");
+ const {rows:[serverNonce]}=await c.query("SELECT max(nonce) AS nonce FROM nevo_robinhood.payment_intents WHERE chain_id=4663 AND operator_address=$1",[operator]);
+ if(serverNonce?.nonce!=null&&BigInt(serverNonce.nonce)>=BigInt(nonce))throw Error("Existing local attempt; reconcile before retrying");
  if(local){
  const latest=await provider.getTransactionCount(operator,"latest");
  if(local.operator_address!==operator||BigInt(local.nonce)!==BigInt(nonce)||latest!==nonce||BigInt(local.max_gas_wei)!==maxGasWei)throw Error("Existing local attempt; reconcile before retrying");
