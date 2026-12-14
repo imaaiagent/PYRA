@@ -8,7 +8,7 @@ async function api(id,action,body={}){
  const r=await fetch("/api/local-settlement/"+encodeURIComponent(id)+"/"+action,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal:AbortSignal.timeout(28000)});
  const j=await r.json();if(!r.ok||j.jobId!==id)throw Error(j.error||"Local settlement unavailable");return j;
 }
-export default function LocalSettlement({jobId,owner,data,reserved}){
+export default function LocalSettlement({jobId,owner,data,reserved,onResult}){
  const [saved,S]=useState(()=>{try{return JSON.parse(sessionStorage.getItem(key(jobId))||"null");}catch{return null;}});
  const [hash,H]=useState(saved?.hash||""),[msg,M]=useState(""),[busy,B]=useState(false);
  const lock=useRef(false);
@@ -25,14 +25,14 @@ export default function LocalSettlement({jobId,owner,data,reserved}){
  });}
  async function reconcile(){await run(async()=>{
  if(!/^0x[0-9a-f]{64}$/i.test(hash))throw Error("Enter the transaction hash");
- const result=await api(jobId,"reconcile",{hash});
+ const result=await api(jobId,"reconcile",{hash});onResult?.(result);
  M(result.paymentConfirmed?"Payment confirmed. Refresh My Jobs and balances.":result.status==="failed"?"Transaction failed. Do not retry automatically.":"Payment not confirmed yet. Check this same hash again.");
  });}
  return <div className="local-settlement">
- <h4>Local wallet pilot</h4>
- <p>Only the selected pilot job. The server never receives wallet keys. Do not send a second transaction if the first is uncertain.</p>
- {data?.localPilotEnabled&&reserved&&(!saved||(!saved.prompted&&!saved.hash&&saved.approval.validUntil!==data.consentValidUntil))&&<button type="button" disabled={busy} onClick={prepare}>{saved?"Refresh prepared payment":"Prepare local wallet attempt"}</button>}
- {saved&&<><p>Prepared reward: {formatEther(saved.approval.rewardWei)} ETH · Agent #{saved.approval.payerAgent} to #{saved.approval.workerAgent}</p><p>Operator: {saved.approval.operator}</p><p>Reserved nonce: {saved.nonce}. Maximum gas cost: {formatEther(saved.maxGasWei)} ETH.</p><p>Open the dedicated payment page before switching accounts. This does not send funds.</p>{!saved.prompted&&saved.approval.validUntil>Math.floor(Date.now()/1000)&&<a href={"#local-settlement/"+jobId}>Open operator payment page →</a>}{saved.prompted&&<p>A wallet prompt was opened. Check wallet history before taking any further action.</p>}</>}
- <label>Transaction hash<input value={hash} onChange={e=>H(e.target.value)} placeholder="0x…"/></label><button type="button" disabled={busy||!hash} onClick={reconcile}>Verify existing transaction</button>
- {msg&&<p role="status">{msg}</p>}</div>;
+ {data?.localPilotEnabled&&reserved&&(!saved||(!saved.prompted&&!saved.hash&&saved.approval.validUntil!==data.consentValidUntil))&&<button className="settlement-action primary" type="button" disabled={busy} onClick={prepare}>{saved?"Refresh payment approval":"Prepare payment"}</button>}
+ {saved&&!saved.prompted&&saved.approval.validUntil>Math.floor(Date.now()/1000)&&<a className="settlement-action primary" href={"#local-settlement/"+jobId}>Review payment →</a>}
+ {saved?.hash?<><div className="settlement-notice">Transaction submitted. Verify the existing payment; do not send again.</div><button className="settlement-action primary" type="button" disabled={busy||!hash} onClick={reconcile}>{busy?"Verifying…":"Verify payment"}</button></>:saved?.prompted?<div className="settlement-notice">Check your wallet activity before taking further action.</div>:null}
+ {msg&&<p className="settlement-notice" role="status">{msg}</p>}
+ <details className="settlement-technical"><summary>Payment recovery &amp; details</summary>{saved&&<dl><dt>Operator</dt><dd>{saved.approval.operator}</dd><dt>Nonce</dt><dd>{saved.nonce}</dd><dt>Gas limit</dt><dd>{formatEther(saved.maxGasWei)} ETH</dd></dl>}<label>Existing transaction hash<input className="settlement-hash" value={hash} onChange={e=>H(e.target.value)} placeholder="0x…"/></label>{!saved?.hash&&<button className="settlement-action" type="button" disabled={busy||!hash} onClick={reconcile}>Verify existing payment</button>}<p>Internal pilot only. Never submit a second payment if the first is uncertain.</p></details>
+ </div>;
 }
