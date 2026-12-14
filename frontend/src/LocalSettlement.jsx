@@ -23,7 +23,7 @@ export default function LocalSettlement({jobId,owner,data,reserved,recoveryAppro
  const a=r.approval;
  if(!r.prepared||r.paymentConfirmed!==false||a.jobId!==jobId||getAddress(a.owner)!==getAddress(owner)||getAddress(a.vault)!==getAddress(ELYSIUM.vault)||getAddress(a.operator)!==getAddress(data.operator)||a.payerAgent!==data.payerAgent||a.workerAgent!==data.workerAgent||a.rewardWei!==data.rewardWei||a.resultDigest!==data.resultDigest||!Number.isSafeInteger(r.nonce)||r.nonce<0||BigInt(r.maxGasWei)<=0n||BigInt(r.maxGasWei)>100000000000000n)throw Error("Prepared attempt mismatch; do not pay");
  if(recovering&&(r.nonce!==saved.nonce||String(r.maxGasWei)!==String(saved.maxGasWei)||["jobId","owner","operator","vault","payerAgent","workerAgent","rewardWei","resultDigest"].some(k=>a[k]!==saved.approval[k])))throw Error("Recovery binding mismatch; do not pay");
- persist({...r,hash:"",prompted:false,...(recovering?{previousHash:saved.hash}:{})});H("");M("Prepared. Switch to the dedicated operator account, then review the exact transaction.");
+ persist({...r,hash:"",prompted:false,...(recovering?{previousHash:saved.hash}:saved?.previousHash?{previousHash:saved.previousHash}:{})});H("");M("Prepared. Switch to the dedicated operator account, then review the exact transaction.");
  });}
  async function reconcile(){await run(async()=>{
  if(!/^0x[0-9a-f]{64}$/i.test(hash))throw Error("Enter the transaction hash");
