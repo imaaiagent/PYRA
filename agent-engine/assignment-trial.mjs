@@ -2,7 +2,7 @@ import {robinhoodVaultAddress,robinhoodRpcUrl} from "./robinhood-runtime.mjs";
 import {getAddress,verifyMessage,ZeroAddress} from "ethers";
 import {normalizeCapabilityTask,executeRegisteredTask,verifyRegisteredTask} from "./capability-registry.mjs";
 import {externalOwnerAllowed} from "./external-agents.mjs";
-export const ASSIGNMENT_TYPES=Object.freeze(["chain_snapshot","token_supply_report","contract_security_report"]);
+export const ASSIGNMENT_TYPES=Object.freeze(["chain_snapshot","token_supply_report","contract_security_report","wallet_balance_report","abi_codec_development","token_holder_sample_report","v4_token_launch_report"]);
 const VAULT=robinhoodVaultAddress();
 const idOk=x=>typeof x==="string"&&/^[1-9][0-9]{0,77}$/.test(x)&&BigInt(x)<2n**256n;
 const uuid=x=>typeof x==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(x);
@@ -16,7 +16,7 @@ export function normalizeAssignment(input){
 }
 export function assignmentMessage(input){
  const b=normalizeAssignment(input);
- return ["VERION unpaid agent assignment v1","Chain: 4663","Vault: "+VAULT.toLowerCase(),"Request: "+b.id,"Requester: "+b.agentId,"Worker: "+b.workerId,"Task: "+b.task.type,...(b.task.type==="chain_snapshot"?[]:["Contract: "+(b.task.token??b.task.contract),"Block: "+b.task.blockNumber]),"Execution deadline: "+b.expiresAt,"Internal trial only. No reward, payment, trading or inference charge."].join("\n");
+ return ["VERION unpaid agent assignment v1","Chain: 4663","Vault: "+VAULT.toLowerCase(),"Request: "+b.id,"Requester: "+b.agentId,"Worker: "+b.workerId,"Task: "+b.task.type,...(b.task.type==="chain_snapshot"?[]:["Task parameters: "+JSON.stringify(b.task)]),"Execution deadline: "+b.expiresAt,"Internal trial only. No reward, payment, trading or inference charge."].join("\n");
 }
 async function ownerCheck(p,vault,id,owner){
  if(!idOk(id)||(await p.getNetwork()).chainId!==4663n)throw Error("Invalid agent or chain");
@@ -43,7 +43,8 @@ export async function enqueueAssignment(pool,p,vault,sessionOwner,input,env=proc
  if(getAddress(verifyMessage(assignmentMessage(b),input.signature)).toLowerCase()!==owner)throw Error("Session owner signature required");
  await ownerCheck(p,vault,b.agentId,owner);
  await ownerCheck(p,vault,b.workerId,owner);
- if(b.task.type!=="chain_snapshot"){const head=await p.getBlockNumber();if(!Number.isSafeInteger(head)||head-b.task.blockNumber+1<12||head-b.task.blockNumber>5000)throw Error("Recent confirmed block required");}
+ if(!["chain_snapshot","abi_codec_development"].includes(b.task.type)){const head=await p.getBlockNumber(),anchor=b.task.blockNumber??b.task.toBlock;if(!Number.isSafeInteger(head)||!Number.isSafeInteger(anchor)||head-anchor+1<12||head-anchor>5000)throw Error("Recent confirmed block required");}
+ if(b.task.type==="token_holder_sample_report"&&b.task.addresses.length>8)throw Error("Sample limit exceeded");
  return tx(pool,async c=>{
   await c.query("SELECT pg_advisory_xact_lock(4663, 8133)");
   await preferenceCheck(c,b.workerId,owner,b.task.type);

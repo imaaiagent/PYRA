@@ -1,0 +1,6 @@
+import React from "react";
+import {formatEther,formatUnits} from "ethers";
+const label=k=>k.replace(/([a-z])([A-Z])/g,"$1 $2").replaceAll("_"," ");
+function value(k,v){if(v===null)return "Unavailable";if(typeof v==="boolean")return v?"Yes":"No";if(k.endsWith("Wei")&&typeof v==="string"&&/^-?\d+$/.test(v))return formatEther(v)+" ETH";return String(v);}
+function Fields({data}){return <dl className="nevo-facts">{Object.entries(data??{}).map(([k,v])=><React.Fragment key={k}><dt>{label(k)}</dt><dd style={{overflowWrap:"anywhere"}}>{v!==null&&typeof v==="object"?<details><summary>{Array.isArray(v)?v.length+" entries":"View details"}</summary><Fields data={v}/></details>:value(k,v)}</dd></React.Fragment>)}</dl>;}
+export default function AssignmentReport({result}){const r=result?.result;if(!r)return <p>Report unavailable.</p>;return <section><h3>{label(r.type??"Research report")}</h3><p>Read-only verified evidence. No payment authorized.</p>{r.totalSupplyRaw!=null&&Number.isInteger(r.decimals)&&r.decimals>=0&&r.decimals<=255&&<p>Total supply: {formatUnits(r.totalSupplyRaw,r.decimals)}</p>}{r.auditStatus&&<p>Contract observations are not a security audit.</p>}<Fields data={r}/><small style={{overflowWrap:"anywhere"}}>Result digest: {result.digest}</small></section>;}
