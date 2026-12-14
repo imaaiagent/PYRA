@@ -22,10 +22,7 @@ export async function recoverNativePayment({pool,provider,vault,vaultAddress,job
  const receipt=await provider.getTransactionReceipt(j.tx_hash);
  if(!receipt||await receipt.confirmations()<12)status="uncertain";
  }else if(status==="uncertain"&&nativeExecutionEnabled(env)&&j.today&&a.validUntil>clock()){
- // Re-run read-only checks with only this transaction's own staged state excluded.
- const view={query:async(sql,args)=>{const result=await c.query(sql,args);if(sql.includes("native_job_evidence n ON n.job_id=j.id")){return {...result,rows:result.rows.map(row=>({...row,status:"pending",payment_status:null}))};}return result;}};
- const checked=await preview({pool:view,provider,vault,jobId,sessionOwner:a.owner,env});
- // The preview counts our existing intent; never waive a budget failure.
+ const checked=await preview({pool:c,provider,vault,jobId,sessionOwner:a.owner,env,recovering:true});
  const agent=await vault.agents(j.payer_agent);
  validateNativeApproval({approval:a,signature:j.signature,preview:checked,agent,vault:vaultAddress,now:clock()});
  const maxGasWei=BigInt(env.NATIVE_SETTLEMENT_MAX_GAS_WEI||"0");
