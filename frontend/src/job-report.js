@@ -90,5 +90,5 @@ export function buildJobReport(job){
  const fields=spec.fields(r);
  const meta=[["Job ID",job.id],["Payer agent",job.payer_agent],["Worker agent",job.worker_agent],["Created at (UTC)",time(job.created_at)],["Evidence",verified?"Verified at recorded check":"Not verified for this result"],["Verification source",verified?job.evidence_source:null],["Evidence checked at (UTC)",verified?time(job.evidence_checked_at):null],["Result digest",job.result.digest],["Payment status",isResearchTrial(job)?"Not payable":settled?"Confirmed":job.payment_status??"Not confirmed"],["Reward",isResearchTrial(job)?"No payment":amount(job.reward_wei)],["Payment transaction",settled?job.payment_tx_hash:null]];
  const lines=a=>a.map(([k,v])=>k+": "+clean(v));
- return {filename:"nevocops-"+type+"-"+job.id+".txt",text:[spec.title,"NEVOCOPS job deliverable","",...lines(fields),"",...lines(meta),"",spec.note,"Recorded evidence is a historical check, not a guarantee of current finality or payment authorization."].join("\n")+"\n"};
+ return {filename:"verion-"+type+"-"+job.id+".txt",text:[spec.title,"VERION job deliverable","",...lines(fields),"",...lines(meta),"",spec.note,"Recorded evidence is a historical check, not a guarantee of current finality or payment authorization."].join("\n")+"\n"};
 }

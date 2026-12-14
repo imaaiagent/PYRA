@@ -6,9 +6,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {buildJobReport,hasJobResult,hasVerifiedResult,poolSpot,sharePercent} from "./src/job-report.js";
 const id="83d1c367-0334-4110-927c-67c1a5df6551",digest="b".repeat(64);
-const job={id,task_type:"chain_snapshot",payer_agent:"2",worker_agent:"1",reward_wei:"100000000000000",created_at:"2026-12-05T06:42:06Z",status:"completed",payment_status:"confirmed",payment_tx_hash:"0x"+"c".repeat(64),evidence_status:"verified",evidence_result_digest:digest,evidence_source:"external_snapshot_review",evidence_checked_at:"2026-12-05T06:44:00Z",approval_signature:"never export",approvalMessage:"never export",result:{digest,result:{type:"chain_snapshot",chainId:99901,blockNumber:17616856,timestamp:1796448540,blockHash:"0x"+"a".repeat(64)}}};
+const job={id,task_type:"chain_snapshot",payer_agent:"2",worker_agent:"1",reward_wei:"100000000000000",created_at:"2026-12-05T06:42:06Z",status:"completed",payment_status:"confirmed",payment_tx_hash:"0x"+"c".repeat(64),evidence_status:"verified",evidence_result_digest:digest,evidence_source:"external_snapshot_review",evidence_checked_at:"2026-12-05T06:44:00Z",approval_signature:"never export",approvalMessage:"never export",result:{digest,result:{type:"chain_snapshot",chainId:4663,blockNumber:17616856,timestamp:1796448540,blockHash:"0x"+"a".repeat(64)}}};
 test("readable report includes exact result and recorded verification and payment",()=>{
- const report=buildJobReport(job);assert.equal(report.filename,"nevocops-chain_snapshot-"+id+".txt");
+ const report=buildJobReport(job);assert.equal(report.filename,"verion-chain_snapshot-"+id+".txt");
  assert.match(report.text,/Block number: 17616856/);assert.match(report.text,/Evidence: Verified at recorded check/);assert.match(report.text,/Payment status: Confirmed/);assert.ok(report.text.includes(job.payment_tx_hash));assert.ok(!report.text.includes("never export"));
 });
 test("unverified, mismatched digest and pending payment are not misrepresented",()=>{
@@ -21,9 +21,9 @@ test("token supply is exact and nonpayable",()=>{
  const r=buildJobReport({...job,task_type:"token_supply_report",result:{digest,result:{type:"token_supply_report",token:"0x"+"a".repeat(40),name:"Token",symbol:"T",decimals:18,totalSupplyRaw:"999999999999999999999996174",blockNumber:100}}});
  assert.match(r.text,/Total supply: 999999999\.999999999999996174/);assert.match(r.text,/Payment status: Not payable/);
 });
-test("wallet balance report uses signed net change and HYPE amounts",()=>{
+test("wallet balance report uses signed net change and ETH amounts",()=>{
  const r=buildJobReport({...job,task_type:"wallet_balance_report",result:{digest,result:{type:"wallet_balance_report",address:"0x"+"1".repeat(40),fromBlock:100,toBlock:200,startBalanceWei:"2000000000000000000",endBalanceWei:"1000000000000000000",netChangeWei:"-1000000000000000000"}}});
- assert.match(r.text,/Starting balance: 2\.0 HYPE/);assert.match(r.text,/Net balance change: -1\.0 HYPE/);
+ assert.match(r.text,/Starting balance: 2\.0 ETH/);assert.match(r.text,/Net balance change: -1\.0 ETH/);
 });
 
 test("security observations export exact proxy evidence without claiming an audit or payment",()=>{const r=buildJobReport({...job,task_type:"contract_security_report",result:{digest,result:{type:"contract_security_report",contract:"0x"+"a".repeat(40),blockNumber:100,runtimeCodeBytes:45,minimalProxyTarget:{address:"0x"+"c".repeat(40),hasCode:true},signals:["exact_erc1167_runtime_pattern"],owner:{status:"reverted"},paused:{status:"value_observed",value:false}}}});assert.match(r.text,/Runtime bytecode \(bytes\): 45/);assert.match(r.text,/exact_erc1167_runtime_pattern/);assert.match(r.text,/Paused getter: false/);assert.match(r.text,/Not a security audit/);assert.match(r.text,/Payment status: Not payable/);});

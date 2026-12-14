@@ -33,7 +33,7 @@ jobs:
         working-directory: agent-engine
       - run: npm install --ignore-scripts --no-audit --no-fund
         working-directory: frontend
-      - run: npx vite build
+      - run: npm run build
         working-directory: frontend
       - uses: foundry-rs/foundry-toolchain@v1
       - run: forge test
