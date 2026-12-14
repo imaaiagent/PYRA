@@ -26,7 +26,7 @@ export default function LocalSettlement({jobId,owner,data,reserved,onResult}){
  async function reconcile(){await run(async()=>{
  if(!/^0x[0-9a-f]{64}$/i.test(hash))throw Error("Enter the transaction hash");
  const result=await api(jobId,"reconcile",{hash});onResult?.(result);
- M(result.paymentConfirmed?"Payment confirmed. Refresh My Jobs and balances.":result.status==="failed"?"Transaction failed. Do not retry automatically.":"Payment not confirmed yet. Check this same hash again.");
+ M(result.paymentConfirmed?"Payment confirmed. Refresh My Jobs and balances.":result.status==="failed"?"Transaction failed. Do not retry automatically.":result.status==="not_found"?"Transaction not found on this RPC. Do not resend.":result.status==="nonce_consumed"?"Operator nonce already consumed. Recovery review required.":result.status==="nonce_pending"?"Operator nonce is pending. Do not resend.":result.status==="receipt_only"?"Receipt found but full transaction unavailable. Recovery review required.":"Payment not confirmed yet. Check this same hash again.");
  });}
  return <div className="local-settlement">
  {data?.localPilotEnabled&&reserved&&(!saved||(!saved.prompted&&!saved.hash&&saved.approval.validUntil!==data.consentValidUntil))&&<button className="settlement-action primary" type="button" disabled={busy} onClick={prepare}>{saved?"Refresh payment approval":"Prepare payment"}</button>}

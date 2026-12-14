@@ -1,3 +1,4 @@
+import {classifyMissingLocalTransaction} from "./local-settlement-diagnostics.mjs";
 import {getAddress} from "ethers";
 import {previewNativeSettlement} from "./native-settlement-preview.mjs";
 import {validateNativeApproval} from "./native-settlement-approval.mjs";
@@ -42,7 +43,10 @@ export async function reconcileLocalAttempt({pool,provider,vault,jobId,sessionOw
  const a=r.approval;
  if(r.job_status!=="pending"||a.jobId!==jobId||a.payerAgent!==r.payer_agent||a.workerAgent!==r.worker_agent||a.rewardWei!==r.reward_wei||a.resultDigest!==r.result?.digest)throw Error("Local job binding mismatch");
  const tx=await provider.getTransaction(hash);
- if(!tx){await c.query("COMMIT");return {jobId,status:"not_found",paymentConfirmed:false};}
+ if(!tx){
+ const diagnostic=await classifyMissingLocalTransaction({provider,operator:r.operator_address,nonce:r.nonce,hash});
+ await c.query("COMMIT");return {jobId,...diagnostic};
+ }
  if(BigInt(tx.nonce)!==BigInt(r.nonce))throw Error("Local nonce mismatch");
  const checked=await inspect({provider,approval:a,hash,attemptBlock:Number(r.attempt_block),attemptTimestamp:Number(r.attempt_timestamp),maxGasWei:BigInt(r.max_gas_wei)});
  if(checked.status==="not_found"){await c.query("COMMIT");return {jobId,...checked};}
