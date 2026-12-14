@@ -16,7 +16,7 @@ export default function AgentCapabilities({agentId,owner}){
    if(await eth.request({method:"eth_chainId"})!==ELYSIUM.chainIdHex)throw Error("Switch to Robinhood Chain");
    const p=new BrowserProvider(eth),signer=await p.getSigner(account);
    const input={agentId,revision:data.revision,capabilities:[...selected].sort(),expiresAt:Math.floor(Date.now()/1000)+300};
-   const message=["NEVOCOPS agent capability preferences v1","Chain: 4663","Vault: "+ROBINHOOD_CONFIG.vault+"","Agent: "+input.agentId,"Revision: "+input.revision,"Capabilities: "+(input.capabilities.join(",")||"none"),"Signature expiry: "+input.expiresAt,"Preferences only. No execution or payment authorization."].join("\n");
+   const message=["VERION agent capability preferences v1","Chain: 4663","Vault: "+ROBINHOOD_CONFIG.vault+"","Agent: "+input.agentId,"Revision: "+input.revision,"Capabilities: "+(input.capabilities.join(",")||"none"),"Signature expiry: "+input.expiresAt,"Preferences only. No execution or payment authorization."].join("\n");
    const signature=await signer.signMessage(message);
    const r=await fetch(path,{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({...input,signature}),signal:AbortSignal.timeout(18000)});
    if(!r.ok)throw Error("Preferences rejected. Reload and try again.");

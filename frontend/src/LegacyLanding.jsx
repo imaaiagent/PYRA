@@ -2,7 +2,7 @@ import {useWalletSession} from "./WalletSession.jsx";
 import React,{useEffect,useState} from "react";
 import {formatEther} from "ethers";
 import {Logo,JobRows,Hash} from "./ProductUI.jsx";
-// Original NEVOCOPS landing design tokens and layout. No legacy simulation logic.
+// Original VERION landing design tokens and layout. No legacy simulation logic.
 const C = {
   bg: "#0B0B0C", surface: "#111112", surface2: "#161618", line: "#212124", lineSoft: "#1a1a1d",
   fg: "#F4F4F5", fg2: "#B4B4BA", dim: "#71717a", faint: "#52525b",

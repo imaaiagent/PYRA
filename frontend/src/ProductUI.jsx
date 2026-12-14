@@ -1,7 +1,7 @@
 import {buildJobReport,poolReportFields,volumeReportFields,holderReportFields} from "./job-report.js";
 import React from "react";
 import {formatEther,formatUnits} from "ethers";
-export function Logo(){return <svg aria-label="NEVOCOPS" role="img" viewBox="0 0 432 328" width="32" height="26"><path fill="currentColor" d="M0 328V32L40 0H392L432 56V312H416L96 88L216 248V304L192 328Z"/></svg>;}
+export function Logo(){return <svg aria-label="VERION" role="img" viewBox="0 0 432 328" width="32" height="26"><path fill="currentColor" d="M0 328V32L40 0H392L432 56V312H416L96 88L216 248V304L192 328Z"/></svg>;}
 export const hype=v=>v==null?"—":formatEther(v)+" ETH";
 export function Status({value}){return <span className={"nevo-pill "+(value==="confirmed"||value==="completed"||value==="verified"?"is-confirmed":"")}><i/>{String(value||"Unknown").replaceAll("_"," ")}</span>;}
 export function Hash({value}){return value?<button className="nevo-hash" title={value} onClick={()=>navigator.clipboard.writeText(value).catch(()=>{})}>{value.slice(0,10)}…{value.slice(-6)} <span>Copy</span></button>:<span className="nevo-muted">—</span>;}
