@@ -10,6 +10,7 @@ import pg from "pg";
 import { JsonRpcProvider, Wallet } from "ethers";
 import { stagePayment, recoverPayment } from "./payment-store.mjs";
 import { settlementExecutionEnabled } from "./settlement-execution.mjs";
+import {settlementDryRunEnabled,previewAutonomousSettlement} from "./settlement-approval.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 if (!process.env.ROBINHOOD_DATABASE_URL) throw Error("DATABASE_URL required");
 if(process.env.ROBINHOOD_SETTLEMENT_RELEASE!=="true")assertMigrationPaymentsDisabled();
@@ -33,13 +34,17 @@ try{
  const signer=enabled?new Wallet(process.env.OPERATOR_PRIVATE_KEY,provider):null;
  if(enabled&&signer.address.toLowerCase()!=="0x614d46db9e4799d93e22a6c8b4b199294ed8b936")throw Error("Wrong test operator");
  let operators=new Map();
- if(delegated||native||process.env.SETTLEMENT_SIGNER_READINESS_ENABLED==="true"){
+ if(delegated||native||process.env.SETTLEMENT_SIGNER_READINESS_ENABLED==="true"||settlementDryRunEnabled(process.env)){
  try{
  const configured=loadSettlementOperatorsFromEnv(process.env,provider);
  const readinessVault=new Contract(robinhoodVaultAddress(),["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],provider);
  const checked=await inspectSettlementOperators({operators:configured,vault:readinessVault,provider});
  for(const result of checked.results)console.log("Settlement signer readiness:",result.agentId,result.status);
  if(process.env.SETTLEMENT_SIGNER_READINESS_ENABLED==="true")for(const m of checked.mismatches)console.log("Settlement signer public addresses:",m.agentId,"configured",m.configuredAddress,"expected",m.expectedAddress);
+ if(settlementDryRunEnabled(process.env)&&!delegated&&!native){
+ const operatorAddresses=new Map();for(const [id,signer] of checked.eligible)operatorAddresses.set(id,await signer.getAddress());
+ try{const preview=await previewAutonomousSettlement({pool,provider,vault:readinessVault,operatorAddresses});console.log("Autonomous settlement dry run:",preview.status,JSON.stringify(preview.agents));}catch{console.warn("Autonomous settlement dry run unavailable");}
+ }
  if(delegated||native)operators=checked.eligible;
  }catch{console.error("Pilot signer configuration or readiness rejected; read-only recovery");}
  }
