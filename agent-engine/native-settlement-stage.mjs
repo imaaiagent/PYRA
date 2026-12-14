@@ -20,6 +20,8 @@ export async function stageNativePayment({pool,provider,vault,vaultAddress,signe
  await c.query("SELECT pg_advisory_xact_lock(hashtext($1))",[operator.toLowerCase()]);
  const {rows:[j]}=await c.query("SELECT id,status,payer_agent::text FROM nevo_robinhood.jobs WHERE id=$1 FOR UPDATE",[jobId]);
  if(!j||j.status!=="pending")throw Error("Pending native job required");
+ const {rows:[local]}=await c.query("SELECT job_id FROM nevo_robinhood.local_settlement_attempts WHERE job_id=$1",[jobId]);
+ if(local)throw Error("Local settlement attempt exists; automatic staging blocked");
  const {rows:[r]}=await c.query("SELECT * FROM nevo_robinhood.native_settlement_reservations WHERE job_id=$1 AND expires_at>now() AND usage_day=(now() AT TIME ZONE 'UTC')::date FOR UPDATE",[jobId]);
  if(!r||r.approval.jobId!==jobId||String(r.payer_agent)!==j.payer_agent||r.approval.payerAgent!==j.payer_agent||String(r.reward_wei)!==r.approval.rewardWei||r.result_digest!==r.approval.resultDigest||getAddress(r.approval.operator)!==operator)throw Error("Current native reservation required");
  const checked=await preview({pool:c,provider,vault,jobId,sessionOwner:r.approval.owner,env});

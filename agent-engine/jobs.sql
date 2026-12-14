@@ -302,3 +302,18 @@ CREATE TABLE IF NOT EXISTS nevo_engine.native_settlement_reservations (
  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS native_settlement_reservations_payer_day_idx ON nevo_engine.native_settlement_reservations(payer_agent,usage_day);
+
+-- Isolated local wallet attempts. A pending or uncertain attempt is never recycled automatically.
+CREATE TABLE IF NOT EXISTS nevo_engine.local_settlement_attempts (
+ job_id uuid PRIMARY KEY REFERENCES nevo_engine.native_settlement_reservations(job_id),
+ operator_address text NOT NULL CHECK(operator_address ~ '^0x[0-9a-f]{40}$'),
+ nonce numeric(78,0) NOT NULL CHECK(nonce>=0),
+ attempt_block bigint NOT NULL CHECK(attempt_block>0),
+ attempt_timestamp bigint NOT NULL CHECK(attempt_timestamp>0),
+ max_gas_wei numeric(78,0) NOT NULL CHECK(max_gas_wei>0 AND max_gas_wei<=100000000000000),
+ tx_hash text UNIQUE CHECK(tx_hash ~ '^0x[0-9a-f]{64}$'),
+ state text NOT NULL DEFAULT 'prepared' CHECK(state IN ('prepared','submitted','confirmed','failed')),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE(operator_address,nonce),
+ CHECK(state='prepared' OR tx_hash IS NOT NULL)
+);
