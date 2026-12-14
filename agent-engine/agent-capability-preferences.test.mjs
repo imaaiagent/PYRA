@@ -19,7 +19,7 @@ const signed=async(input=base,w=owner)=>({...input,signature:await w.signMessage
 test("owner saves sorted preferences without execution or payment rights",async()=>{
  const f=fixture();
  const read=await readEnrollment(f.pool,f.provider,f.vault,owner.address,"1",{});
- assert.equal(read.revision,0);assert.deepEqual(read.capabilities,[]);assert.equal(read.directory.capabilities.length,11);
+ assert.equal(read.revision,0);assert.deepEqual(read.capabilities,[]);assert.equal(read.directory.capabilities.length,14);
  const out=await configureEnrollment(f.pool,f.provider,f.vault,owner.address,await signed(),now);
  assert.deepEqual(out.capabilities,["chain_snapshot","v4_trading_analysis_report"]);assert.equal(out.revision,1);
  assert.equal(out.executionAuthorized,false);assert.equal(out.paymentAuthorized,false);
