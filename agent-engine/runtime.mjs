@@ -7,7 +7,7 @@ export function runtimeMessage(b){
  uint(b.agentId,true);uint(b.capitalReserveWei);uint(b.gasReserveWei,true);uint(b.maxGasWei,true);uint(b.minProfitWei);uint(b.computeEstimateWei);
  if(typeof b.name!=="string"||! /^[A-Za-z0-9 _-]{1,32}$/.test(b.name)||!["observer","analyst"].includes(b.profile)||typeof b.enabled!=="boolean"||!Number.isSafeInteger(b.expiresAt))throw Error("Invalid profile");
  if(BigInt(b.gasReserveWei)<BigInt(b.maxGasWei))throw Error("Gas reserve below per-tx cap");
- return ["NEVOCOPS self-funded runtime (advisory only; no payment approval)","Chain: 4663","Vault: "+VAULT,"Agent: "+b.agentId,"Name: "+b.name,"Profile: "+b.profile,"Capital reserve wei: "+b.capitalReserveWei,"Gas reserve wei: "+b.gasReserveWei,"Max gas wei: "+b.maxGasWei,"Minimum profit wei: "+b.minProfitWei,"Compute estimate wei: "+b.computeEstimateWei,"Enabled: "+b.enabled,"Signature expiry: "+b.expiresAt].join("\n");
+ return ["VERION self-funded runtime (advisory only; no payment approval)","Chain: 4663","Vault: "+VAULT,"Agent: "+b.agentId,"Name: "+b.name,"Profile: "+b.profile,"Capital reserve wei: "+b.capitalReserveWei,"Gas reserve wei: "+b.gasReserveWei,"Max gas wei: "+b.maxGasWei,"Minimum profit wei: "+b.minProfitWei,"Compute estimate wei: "+b.computeEstimateWei,"Enabled: "+b.enabled,"Signature expiry: "+b.expiresAt].join("\n");
 }
 export async function configureRuntime(pool,provider,vault,b,now=Math.floor(Date.now()/1000)){
  const message=runtimeMessage(b);
