@@ -21,7 +21,7 @@ test("research recovery validates exact signed reward and evidence before broadc
  const broadcasts=[];
  const payer={owner:owner.address,operator:operator.address,balance:100n,maxPayment:20n};
  const vault={agents:async x=>String(x)==="1"?payer:{owner:worker.address}};
- const provider={getNetwork:async()=>({chainId:4663n}),getBalance:async()=>1000000n,getTransactionReceipt:async()=>receipt,broadcastTransaction:async bytes=>{broadcasts.push(bytes);}};
+ const provider={getNetwork:async()=>({chainId:4663n}),getTransactionCount:async(address,tag)=>{assert.equal(address,operator.address);assert.equal(tag,"latest");return 0;},getBalance:async()=>1000000n,getTransactionReceipt:async()=>receipt,broadcastTransaction:async bytes=>{broadcasts.push(bytes);}};
  const client={release(){},async query(sql,args){if(sql.startsWith("SELECT p.*"))return {rows:[row]};if(sql.startsWith("SELECT * FROM nevo_robinhood.jobs"))return {rows:[job]};if(sql.startsWith("SELECT ne.*"))return {rows:evidence?[evidence]:[]};if(sql.startsWith("UPDATE nevo_robinhood.payment_intents"))row.status=args[0];if(sql.startsWith("UPDATE nevo_robinhood.jobs"))completed++;return {rows:[]};}};
  const pool={connect:async()=>client},opts={broadcast:true,vault,env};
  assert.equal(await recoverPayment(pool,provider,id),"uncertain");

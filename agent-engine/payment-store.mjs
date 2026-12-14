@@ -68,7 +68,9 @@ export async function recoverPayment(pool,provider,jobId,{broadcast=false,delega
  if(status==="uncertain"&&broadcast){
  if(env.SETTLEMENT_PAUSED==="true"||env.ROBINHOOD_SETTLEMENT_RELEASE!=="true")throw Error("Settlement paused or release disabled");
  await assertNoUnresolvedLocalOperator(c,p.operator_address);
- if(await provider.getTransactionCount(p.operator_address,"latest")>Number(p.nonce))throw Error("Operator nonce consumed; reconcile before retrying");
+ const latestNonce=await provider.getTransactionCount(p.operator_address,"latest"),reservedNonce=Number(p.nonce);
+ if(!Number.isSafeInteger(latestNonce)||latestNonce<0||!Number.isSafeInteger(reservedNonce)||reservedNonce<0)throw Error("Invalid operator nonce");
+ if(latestNonce>reservedNonce)throw Error("Operator nonce consumed; reconcile before retrying");
  const {rows:[job]}=await c.query("SELECT * FROM nevo_robinhood.jobs WHERE id=$1 FOR UPDATE",[jobId]);
  if(!job||job.status!=="approved")throw Error("Approved job required");
  const research=RESEARCH_PAYMENT_TYPES.includes(job.task?.type);
