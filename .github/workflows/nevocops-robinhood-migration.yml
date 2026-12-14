@@ -1,7 +1,7 @@
 name: VERION Robinhood migration checks
 on:
   push:
-    branches: [nevocops-robinhood-migration]
+    branches: [nevocops-robinhood-migration, review/same-nonce-recovery]
   workflow_dispatch:
 permissions:
   contents: read
