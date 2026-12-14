@@ -45,7 +45,7 @@ export async function reconcileLocalAttempt({pool,provider,vault,jobId,sessionOw
  const tx=await provider.getTransaction(hash);
  if(!tx){
  const diagnostic=await classifyMissingLocalTransaction({provider,operator:r.operator_address,nonce:r.nonce,hash});
- await c.query("COMMIT");return {jobId,...diagnostic};
+ await c.query("COMMIT");return {jobId,hash,...diagnostic};
  }
  if(BigInt(tx.nonce)!==BigInt(r.nonce))throw Error("Local nonce mismatch");
  const checked=await inspect({provider,approval:a,hash,attemptBlock:Number(r.attempt_block),attemptTimestamp:Number(r.attempt_timestamp),maxGasWei:BigInt(r.max_gas_wei)});

@@ -151,7 +151,7 @@ http.createServer(async(req,res)=>{
    let body="";for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096)return send(413,{error:"Too large"});}
    const input=JSON.parse(body);
    if(input?.approval?.jobId!==nativeReservationRoute[1]||typeof input.signature!=="string"||!/^0x[0-9a-fA-F]{130}$/.test(input.signature))return send(400,{error:"Invalid native consent"});
-   const result=await reserveNativeApproval({pool,provider:rpc,vault,vaultAddress:robinhoodVaultAddress(),sessionOwner:owner,approval:input.approval,signature:input.signature});
+   const result=await reserveNativeApproval({pool,provider:rpc,vault,vaultAddress:robinhoodVaultAddress(),sessionOwner:owner,approval:input.approval,signature:input.signature,recoveryHash:input.recoveryHash??null});
    return send(201,result);
   }catch{return send(400,{error:"Native reservation rejected. Check current ownership, consent, expiry, budget and job evidence."});}
  }

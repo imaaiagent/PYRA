@@ -2,7 +2,7 @@ import {getAddress} from "ethers";
 import {previewNativeSettlement} from "./native-settlement-preview.mjs";
 import {validateNativeApproval} from "./native-settlement-approval.mjs";
 // Preparation only: no approval status transition, signed transaction, or payment intent.
-export async function reserveNativeApproval({pool,provider,vault,vaultAddress,sessionOwner,approval,signature,env=process.env,preview=previewNativeSettlement,clock=()=>Math.floor(Date.now()/1000)}){
+export async function reserveNativeApproval({pool,provider,vault,vaultAddress,sessionOwner,approval,signature,recoveryHash=null,env=process.env,preview=previewNativeSettlement,clock=()=>Math.floor(Date.now()/1000)}){
  if(env.NATIVE_SETTLEMENT_RESERVATION_ENABLED!=="true"||env.EXTERNAL_AGENT_ACCESS_MODE!=="pilot")throw Error("Native reservation disabled");
  if(getAddress(sessionOwner)!==getAddress(approval.owner))throw Error("Session owner mismatch");
  const c=await pool.connect();
@@ -12,11 +12,16 @@ export async function reserveNativeApproval({pool,provider,vault,vaultAddress,se
  const {rows:[job]}=await c.query("SELECT id,payer_agent::text,status FROM nevo_robinhood.jobs WHERE id=$1 FOR UPDATE",[approval.jobId]);
  if(!job||job.status!=="pending"||job.payer_agent!==approval.payerAgent)throw Error("Pending payer job required");
  const {rows:[local]}=await c.query("SELECT a.*,r.approval AS prior_approval,r.expires_at<=now() AS expired FROM nevo_robinhood.local_settlement_attempts a JOIN nevo_robinhood.native_settlement_reservations r ON r.job_id=a.job_id WHERE a.job_id=$1 FOR UPDATE OF a,r",[job.id]);
+ if(recoveryHash!==null&&(!local||typeof recoveryHash!=="string"||!/^0x[0-9a-f]{64}$/i.test(recoveryHash)))throw Error("Invalid recovery hash");
  if(local){
  const prior=local.prior_approval;
  if(env.LOCAL_SETTLEMENT_PILOT_ENABLED!=="true"||env.LOCAL_SETTLEMENT_TEST_JOB_ID!==job.id||env.ROBINHOOD_SETTLEMENT_RELEASE==="true"||env.NATIVE_SETTLEMENT_EXECUTION_ENABLED==="true"||local.state!=="prepared"||local.tx_hash||!local.expired||!prior||Object.keys(prior).some(k=>k!=="validUntil"&&prior[k]!==approval[k])||local.operator_address!==approval.operator.toLowerCase())throw Error("Local renewal rejected");
  const [latest,pending]=await Promise.all([provider.getTransactionCount(local.operator_address,"latest"),provider.getTransactionCount(local.operator_address,"pending")]);
  if(BigInt(latest)!==BigInt(local.nonce)||BigInt(pending)!==BigInt(local.nonce))throw Error("Reserved nonce changed; reconcile instead");
+ if(recoveryHash!==null){
+ const [tx,receipt]=await Promise.all([provider.getTransaction(recoveryHash),provider.getTransactionReceipt(recoveryHash)]);
+ if(tx||receipt)throw Error("Existing transaction found; reconcile instead");
+ }
  }
  const checked=await preview({pool:c,provider,vault,jobId:approval.jobId,sessionOwner,env,renewingLocal:!!local});
  const agent=await vault.agents(job.payer_agent);
