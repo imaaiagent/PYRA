@@ -12,7 +12,7 @@ function fixture(){
   calls.push(sql);
   if(sql.includes("SELECT owner,capabilities"))return {rows:[{owner:address,capabilities}]};
   if(sql.includes("count(*)::int"))return {rows:[quota]};
-  if(sql.startsWith("INSERT INTO nevo_engine.self_research_requests")){if(row)return {rowCount:0};row={id:args[0],agent_id:args[1],owner:args[2],task:JSON.parse(args[3]),deadline:String(args[4]),state:"queued"};return {rowCount:1};}
+  if(sql.startsWith("INSERT INTO nevo_robinhood.self_research_requests")){if(row)return {rowCount:0};row={id:args[0],agent_id:args[1],owner:args[2],task:JSON.parse(args[3]),deadline:String(args[4]),state:"queued"};return {rowCount:1};}
   if(sql.startsWith("SELECT id,agent_id"))return {rows:row?.state==="queued"?[{...row}]:[]};
   if(sql.includes("SET state='running'")){row.state="running";return {rowCount:1};}
   if(sql.includes("SET state='verified'")){row.state="verified";row.result=JSON.parse(args[1]);row.evidence=JSON.parse(args[2]);return {rowCount:1};}
@@ -20,7 +20,7 @@ function fixture(){
   if(sql.startsWith("SELECT id,task,state"))return {rows:row?[row]:[]};
   return {rows:[],rowCount:0};
  };
- return {pool:{query,connect:async()=>({query,release(){}})},provider:{getNetwork:async()=>({chainId:99901n}),getBlockNumber:async()=>120},vault:{agents:async()=>({owner:currentOwner})},calls,transfer:()=>{currentOwner=other.address;},revoke:()=>{capabilities=[];},quota:q=>{quota=q;},row:()=>row};
+ return {pool:{query,connect:async()=>({query,release(){}})},provider:{getNetwork:async()=>({chainId:4663n}),getBlockNumber:async()=>120},vault:{agents:async()=>({owner:currentOwner})},calls,transfer:()=>{currentOwner=other.address;},revoke:()=>{capabilities=[];},quota:q=>{quota=q;},row:()=>row};
 }
 const output={result:{type:input.task.type},digest:"test-digest",paymentAuthorized:false};
 const verification={state:"evidence_verified",taskType:input.task.type,resultDigest:output.digest,paymentAuthorized:false};
@@ -32,7 +32,7 @@ test("signed owner request queues once and worker verifies without paid jobs or 
  assert.equal(await run(f),true);assert.equal(f.row().state,"verified");
  assert.equal(await run(f),false);
  const list=await listSelfResearch(f.pool,f.provider,f.vault,address,"1",env);assert.equal(list.requests[0].evidence.resultDigest,output.digest);
- assert.ok(f.calls.every(s=>!s.includes("nevo_engine.jobs")&&!s.includes("payment_intents")));
+ assert.ok(f.calls.every(s=>!s.includes("nevo_robinhood.jobs")&&!s.includes("payment_intents")));
 });
 test("pilot, quota, current owner, signature scope and selected capability enforced",async()=>{
  const f=fixture(),b=await signed(input);

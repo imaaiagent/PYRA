@@ -12,14 +12,14 @@ function fixture(){
   if(sql.startsWith("UPDATE")){if(!row||row.revision!==args[3])return {rowCount:0};row={owner:args[1],capabilities:JSON.parse(args[2]),revision:row.revision+1};return {rowCount:1};}
   return {rows:[]};
  };
- return {calls,pool:{query,connect:async()=>({query,release(){}})},provider:{getNetwork:async()=>({chainId:99901n})},vault:{agents:async()=>({owner:currentOwner})},transfer:a=>{currentOwner=a;}};
+ return {calls,pool:{query,connect:async()=>({query,release(){}})},provider:{getNetwork:async()=>({chainId:4663n})},vault:{agents:async()=>({owner:currentOwner})},transfer:a=>{currentOwner=a;}};
 }
 const base={agentId:"1",revision:0,expiresAt:now+200,capabilities:["v4_trading_analysis_report","chain_snapshot"]};
 const signed=async(input=base,w=owner)=>({...input,signature:await w.signMessage(enrollmentMessage(input))});
 test("owner saves sorted preferences without execution or payment rights",async()=>{
  const f=fixture();
  const read=await readEnrollment(f.pool,f.provider,f.vault,owner.address,"1",{});
- assert.equal(read.revision,0);assert.deepEqual(read.capabilities,[]);assert.equal(read.directory.capabilities.length,14);
+ assert.equal(read.revision,0);assert.deepEqual(read.capabilities,[]);assert.equal(read.directory.capabilities.length,11);
  const out=await configureEnrollment(f.pool,f.provider,f.vault,owner.address,await signed(),now);
  assert.deepEqual(out.capabilities,["chain_snapshot","v4_trading_analysis_report"]);assert.equal(out.revision,1);
  assert.equal(out.executionAuthorized,false);assert.equal(out.paymentAuthorized,false);
