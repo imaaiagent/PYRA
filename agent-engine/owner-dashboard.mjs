@@ -2,6 +2,7 @@ import {JOB_EVIDENCE_COLUMNS,JOB_EVIDENCE_JOINS} from "./job-evidence.mjs";
 import {rankingSql,rankingFields} from "./agent-profiles.mjs";
 import {getAddress} from "ethers";
 import {ownerSetupStatus,ownerOperatorDiagnostics} from "./owner-setup-status.mjs";
+import {ownerJobDiscovery} from "./owner-job-discovery.mjs";
 const validId=id=>typeof id==="string"&&/^[1-9][0-9]{0,77}$/.test(id)&&BigInt(id)<2n**256n;
 const address=v=>getAddress(v).toLowerCase();
 export async function ownedAgent(provider,vault,owner,id){
@@ -39,5 +40,7 @@ export async function ownerDetail(pool,provider,vault,owner,id){
  ]);
  const current=await ownedAgent(provider,vault,owner,id);if(!current)return null;
  const operatorDiagnostics=await ownerOperatorDiagnostics({provider,agent:current});
- return {owner,agent:current,setup:{...ownerSetupStatus({agent:current,runtime:runtime.rows[0],consent:consent.rows[0]}),operatorDiagnostics},runtime:runtime.rows[0]??null,account:account.rows[0],jobs:history.rows,decisions:decisions.rows,reputation:rankingFields(rank.rows[0]),privateResearch:privateResearch.rows[0]};
+ const discovery=await ownerJobDiscovery({pool,provider,vault,agentId:id,owner,runtime:runtime.rows[0]}).catch(()=>({agentId:id,status:"unavailable",mode:"advisory",biddingAuthorized:false,paymentAuthorized:false,candidates:[]}));
+ if(!await ownedAgent(provider,vault,owner,id))return null;
+ return {owner,agent:current,discovery,setup:{...ownerSetupStatus({agent:current,runtime:runtime.rows[0],consent:consent.rows[0]}),operatorDiagnostics},runtime:runtime.rows[0]??null,account:account.rows[0],jobs:history.rows,decisions:decisions.rows,reputation:rankingFields(rank.rows[0]),privateResearch:privateResearch.rows[0]};
 }
