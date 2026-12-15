@@ -1,0 +1,17 @@
+import {readFileSync,writeFileSync,mkdirSync} from "node:fs";
+import {createHash} from "node:crypto";
+import {Script} from "node:vm";
+const artifact=JSON.parse(readFileSync(new URL("../out/VerionSettlementRouter.sol/VerionSettlementRouter.json",import.meta.url),"utf8"));
+const creation=artifact.bytecode.object,runtime=artifact.deployedBytecode.object;
+for(const x of [creation,runtime])if(!/^0x(?:[0-9a-f]{2})+$/i.test(x))throw Error("Invalid bytecode");
+const refs=Object.values(artifact.deployedBytecode.immutableReferences||{}).flat();
+if(!refs.length||refs.some(r=>r.length!==32||!Number.isSafeInteger(r.start)||r.start<0||r.start*2+64>runtime.length-2))throw Error("Unexpected immutable references");
+const commit=process.env.GITHUB_SHA;
+if(!/^[0-9a-f]{40}$/.test(commit||""))throw Error("Source commit required");
+const template=readFileSync(new URL("./deploy-router-wallet.html",import.meta.url),"utf8");
+const html=template.replace("__COMMIT__",commit).replace("__HASH__",createHash("sha256").update(Buffer.from(creation.slice(2),"hex")).digest("hex")).replace("__CREATION__",JSON.stringify(creation)).replace("__RUNTIME__",JSON.stringify(runtime)).replace("__REFS__",JSON.stringify(refs));
+new Script(html.split("<script>")[1].split("</script>")[0]);
+const dir=new URL("../wallet-deployment/",import.meta.url);mkdirSync(dir,{recursive:true});
+writeFileSync(new URL("deploy-router.html",dir),html);
+writeFileSync(new URL("VerionSettlementRouter.json",dir),JSON.stringify({sourceCommit:commit,chainId:4663,abi:artifact.abi,bytecode:creation,deployedBytecode:runtime,immutableReferences:refs},null,2));
+console.log("Built router wallet deployment artifact; no broadcast performed.");
