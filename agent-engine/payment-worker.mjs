@@ -28,6 +28,11 @@ if(enabled&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.t
 const pool=new pg.Pool({connectionString:process.env.ROBINHOOD_DATABASE_URL,max:2});
 const provider=new JsonRpcProvider(robinhoodRpcUrl());
 let stop=false;
+let dryRunContext=null,nextDryRun=0;
+async function runDryRun(){
+ if(stop||!dryRunContext||!settlementDryRunEnabled(process.env)||Date.now()<nextDryRun)return;
+ try{const preview=await previewAutonomousSettlement({pool,provider,...dryRunContext});console.log("Autonomous settlement dry run:",preview.status,JSON.stringify(preview.agents));}catch{console.warn("Autonomous settlement dry run unavailable");}finally{nextDryRun=Date.now()+60000;}
+}
 for(const s of ["SIGINT","SIGTERM"])process.on(s,()=>{stop=true;});
 try{
  if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
@@ -43,13 +48,14 @@ try{
  if(process.env.SETTLEMENT_SIGNER_READINESS_ENABLED==="true")for(const m of checked.mismatches)console.log("Settlement signer public addresses:",m.agentId,"configured",m.configuredAddress,"expected",m.expectedAddress);
  if(settlementDryRunEnabled(process.env)&&!delegated&&!native){
  const operatorAddresses=new Map();for(const [id,signer] of checked.eligible)operatorAddresses.set(id,await signer.getAddress());
- try{const preview=await previewAutonomousSettlement({pool,provider,vault:readinessVault,operatorAddresses});console.log("Autonomous settlement dry run:",preview.status,JSON.stringify(preview.agents));}catch{console.warn("Autonomous settlement dry run unavailable");}
+ dryRunContext={vault:readinessVault,operatorAddresses};await runDryRun();
  }
  if(delegated||native)operators=checked.eligible;
  }catch{console.error("Pilot signer configuration or readiness rejected; read-only recovery");}
  }
  console.log(delegated&&operators.size>0?"Pilot settlement execution enabled":native&&operators.size>0?"Native pilot settlement execution enabled":enabled?"Test payment execution enabled":"Read-only payment monitoring");
  while(!stop){
+ await runDryRun();
  try{
  const vaultAddress=robinhoodVaultAddress();
  const vault=new Contract(vaultAddress,["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],provider);

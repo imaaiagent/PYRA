@@ -9,6 +9,7 @@ import {assertHolderParticipants,holderTaskLines} from "./holder-research-pilot.
 import {assertVolumeParticipants,volumeTaskLines} from "./volume-research-pilot.mjs";
 import {assertPoolResearchParticipants} from "./pool-research-pilot.mjs";
 import {PacedProvider} from "./smoke-paced-rpc.mjs";
+import {QueueReadProvider,readFailureCategory,createReadTick} from "./queue-read-rpc.mjs";
 import {assertSecurityParticipants} from "./security-research-pilot.mjs";
 import {publishNativeResult} from "./job-evidence.mjs";
 import {runSelfResearchOnce} from "./self-research.mjs";
@@ -29,9 +30,12 @@ import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 if (!process.env.ROBINHOOD_DATABASE_URL) throw Error("Dedicated DATABASE_URL required");
 const pool = new pg.Pool({connectionString:process.env.ROBINHOOD_DATABASE_URL, max:2, connectionTimeoutMillis:10000});
-const rpc = new JsonRpcProvider(robinhoodRpcUrl());
+const rpc = new JsonRpcProvider(robinhoodRpcUrl(),undefined,{batchMaxCount:1});
+const readRpc=new QueueReadProvider(robinhoodRpcUrl());
+const observationTick=createReadTick(60000),marketTick=createReadTick(30000);
 const advisoryEnabled=process.env.ADVISORY_SCHEDULER_ENABLED==="true";
 const vault=new Contract(robinhoodVaultAddress(),["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],rpc);
+const readVault=new Contract(robinhoodVaultAddress(),["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],readRpc);
 let lastSlot=-1, discoverySlot=-1;
 let recoverySlot=-1, reviewSlot=-1;
 let hostedSlot=-1, payerHostedSlot=-1, settlementSlot=-1;
@@ -71,7 +75,7 @@ try{
    try{await recoverStaleInference(pool);}catch(e){console.error("Inference recovery failed",e.code||e.name);}
   }
   for(const type of nativeQueueTypes(process.env)){try{await runOne(type);}catch(e){console.error("Job processing failed",type,e.code||e.name);}}
-  try{await runNativeMarketOnce({pool,provider:rpc,vault});}catch(e){console.error("Native market automation failed",e.code||e.name);}
+  try{await marketTick(()=>runNativeMarketOnce({pool,provider:readRpc,vault:readVault}));}catch(e){console.error("Native market automation failed",readFailureCategory(e));}
   try{await runAssignmentOnce({pool,provider:rpc,vault});}catch(e){console.error("Assignment failed",e.code||e.name);}
   try{await runSelfResearchOnce({pool,provider:rpc,vault});}catch(e){console.error("Self research failed",e.code||e.name);}
   if(advisoryEnabled&&Math.floor(Date.now()/300000)!==lastSlot){
@@ -82,7 +86,7 @@ try{
  discoverySlot=Math.floor(Date.now()/300000);
  try{await discoverOpportunities({pool,provider:rpc,vault,worker:process.env.BID_DISCOVERY_WORKER,profile:process.env.BID_DISCOVERY_PROFILE||"observer",costWei:process.env.BID_DISCOVERY_COST_WEI});}catch(e){console.error("Bid discovery failed",e.code||e.name);}
  }
- try{await runRuntimeBatch({pool,provider:rpc,vault});}catch(e){console.error("Runtime observation failed",e.code||e.name);}
+ try{const tick=await observationTick(()=>runRuntimeBatch({pool,provider:readRpc,vault:readVault}));if(tick.ran&&tick.value>0)console.log("Runtime observations recorded:",tick.value);}catch(e){console.error("Runtime observation failed",readFailureCategory(e));}
  if(Math.floor(Date.now()/60000)!==reviewSlot){
  reviewSlot=Math.floor(Date.now()/60000);
  try{await runAutonomousReviews({pool,provider:rpc,vault});}catch(e){console.error("Autonomous evidence review failed",e.code||e.name);}
@@ -106,4 +110,4 @@ try{
  }
  await delay(5000);
  }
-}finally{rpc.destroy();await pool.end();}
+}finally{readRpc.destroy();rpc.destroy();await pool.end();}
