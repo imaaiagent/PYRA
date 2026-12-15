@@ -27,6 +27,53 @@ export async function checkActivation({provider,plan,codeHash,step,expectedEpoch
  }
  if((await provider.getBlock(head.number))?.hash!==head.hash)throw Error("Chain changed");
 }
+
+const events=new Interface([
+ "event PolicyConfigured(uint256 indexed payer,uint256 indexed epoch,address indexed verifier,uint256 maxPayment,uint256 dailyLimit,uint256 totalLimit,uint256 expiresAt)",
+ "event RecipientAllowed(uint256 indexed payer,uint256 indexed epoch,uint256 indexed worker)",
+ "event GasPolicyConfigured(uint256 indexed payer,uint256 indexed epoch,address indexed relayer,uint256 bounty,uint256 totalLimit)",
+ "event GasFunded(uint256 indexed payer,address indexed sender,uint256 amount)",
+ "event PolicyChanged(uint256 indexed id,address operator,uint256 dailyLimit,uint256 maxPayment)"
+]);
+export function activationEvents(receipt,address,name){
+ return receipt.logs.filter(l=>addr(l.address)===addr(address)).flatMap(l=>{try{const p=events.parseLog(l);return p?.name===name?[p.args]:[];}catch{return [];}});
+}
+export function verifyActivationEvents({receipt,plan,step,expectedEpoch}){
+ const one=(address,name)=>{const rows=activationEvents(receipt,address,name);if(rows.length!==1)throw Error("Expected exactly one "+name+" event");return rows[0];};
+ const payer=BigInt(plan.agentId),epoch=BigInt(expectedEpoch)+1n;
+ if(step===0){
+  const p=one(plan.router,"PolicyConfigured");
+  if(p.payer!==payer||p.epoch!==epoch||addr(p.verifier)!==addr(plan.verifier)||p.maxPayment!==parseEther(plan.max)||p.dailyLimit!==parseEther(plan.daily)||p.totalLimit!==parseEther(plan.total)||p.expiresAt!==BigInt(plan.expiresAt))throw Error("Policy event mismatch");
+  const recipients=activationEvents(receipt,plan.router,"RecipientAllowed");
+  if(recipients.length!==plan.workers.length||recipients.some((r,i)=>r.payer!==payer||r.epoch!==epoch||r.worker!==BigInt(plan.workers[i])))throw Error("Recipient event mismatch");
+  if(plan.gasPlan){const g=one(plan.router,"GasPolicyConfigured");if(g.payer!==payer||g.epoch!==epoch||addr(g.relayer)!==addr(plan.gasPlan.relayer)||g.bounty!==BigInt(plan.gasPlan.bountyWei)||g.totalLimit!==BigInt(plan.gasPlan.totalWei))throw Error("Gas policy event mismatch");}
+  else if(activationEvents(receipt,plan.router,"GasPolicyConfigured").length)throw Error("Unexpected gas policy");
+ }else if(plan.gasPlan&&step===1){
+  const g=one(plan.router,"GasFunded");if(g.payer!==payer||addr(g.sender)!==addr(plan.owner)||g.amount!==BigInt(plan.gasPlan.fundingWei))throw Error("Gas deposit event mismatch");
+ }else{
+  const p=one(plan.vault,"PolicyChanged");if(p.id!==payer||addr(p.operator)!==addr(plan.router)||p.dailyLimit!==parseEther(plan.daily)||p.maxPayment!==parseEther(plan.max))throw Error("Vault policy event mismatch");
+ }
+}
+export async function confirmedActivationReceipt(provider,hash){
+ if(!/^0x[0-9a-f]{64}$/i.test(hash)||(await provider.getNetwork()).chainId!==4663n)throw Error("Invalid receipt or network");
+ const receipt=await provider.getTransactionReceipt(hash);
+ if(!receipt||receipt.status!==1||(await provider.getBlockNumber())-receipt.blockNumber+1<12||(await provider.getBlock(receipt.blockNumber))?.hash!==receipt.blockHash)throw Error("Receipt not successful and canonical with 12 confirmations");
+ return receipt;
+}
+export async function verifySubmittedActivation({provider,plan,step,expectedEpoch,hash,codeHash}){
+ const receipt=await confirmedActivationReceipt(provider,hash);
+ const actual=await provider.getTransaction(hash);
+ if(!actual||actual.chainId!==4663n||addr(actual.from)!==addr(plan.owner))throw Error("Owner transaction mismatch");
+ if(keccak256(await provider.getCode(plan.router,receipt.blockNumber))!==codeHash.toLowerCase())throw Error("Receipt router identity mismatch");
+ verifyActivationEvents({receipt,plan,step,expectedEpoch});
+ if(step+1<plan.transactions.length)await checkActivation({provider,plan,codeHash,step:step+1,expectedEpoch});
+ else{
+  const v=new Contract(plan.vault,VAULT_ABI,provider),agent=await v.agents(plan.agentId);
+  if(addr(agent.owner)!==addr(plan.owner)||addr(agent.operator)!==addr(plan.router)||agent.dailyLimit!==parseEther(plan.daily)||agent.maxPayment!==parseEther(plan.max))throw Error("Vault authorization state mismatch");
+ }
+ return hash;
+}
+
 export async function sendActivationStep({provider,eth,plan,codeHash,step,expectedEpoch,onSubmitted}){
  await checkActivation({provider,plan,codeHash,step,expectedEpoch});
  const accounts=await eth.request({method:"eth_accounts"});
@@ -34,8 +81,6 @@ export async function sendActivationStep({provider,eth,plan,codeHash,step,expect
  const tx=plan.transactions[step];
  const hash=await eth.request({method:"eth_sendTransaction",params:[{from:plan.owner,...tx}]});
  onSubmitted?.(hash);
- const receipt=await provider.waitForTransaction(hash,12,180000);
- const actual=await provider.getTransaction(hash);
- if(!receipt||receipt.status!==1||!actual||actual.chainId!==4663n||addr(actual.from)!==addr(plan.owner)||addr(actual.to)!==addr(tx.to)||actual.data!==tx.data||actual.value!==BigInt(tx.value)||(await provider.getBlock(receipt.blockNumber))?.hash!==receipt.blockHash)throw Error("Activation receipt not verified; inspect transaction before retrying");
- return hash;
+ await provider.waitForTransaction(hash,12,180000);
+ return verifySubmittedActivation({provider,plan,step,expectedEpoch,hash,codeHash});
 }
