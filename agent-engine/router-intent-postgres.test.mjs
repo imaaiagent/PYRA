@@ -4,7 +4,7 @@ import pg from "pg";
 import {Wallet,Interface,keccak256,id} from "ethers";
 import {initializeRobinhoodSchema} from "./robinhood-schema.mjs";
 import {routerTypedData,ROUTER_ABI} from "./router-settlement.mjs";
-import {reserveRouterIntent,reconcileRouterIntent} from "./router-intent.mjs";
+import {reserveRouterIntent,reconcileRouterIntent,issueRouterIntent} from "./router-intent.mjs";
 test("router intent reservation is immutable, excludes legacy paths, confirms exact voucher once in PostgreSQL",async()=>{
  const url=process.env.ROBINHOOD_DATABASE_URL,pool=new pg.Pool({connectionString:url,max:4});
  const owner=Wallet.createRandom(),verifier=Wallet.createRandom(),router="0x"+"11".repeat(20),vault="0x"+"22".repeat(20),code="0x6000",routerCodeHash=keccak256(code),jobId="10000000-0000-4000-8000-000000001111",listing="10000000-0000-4000-8000-000000001112",digest="b".repeat(64),payer="1981",worker="1982",reward="1000",deadline=1100;
@@ -26,6 +26,7 @@ test("router intent reservation is immutable, excludes legacy paths, confirms ex
  await pool.query("INSERT INTO nevo_robinhood.open_listings(id,payer_agent,reward_wei,task_type,status,expires_at,matched_job) VALUES($1,$2,$3,'chain_snapshot','matched',now()+interval '1 hour',$4)",[listing,payer,reward,jobId]);
  await pool.query("INSERT INTO nevo_robinhood.market_bids(listing_id,worker_agent,ask_wei) VALUES($1,$2,$3)",[listing,worker,reward]);
  await assert.rejects(reserveRouterIntent({...args,env:{...env,SETTLEMENT_EXECUTION_ENABLED:"true"}}),/disabled/);
+ await assert.rejects(issueRouterIntent({...args,issuer:verifier}),/disabled/);
  await pool.query("INSERT INTO nevo_robinhood.payment_intents(job_id,chain_id,operator_address,nonce,status) VALUES($1,4663,$2,1,'prepared')",[jobId,verifier.address.toLowerCase()]);
  await assert.rejects(reserveRouterIntent(args),/Verified unpaid job required/);
  await pool.query("DELETE FROM nevo_robinhood.payment_intents WHERE job_id=$1",[jobId]);

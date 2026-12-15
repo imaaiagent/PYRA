@@ -8,7 +8,7 @@ import pg from "pg";
 import {initializeRobinhoodSchema} from "./robinhood-schema.mjs";
 import {executeRegisteredTask,verifyRegisteredTask} from "./capability-registry.mjs";
 import {routerTypedData,previewRouterSettlement} from "./router-settlement.mjs";
-import {reserveRouterIntent,reconcileRouterIntent} from "./router-intent.mjs";
+import {issueRouterIntent,reconcileRouterIntent,recoverRouterByEvent} from "./router-intent.mjs";
 const artifact=async name=>JSON.parse(await readFile(new URL("../contracts/out/"+name+".sol/"+name+".json",import.meta.url),"utf8"));
 test("real local EVM and PostgreSQL: two agents share a relayer, exact verified vouchers settle and account independently",{timeout:90000},async()=>{
  // Never use a configured public RPC or a production signing key.
@@ -51,17 +51,22 @@ test("real local EVM and PostgreSQL: two agents share a relayer, exact verified 
   const typed=routerTypedData({routerAddress,job:{id:jobId,payer_agent:payer,worker_agent:"2",reward_wei:String(reward),result_digest:result.digest},epoch:(await router.policy(payer)).epoch,deadline});
   assert.equal(await router.voucherDigest(typed.message),typed.digest,"JS and Solidity EIP-712 digest mismatch");
   const signature=await verifier.signTypedData(typed.domain,typed.types,typed.message);
-  const env={ROUTER_INTENT_PILOT_ENABLED:"true",EXTERNAL_AGENT_ACCESS_MODE:"pilot",SETTLEMENT_PAUSED:"true",ROUTER_TEST_JOB_ID:jobId,ROUTER_TEST_PAYER_AGENT_ID:payer,EXTERNAL_AGENT_PILOT_OWNERS:owner,ROUTER_ADDRESS:routerAddress,ROUTER_CODE_HASH:routerCodeHash,ROBINHOOD_VAULT_ADDRESS:vaultAddress};
+  const env={ROUTER_INTENT_PILOT_ENABLED:"true",ROUTER_VOUCHER_ISSUER_PILOT_ENABLED:"true",EXTERNAL_AGENT_ACCESS_MODE:"pilot",SETTLEMENT_PAUSED:"true",ROUTER_TEST_JOB_ID:jobId,ROUTER_TEST_PAYER_AGENT_ID:payer,EXTERNAL_AGENT_PILOT_OWNERS:owner,ROUTER_ADDRESS:routerAddress,ROUTER_CODE_HASH:routerCodeHash,ROBINHOOD_VAULT_ADDRESS:vaultAddress};
   assert.equal((await previewRouterSettlement({pool,provider,routerAddress,vaultAddress,routerCodeHash,jobId,sessionOwner:owner,deadline,signature})).status,"router_simulation_passed");
-  assert.equal((await reserveRouterIntent({pool,provider,jobId,sessionOwner:owner,deadline,signature,env})).status,"reserved");
-  return {jobId,typed,signature};
+  let issues=0;
+  const issuer={getAddress:()=>verifier.getAddress(),signTypedData:async(...a)=>{issues++;return verifier.signTypedData(...a);}};
+  const issue=()=>issueRouterIntent({pool,provider,jobId,sessionOwner:owner,deadline,env,issuer});
+  const [a,b]=await Promise.all([issue(),issue()]);assert.equal(a.status,"reserved");assert.equal(a.voucherDigest,b.voucherDigest);assert.equal(issues,1);assert.equal(a.signature,undefined);
+  const {rows:[stored]}=await pool.query("SELECT typed,signature FROM nevo_robinhood.router_intents WHERE job_id=$1",[jobId]);
+  assert.equal(stored.typed.digest,typed.digest);
+  return {jobId,typed:stored.typed,signature:stored.signature};
  }
  const one=await prepare(alice,"1"),two=await prepare(carol,"3");
  for(const a of [one,two]){
   const tx=await router.connect(relayer).settle(a.typed.message,a.signature);await tx.wait();
   assert.equal((await reconcileRouterIntent({pool,provider,jobId:a.jobId,txHash:tx.hash})).status,"pending");
   await provider.send("anvil_mine",["0xc"]);
-  assert.equal((await reconcileRouterIntent({pool,provider,jobId:a.jobId,txHash:tx.hash})).status,"confirmed");
+  assert.equal((await recoverRouterByEvent({pool,provider,jobId:a.jobId})).status,"confirmed");
   assert.equal((await reconcileRouterIntent({pool,provider,jobId:a.jobId,txHash:tx.hash})).status,"confirmed");
   await assert.rejects(router.connect(relayer).settle.staticCall(a.typed.message,a.signature));
  }

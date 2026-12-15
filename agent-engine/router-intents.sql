@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS nevo_robinhood.router_intents (
  CHECK((status='confirmed')=(tx_hash IS NOT NULL AND confirmed_block IS NOT NULL)),
  CHECK((tx_hash IS NULL)=(confirmed_block IS NULL))
 );
+ALTER TABLE nevo_robinhood.router_intents ADD COLUMN IF NOT EXISTS observed_from_block bigint CHECK(observed_from_block>0);
 CREATE OR REPLACE FUNCTION nevo_robinhood.guard_router_intent() RETURNS trigger LANGUAGE plpgsql AS $guard$
 DECLARE j nevo_robinhood.jobs%ROWTYPE;
 BEGIN
@@ -29,7 +30,7 @@ BEGIN
   RETURN NEW;
  END IF;
  SELECT * INTO j FROM nevo_robinhood.jobs WHERE id=NEW.job_id FOR UPDATE;
- IF NOT FOUND OR j.status<>'pending' OR j.approval_signature IS NOT NULL OR j.payer_agent<>NEW.payer_agent OR j.worker_agent<>NEW.worker_agent OR j.reward_wei<>NEW.reward_wei OR NEW.status<>'reserved' THEN RAISE EXCEPTION 'router job binding mismatch'; END IF;
+ IF NOT FOUND OR j.status<>'pending' OR j.approval_signature IS NOT NULL OR j.payer_agent<>NEW.payer_agent OR j.worker_agent<>NEW.worker_agent OR j.reward_wei<>NEW.reward_wei OR NEW.status<>'reserved' OR NEW.observed_from_block IS NULL THEN RAISE EXCEPTION 'router job binding mismatch'; END IF;
  IF EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents WHERE job_id=NEW.job_id) OR EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts WHERE job_id=NEW.job_id) OR EXISTS(SELECT 1 FROM nevo_robinhood.native_settlement_reservations WHERE job_id=NEW.job_id) OR EXISTS(SELECT 1 FROM nevo_robinhood.settlement_reservations WHERE job_id=NEW.job_id) OR EXISTS(SELECT 1 FROM nevo_robinhood.external_job_proposals WHERE job_id=NEW.job_id) THEN RAISE EXCEPTION 'legacy settlement already exists'; END IF;
  RETURN NEW;
 END $guard$;

@@ -19,7 +19,7 @@ export function routerTypedData({routerAddress,job,epoch,deadline}){
 // attempt. No vouchers are issued here; no state is reserved, no signer is loaded.
 // A future issuer must repeat this in a coordinated transaction and persist its
 // one immutable voucher before sharing it with a relayer.
-export async function previewRouterSettlement({pool,provider,routerAddress,routerCodeHash,vaultAddress,jobId,sessionOwner,deadline,signature,verify=verifyRegisteredTask,contract}){
+export async function prepareRouterCandidate({pool,provider,routerAddress,routerCodeHash,vaultAddress,jobId,sessionOwner,deadline,verify=verifyRegisteredTask,contract}){
  if(!uuid.test(jobId||"")||!hash.test(routerCodeHash||"")||(await provider.getNetwork()).chainId!==4663n)throw Error("Invalid router configuration");
  routerAddress=addr(routerAddress);vaultAddress=addr(vaultAddress);const owner=addr(sessionOwner);
  const head=await provider.getBlock("latest");
@@ -37,9 +37,19 @@ export async function previewRouterSettlement({pool,provider,routerAddress,route
  if(addr(p.owner)!==owner||deadline>Number(p.terms.expiresAt)||BigInt(p.terms.expiresAt)<=BigInt(head.timestamp))throw Error("Owner or policy mismatch");
  const typed=routerTypedData({routerAddress,job:j,epoch:p.epoch,deadline});
  if(await r.settled(typed.message.jobId,at))throw Error("Already settled");
- if(addr(verifyTypedData(typed.domain,typed.types,typed.message,signature))!==addr(p.terms.verifier))throw Error("Verifier mismatch");
- if(await r.checkVoucher(typed.message,signature,at)!==typed.digest||(await provider.getBlock(head.number))?.hash!==head.hash)throw Error("Router simulation failed or block changed");
+ const verifier=addr(p.terms.verifier);
+ if((await provider.getBlock(head.number))?.hash!==head.hash)throw Error("Router candidate block changed");
+ return {typed,verifier,head,contract:r,owner,jobId};
+}
+export async function checkSignedRouterCandidate({provider,candidate,signature}){
+ const {typed,verifier,head,contract:r,jobId}=candidate;
+ if(typeof signature!=="string"||!/^0x[0-9a-f]{130}$/i.test(signature)||addr(verifyTypedData(typed.domain,typed.types,typed.message,signature))!==verifier)throw Error("Verifier mismatch");
+ if(await r.checkVoucher(typed.message,signature,{blockTag:head.number})!==typed.digest||(await provider.getBlock(head.number))?.hash!==head.hash)throw Error("Router simulation failed or block changed");
  return {status:"router_simulation_passed",jobId,checkedBlock:head.number,voucherDigest:typed.digest,typed,paymentAuthorized:false,broadcast:false};
+}
+export async function previewRouterSettlement(args){
+ const candidate=await prepareRouterCandidate(args);
+ return checkSignedRouterCandidate({provider:args.provider,candidate,signature:args.signature});
 }
 // Confirm a persisted exact voucher against BOTH router and vault events. Read-only;
 // caller is responsible for immutable intent persistence and accounting transition.
