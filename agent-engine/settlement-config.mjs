@@ -1,13 +1,19 @@
 import {getAddress,verifyMessage,ZeroAddress} from "ethers";
 import {settlementPolicyMessage} from "./settlement-policy.mjs";
 import {externalOwnerAllowed} from "./external-agents.mjs";
+// Consent storage only: never release a payment path or expand the existing pilot allowlist.
+export function settlementConsentAvailable(env={}){
+ if(env.EXTERNAL_AGENT_ACCESS_MODE!=="pilot")return false;
+ if(env.SETTLEMENT_POLICY_ENABLED==="true"&&env.EXTERNAL_AGENT_ENABLED==="true")return true;
+ return env.SETTLEMENT_CONSENT_STORAGE_PILOT_ENABLED==="true"&&["ROBINHOOD_SETTLEMENT_RELEASE","SETTLEMENT_EXECUTION_ENABLED","NATIVE_SETTLEMENT_EXECUTION_ENABLED","PAYMENT_EXECUTION_ENABLED","SETTLEMENT_AUTO_APPROVAL_ENABLED"].every(k=>env[k]!=="true");
+}
 export async function configureSettlement({pool,provider,vault,input,sessionOwner,env=process.env,now=Math.floor(Date.now()/1000)}){
  if(!input||Object.keys(input).sort().join(",")!=="agentId,dailyBudgetWei,enabled,maxGasWei,maxPaymentWei,nonce,operator,signature,totalBudgetWei,validUntil")throw Error("Invalid settlement input");
  const {signature,...policy}=input;
  if(typeof signature!=="string"||signature.length>200)throw Error("Invalid signature");
  const message=settlementPolicyMessage(policy);
  if(policy.validUntil<=now||policy.validUntil>now+30*86400||Math.abs(policy.nonce-now)>300)throw Error("Invalid consent window");
- if(policy.enabled&&(env.SETTLEMENT_POLICY_ENABLED!=="true"||env.EXTERNAL_AGENT_ENABLED!=="true"||env.EXTERNAL_AGENT_ACCESS_MODE!=="pilot"))throw Error("Settlement consent unavailable");
+ if(policy.enabled&&!settlementConsentAvailable(env))throw Error(env.SETTLEMENT_CONSENT_STORAGE_PILOT_ENABLED==="true"?"Consent storage requires restricted pilot and disabled payment execution":"Settlement consent unavailable");
  if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  const owner=getAddress(verifyMessage(message,signature)).toLowerCase();
  if(typeof sessionOwner!=="string"||sessionOwner.toLowerCase()!==owner)throw Error("Owner session mismatch");
@@ -27,5 +33,5 @@ export async function configureSettlement({pool,provider,vault,input,sessionOwne
  }catch(e){await c.query("ROLLBACK").catch(()=>{});throw e;}finally{c.release();}
 }
 
-const safeConsentErrors=new Set(["Invalid settlement input","Invalid signature","Invalid settlement amount","Invalid settlement policy","Invalid consent window","Settlement consent unavailable","Wrong chain","Owner session mismatch","Agent runtime profile required","Owner mismatch","Owner not in settlement pilot","Operator or vault limit mismatch","Stale settlement consent"]);
+const safeConsentErrors=new Set(["Invalid settlement input","Invalid signature","Invalid settlement amount","Invalid settlement policy","Invalid consent window","Settlement consent unavailable","Consent storage requires restricted pilot and disabled payment execution","Wrong chain","Owner session mismatch","Agent runtime profile required","Owner mismatch","Owner not in settlement pilot","Operator or vault limit mismatch","Stale settlement consent"]);
 export function settlementConsentError(e){return safeConsentErrors.has(e?.message)?e.message:"Consent verification unavailable";}
