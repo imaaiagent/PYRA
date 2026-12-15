@@ -1,3 +1,4 @@
+import {auditRouterPilot} from "./router-pilot-readiness.mjs";
 import {assertRouterServiceRole} from "./router-queue-config.mjs";
 import {runRouterRuntimeTick} from "./router-runtime-pilot.mjs";
 import {assertRouterPilot} from "./router-pilot-worker.mjs";
@@ -53,6 +54,7 @@ async function runDryRun(){
 for(const s of ["SIGINT","SIGTERM"])process.on(s,()=>{stop=true;});
 try{
  if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
+ if(process.env.ROUTER_READINESS_AUDIT_ENABLED==="true")await auditRouterPilot({pool,provider:provider,role:"relayer"});
  if(routerMode){
   console.log("Restricted router payment worker; legacy paths disabled");
   while(!stop){

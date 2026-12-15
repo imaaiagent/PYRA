@@ -1,3 +1,4 @@
+import {auditRouterPilot} from "./router-pilot-readiness.mjs";
 import {assertRouterServiceRole} from "./router-queue-config.mjs";
 import {runRouterRuntimeTick} from "./router-runtime-pilot.mjs";
 import {runNativeMarketOnce} from "./native-market-automation.mjs";
@@ -84,6 +85,7 @@ async function runOne(type="chain_snapshot"){
 }
 try{
  await initializeRobinhoodSchema(pool);
+ if(process.env.ROUTER_READINESS_AUDIT_ENABLED==="true")await auditRouterPilot({pool,provider:rpc,role:"verifier"});
  while(!stopping){
   if(process.env.ROUTER_RUNTIME_ENABLED==="true"&&Math.floor(Date.now()/15000)!==routerSlot){
    routerSlot=Math.floor(Date.now()/15000);
