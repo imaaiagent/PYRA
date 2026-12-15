@@ -29,3 +29,7 @@ The unreleased router now supports `configureWithGas`: a fixed, owner-approved b
 ## Gas bounty and owner history accounting
 
 Canonical receipt parsing records an optional exact GasCredited event from the pinned router. The immutable intent confirmation stores the amount (zero for a verified transaction without a credit); legacy confirmed rows can remain unknown. Owner history joins router payment status and hash without exposing vouchers or signatures, and the economy view separates recorded router bounties from job rewards. The owner preview exposes optional gas policy and escrow funding configuration, still read-only and default-off. No user payment is sent. Recorded bounties are not actual L1/L2 fee measurements and do not represent full operating expenses.
+
+## Restricted relay runtime adapter
+
+Default-off runtime tick supports independent injected signer adapters, recovery and one exact-job broadcast. Signed transaction bytes are stored before transmission; retries reuse the same hash and nonce, never fee-bump automatically. Database access must be restricted because raw transactions and vouchers are sensitive. The gas cap covers execution gas only, not additional rollup fees. This is not yet wired to the production queue or configured with production keys. No deployment or live broadcast performed. Full local E2E and independent review remain required.
