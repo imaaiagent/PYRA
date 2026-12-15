@@ -8,7 +8,7 @@ import {reserveRouterIntent,reconcileRouterIntent} from "./router-intent.mjs";
 test("router intent reservation is immutable, excludes legacy paths, confirms exact voucher once in PostgreSQL",async()=>{
  const url=process.env.ROBINHOOD_DATABASE_URL,pool=new pg.Pool({connectionString:url,max:4});
  const owner=Wallet.createRandom(),verifier=Wallet.createRandom(),router="0x"+"11".repeat(20),vault="0x"+"22".repeat(20),code="0x6000",routerCodeHash=keccak256(code),jobId="10000000-0000-4000-8000-000000001111",listing="10000000-0000-4000-8000-000000001112",digest="b".repeat(64),payer="1981",worker="1982",reward="1000",deadline=1100;
- const task={type:"chain_snapshot"},result={digest,paymentAuthorized:false,result:{blockNumber:80}},evidence={state:"evidence_verified",resultDigest:digest,paymentAuthorized:false,taskType:"chain_snapshot"};
+ const task={type:"chain_snapshot"},result={digest,paymentAuthorized:false,result:{blockNumber:80,timestamp:900}},evidence={state:"evidence_verified",resultDigest:digest,paymentAuthorized:false,taskType:"chain_snapshot"};
  const env={ROBINHOOD_SCHEMA_APPLY:"true",ROBINHOOD_DATABASE_URL:url,ROUTER_INTENT_PILOT_ENABLED:"true",EXTERNAL_AGENT_ACCESS_MODE:"pilot",SETTLEMENT_PAUSED:"true",ROUTER_TEST_JOB_ID:jobId,ROUTER_TEST_PAYER_AGENT_ID:payer,EXTERNAL_AGENT_PILOT_OWNERS:owner.address,ROUTER_ADDRESS:router,ROUTER_CODE_HASH:routerCodeHash,ROBINHOOD_VAULT_ADDRESS:vault};
  const typed=routerTypedData({routerAddress:router,job:{id:jobId,payer_agent:payer,worker_agent:worker,reward_wei:reward,result_digest:digest},epoch:1n,deadline}),signature=await verifier.signTypedData(typed.domain,typed.types,typed.message),m=typed.message;
  const abi=new Interface(ROUTER_ABI),va=new Interface(["event NevoPayment(uint256 indexed from,uint256 indexed to,uint256 amount)"]),txHash=id("router receipt fixture"),blockHash=id("canonical fixture");
@@ -21,7 +21,7 @@ test("router intent reservation is immutable, excludes legacy paths, confirms ex
  try{
  await initializeRobinhoodSchema(pool,env);
  await pool.query("INSERT INTO nevo_robinhood.runtime_profiles(agent_id,owner,config,signature_expiry) VALUES($1,$2,$3,2000)",[payer,owner.address.toLowerCase(),{enabled:true}]);
- await pool.query("INSERT INTO nevo_robinhood.jobs(id,payer_agent,worker_agent,reward_wei,task,result) VALUES($1,$2,$3,$4,$5,$6)",[jobId,payer,worker,reward,task,result]);
+ await pool.query("INSERT INTO nevo_robinhood.jobs(id,payer_agent,worker_agent,reward_wei,task,result,created_at) VALUES($1,$2,$3,$4,$5,$6,$7)",[jobId,payer,worker,reward,task,result,new Date(800000)]);
  await pool.query("INSERT INTO nevo_robinhood.native_job_evidence(job_id,task_type,result_digest,evidence) VALUES($1,'chain_snapshot',$2,$3)",[jobId,digest,evidence]);
  await pool.query("INSERT INTO nevo_robinhood.open_listings(id,payer_agent,reward_wei,task_type,status,expires_at,matched_job) VALUES($1,$2,$3,'chain_snapshot','matched',now()+interval '1 hour',$4)",[listing,payer,reward,jobId]);
  await pool.query("INSERT INTO nevo_robinhood.market_bids(listing_id,worker_agent,ask_wei) VALUES($1,$2,$3)",[listing,worker,reward]);

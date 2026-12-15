@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {Wallet,Interface,keccak256,id} from "ethers";
 import {routerTypedData,previewRouterSettlement,inspectRouterReceipt,ROUTER_ABI} from "./router-settlement.mjs";
 const routerAddress="0x"+"11".repeat(20),vaultAddress="0x"+"22".repeat(20),owner=Wallet.createRandom().address,verifier=Wallet.createRandom(),code="0x6000",routerCodeHash=keccak256(code),jobId="00000000-0000-4000-8000-000000000001",digest="a".repeat(64),deadline=1100;
-const job={id:jobId,payer_agent:"1",worker_agent:"2",reward_wei:"1000",status:"pending",task:{type:"chain_snapshot"},task_type:"chain_snapshot",result_digest:digest,result:{digest,paymentAuthorized:false,result:{blockNumber:80}},evidence:{state:"evidence_verified",resultDigest:digest,paymentAuthorized:false,taskType:"chain_snapshot"}};
+const job={id:jobId,payer_agent:"1",worker_agent:"2",reward_wei:"1000",status:"pending",created_at:new Date(800000).toISOString(),checked_at:new Date(950000).toISOString(),task:{type:"chain_snapshot"},task_type:"chain_snapshot",result_digest:digest,result:{digest,paymentAuthorized:false,result:{blockNumber:80,timestamp:900}},evidence:{state:"evidence_verified",resultDigest:digest,paymentAuthorized:false,taskType:"chain_snapshot"}};
 const abi=new Interface(ROUTER_ABI),vaultAbi=new Interface(["event NevoPayment(uint256 indexed from,uint256 indexed to,uint256 amount)"]);
 async function fixture(){
  const typed=routerTypedData({routerAddress,job,epoch:1n,deadline}),signature=await verifier.signTypedData(typed.domain,typed.types,typed.message),m=typed.message,txHash=id("test transaction"),blockHash=id("block");

@@ -102,3 +102,37 @@ jobs:
         env:
           ROBINHOOD_DATABASE_URL: postgresql://verion:ci-only-password@127.0.0.1:5432/verion_ci
           ROBINHOOD_VAULT_ADDRESS: "0x1111111111111111111111111111111111111111"
+
+  router-local-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: verion
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: verion_router_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U verion -d verion_router_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: foundry-rs/foundry-toolchain@v1
+      - run: forge build
+        working-directory: contracts
+      - run: npm install --ignore-scripts --no-audit --no-fund
+        working-directory: agent-engine
+      - run: node --test router-local-e2e.test.mjs
+        working-directory: agent-engine
+        env:
+          ROUTER_LOCAL_TEST_DATABASE_URL: postgresql://verion:ci-only-password@127.0.0.1:5432/verion_router_ci
+          PAYMENT_EXECUTION_ENABLED: "false"
+          SETTLEMENT_EXECUTION_ENABLED: "false"
