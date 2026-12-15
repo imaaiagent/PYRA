@@ -38,7 +38,7 @@ export async function previewRouterSettlement({pool,provider,routerAddress,route
  if(await r.settled(typed.message.jobId,at))throw Error("Already settled");
  if(addr(verifyTypedData(typed.domain,typed.types,typed.message,signature))!==addr(p.terms.verifier))throw Error("Verifier mismatch");
  if(await r.checkVoucher(typed.message,signature,at)!==typed.digest||(await provider.getBlock(head.number))?.hash!==head.hash)throw Error("Router simulation failed or block changed");
- return {status:"router_simulation_passed",jobId,checkedBlock:head.number,voucherDigest:typed.digest,paymentAuthorized:false,broadcast:false};
+ return {status:"router_simulation_passed",jobId,checkedBlock:head.number,voucherDigest:typed.digest,typed,paymentAuthorized:false,broadcast:false};
 }
 // Confirm a persisted exact voucher against BOTH router and vault events. Read-only;
 // caller is responsible for immutable intent persistence and accounting transition.
