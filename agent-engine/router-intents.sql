@@ -19,7 +19,19 @@ CREATE TABLE IF NOT EXISTS nevo_robinhood.router_intents (
  CHECK((tx_hash IS NULL)=(confirmed_block IS NULL))
 );
 ALTER TABLE nevo_robinhood.router_intents ADD COLUMN IF NOT EXISTS observed_from_block bigint CHECK(observed_from_block>0);
-ALTER TABLE nevo_robinhood.router_intents ADD COLUMN IF NOT EXISTS gas_bounty_wei numeric(78,0) CHECK(gas_bounty_wei>=0 AND status='confirmed');
+ALTER TABLE nevo_robinhood.router_intents ADD COLUMN IF NOT EXISTS gas_bounty_wei numeric(78,0);
+-- Reserved intents and legacy confirmed intents have no recorded bounty yet.
+-- Replace the previous unnamed check only if it refers to gas_bounty_wei.
+DO $gas_check$
+DECLARE c record;
+BEGIN
+ FOR c IN SELECT conname FROM pg_constraint WHERE conrelid='nevo_robinhood.router_intents'::regclass AND contype='c' AND conname<>'router_intents_gas_bounty_check' AND pg_get_constraintdef(oid) LIKE '%gas_bounty_wei%' LOOP
+  EXECUTE format('ALTER TABLE nevo_robinhood.router_intents DROP CONSTRAINT %I',c.conname);
+ END LOOP;
+ IF NOT EXISTS(SELECT 1 FROM pg_constraint WHERE conrelid='nevo_robinhood.router_intents'::regclass AND conname='router_intents_gas_bounty_check') THEN
+  ALTER TABLE nevo_robinhood.router_intents ADD CONSTRAINT router_intents_gas_bounty_check CHECK(gas_bounty_wei IS NULL OR (gas_bounty_wei>=0 AND status='confirmed'));
+ END IF;
+END $gas_check$;
 CREATE OR REPLACE FUNCTION nevo_robinhood.guard_router_intent() RETURNS trigger LANGUAGE plpgsql AS $guard$
 DECLARE j nevo_robinhood.jobs%ROWTYPE;
 BEGIN
