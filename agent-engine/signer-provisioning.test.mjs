@@ -1,0 +1,20 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {Wallet,ZeroAddress,id} from "ethers";
+import {requestDedicatedSigner,provisionRequestedSigner,signerProvisionMessage} from "./signer-provisioning.mjs";
+async function fixture(){
+ const wallet=Wallet.createRandom(),owner=wallet.address.toLowerCase(),operator=Wallet.createRandom().address.toLowerCase(),vaultAddress="0x"+"11".repeat(20),now=1700000000,agentId="2",expiresAt=now+60;
+ const env={SIGNER_PROVISIONING_PILOT_ENABLED:"true",EXTERNAL_AGENT_ACCESS_MODE:"pilot",EXTERNAL_AGENT_PILOT_OWNERS:owner,ROBINHOOD_VAULT_ADDRESS:vaultAddress};
+ const signature=await wallet.signMessage(signerProvisionMessage({agentId,owner,vaultAddress,expiresAt}));
+ const state={queries:[],calls:0,owner,operator:ZeroAddress,row:{agent_id:agentId,owner,vault:vaultAddress,request_id:id(["verion-signer-v1","4663",vaultAddress,agentId,owner].join(":")),expires_at:String(expiresAt),signature,state:"requested"}};
+ const query=async(sql,args)=>{state.queries.push({sql,args});if(sql.startsWith("SELECT"))return {rows:[state.row]};return {rowCount:1};};
+ const pool={query,connect:async()=>({query,release(){}})};
+ const provider={getNetwork:async()=>({chainId:4663n}),getCode:async()=>"0x"};
+ const vault={getAddress:async()=>vaultAddress,agents:async()=>({owner:state.owner,operator:state.operator})};
+ const adapter={createOrGet:async x=>{state.calls++;assert.equal(x.requestId,state.row.request_id);return {address:operator,keyRef:"kms-key-2"};}};
+ return {state,owner,operator,args:{pool,provider,vault,env},request:{input:{agentId,expiresAt,signature},sessionOwner:owner,now},provision:{agentId,adapter,clock:()=>now}};
+}
+test("owner signed request is bound to chain vault and agent, and cannot grant payment authority",async()=>{const f=await fixture();const r=await requestDedicatedSigner({...f.args,...f.request});assert.equal(r.status,"requested");assert.equal(r.paymentAuthorized,false);assert.equal(f.state.calls,0);assert.equal(f.state.queries.length,1);assert.equal(f.state.queries[0].args[3],f.state.row.request_id);await assert.rejects(requestDedicatedSigner({...f.args,...f.request,input:{...f.request.input,agentId:"3"}}));});
+test("disabled release, wrong owner, existing operator and wrong chain reject before storage",async()=>{for(const change of [f=>{f.args.env.SIGNER_PROVISIONING_PILOT_ENABLED="false";},f=>{f.args.env.NATIVE_AUTONOMOUS_EXECUTION_ENABLED="true";},f=>{f.state.owner=f.operator;},f=>{f.state.operator=f.operator;},f=>{f.args.provider.getNetwork=async()=>({chainId:1n});}]){const f=await fixture();change(f);await assert.rejects(requestDedicatedSigner({...f.args,...f.request}));assert.equal(f.state.queries.length,0);}});
+test("idempotent adapter result stores only opaque reference and public address, not readiness",async()=>{const f=await fixture();const r=await provisionRequestedSigner({...f.args,...f.provision});assert.equal(r.operatorAddress,f.operator);assert.equal(r.signerReady,false);assert.equal(r.paymentAuthorized,false);assert.deepEqual(f.state.queries.find(x=>x.sql.startsWith("UPDATE")).args,["2",f.operator,"kms-key-2"]);f.state.row.state="provisioned";assert.equal((await provisionRequestedSigner({...f.args,...f.provision})).status,"unchanged");assert.equal(f.state.calls,1);});
+test("provider failures, key material, changed owner and expiry fail closed",async()=>{for(const change of [f=>{f.provision.adapter.createOrGet=async()=>{throw Error("sensitive provider data");};},f=>{f.provision.adapter.createOrGet=async()=>({address:f.operator,keyRef:"kms-key-2",privateKey:"secret"});},f=>{f.provision.adapter.createOrGet=async()=>({address:f.operator,keyRef:"a".repeat(64)});},f=>{f.provision.adapter.createOrGet=async()=>{f.state.owner=f.operator;return {address:f.operator,keyRef:"kms-key-2"};};},f=>{f.provision.clock=()=>1700000061;}]){const f=await fixture();change(f);await assert.rejects(provisionRequestedSigner({...f.args,...f.provision}),{message:"Signer provisioning rejected or unavailable"});assert.equal(f.state.queries.at(-1).sql,"ROLLBACK");assert.equal(f.state.queries.some(x=>x.sql.startsWith("UPDATE")),false);}});
