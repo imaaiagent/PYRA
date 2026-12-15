@@ -34,5 +34,38 @@ test("upstream v0.8 EntryPoint executes owner operation and charges agent prefun
   assert.equal((await p.getBalance(await beneficiary.getAddress()))-beneficiaryBefore,event.actualGasCost);
   assert.equal(await ep.getNonce(sender,0),1n);
   await assert.rejects(ep.handleOps.staticCall([op],await beneficiary.getAddress()));
+  // Actual vault and settlement router, no separate relayer bounty.
+  const deploy=async(name)=>{const a=artifact("../contracts/out/"+name+".sol/"+name+".json");const c=await new ContractFactory(a.abi,a.bytecode.object,deployer).deploy(...(name==="VerionSettlementRouter"?[await vault.getAddress()]:[]));await c.waitForDeployment();return c;};
+  const vault=await deploy("VerionAgentVault");
+  const router=await deploy("VerionSettlementRouter");
+  const ownerSigner=owner.connect(p),verifier=Wallet.createRandom(),session=Wallet.createRandom();
+  await (await deployer.sendTransaction({to:owner.address,value:parseEther("1")})).wait();
+  await (await vault.register()).wait();
+  await (await vault.connect(ownerSigner).register()).wait();
+  const reward=parseEther("0.001"),capital=reward*2n;
+  await (await vault.deposit(2,{value:capital})).wait();
+  const expiry=(await p.getBlock("latest")).timestamp+3600;
+  await (await router.connect(ownerSigner).configure(2,[verifier.address,reward,capital,capital,expiry],[1])).wait();
+  await (await vault.connect(ownerSigner).setPolicy(2,await router.getAddress(),capital,reward)).wait();
+  const {keccak256,id}=await import("ethers");
+  const routerAddress=await router.getAddress(),routerHash=keccak256(await p.getCode(routerAddress));
+  await (await account.connect(ownerSigner).configureSession(session.address,routerAddress,routerHash,2,reward,capital,parseEther("0.01"),parseEther("0.02"),expiry,[1])).wait();
+  const voucher={jobId:id("local job"),payer:2,worker:1,reward,evidenceDigest:id("local evidence"),epoch:1,deadline:expiry-1};
+  const signature=verifier.signingKey.sign(await router.voucherDigest(voucher)).serialized;
+  const sessionOp={...op,nonce:await ep.getNonce(sender,0),callData:account.interface.encodeFunctionData("executeSession",[1,voucher,signature]),accountGasLimits:pack(500000n,500000n),preVerificationGas:100000n,signature:"0x"};
+  const sessionDigest=await ep.getUserOpHash(sessionOp);sessionOp.signature=session.signingKey.sign(sessionDigest).serialized;
+  const gasBefore=(await p.getBalance(sender))+(await ep.balanceOf(sender));
+  const settled=await (await ep.handleOps([sessionOp],await beneficiary.getAddress(),{gasLimit:3000000})).wait();
+  const se=settled.logs.flatMap(l=>{try{const e=ep.interface.parseLog(l);return e?.name==="UserOperationEvent"?[e.args]:[];}catch{return [];}})[0];
+  assert.ok(se);assert.equal(se.success,true);assert.equal(se.userOpHash,sessionDigest);
+  assert.equal((await vault.agents(1)).balance,reward);
+  assert.equal((await vault.agents(2)).balance,capital-reward);
+  assert.equal(await router.settled(voucher.jobId),true);
+  assert.equal(gasBefore-(await p.getBalance(sender))-(await ep.balanceOf(sender)),se.actualGasCost);
+  assert.equal((await account.session()).remainingGas,parseEther("0.02")-1100000n*2000000000n);
+  assert.equal((await account.session()).remainingReward,reward);
+  const replay={...sessionOp,nonce:await ep.getNonce(sender,0),signature:"0x"};
+  replay.signature=session.signingKey.sign(await ep.getUserOpHash(replay)).serialized;
+  await assert.rejects(ep.handleOps.staticCall([replay],await beneficiary.getAddress()));
  }finally{p.destroy();child.kill();}
 });
