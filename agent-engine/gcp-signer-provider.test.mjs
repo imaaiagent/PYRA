@@ -4,7 +4,7 @@ import {generateKeyPairSync} from "node:crypto";
 import {computeAddress,id} from "ethers";
 import {createGcpSignerProvider,crc32c} from "./gcp-signer-provider.mjs";
 const ring="projects/verion-test/locations/us-east1/keyRings/pilot",owner="0x"+"11".repeat(20),vaultAddress="0x"+"22".repeat(20),algorithm="EC_SIGN_SECP256K1_SHA256";
-const input={chainId:4663,agentId:"2",owner,vaultAddress,requestId:id(["verion-signer-v1","4663",vaultAddress,"2",owner].join(":"))};
+const input={keyRing:ring,chainId:4663,agentId:"2",owner,vaultAddress,requestId:id(["verion-signer-v1","4663",vaultAddress,"2",owner].join(":"))};
 function fixture({exists=false,conflict=false,curve="secp256k1"}={}){
  const {publicKey}=generateKeyPairSync("ec",{namedCurve:curve}),pem=publicKey.export({format:"pem",type:"spki"}),jwk=publicKey.export({format:"jwk"});
  const address=curve==="secp256k1"?computeAddress("0x04"+Buffer.from(jwk.x,"base64url").toString("hex")+Buffer.from(jwk.y,"base64url").toString("hex")).toLowerCase():null;
@@ -26,7 +26,7 @@ function fixture({exists=false,conflict=false,curve="secp256k1"}={}){
 }
 test("CRC32C known vector",()=>assert.equal(crc32c("123456789"),0xe3069283));
 test("creates a unique HSM key, derives address, then reuses it without new key creation",async()=>{
- const f=fixture(),expected={address:f.address,keyRef:f.keyId};
+ const f=fixture(),expected={address:f.address,keyRef:f.keyId,keyVersionResource:ring+"/cryptoKeys/"+f.keyId+"/cryptoKeyVersions/1"};
  assert.deepEqual(await f.provider.createOrGet(input),expected);
  assert.deepEqual(await f.provider.createOrGet(input),expected);
  assert.equal(f.state.calls.filter(c=>c.method==="POST").length,1);
@@ -45,3 +45,5 @@ test("bad ring, token or provider errors do not expose credentials",async()=>{
  const p=createGcpSignerProvider({keyRing:ring,getAccessToken:async()=>{throw Error("secret");},fetchImpl:async()=>{throw Error("unexpected");}});
  await assert.rejects(p.createOrGet(input),{message:"KMS signer provisioning unavailable or invalid"});
 });
+
+test("mismatched pinned key ring rejects before any cloud request",async()=>{const f=fixture();await assert.rejects(f.provider.createOrGet({...input,keyRing:ring+"-other"}));assert.equal(f.state.calls.length,0);});

@@ -43,6 +43,7 @@ export function createGcpSignerProvider({keyRing,getAccessToken,fetchImpl=global
  }
  return Object.freeze({async createOrGet(input){
   try{
+   if(input?.keyRing!==keyRing)throw invalid();
    const {owner,keyId,labels}=binding(input),name=keyRing+"/cryptoKeys/"+keyId,version=name+"/cryptoKeyVersions/1";
    let k=await call(name);
    if(k.status===404){
@@ -58,7 +59,7 @@ export function createGcpSignerProvider({keyRing,getAccessToken,fetchImpl=global
    if(pub?.name!==version||pub.algorithm!==algorithm||pub.protectionLevel!==protectionLevel||typeof pub.pem!=="string"||pub.pem.length>2048||String(crc32c(pub.pem))!==pub.pemCrc32c)throw invalid();
    const address=deriveAddress(pub.pem);
    if(address===owner||address===ZeroAddress)throw invalid();
-   return {address,keyRef:keyId};
+   return {address,keyRef:keyId,keyVersionResource:version};
   }catch{throw invalid();}
  }});
 }

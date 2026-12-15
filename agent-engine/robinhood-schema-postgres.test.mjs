@@ -43,3 +43,23 @@ test("real PostgreSQL stores only current owner discovery revisions and invalida
  assert.equal((await runBackgroundDiscovery({...args,now:now+1000})).recorded,0);
  }finally{await pool.query("DELETE FROM nevo_robinhood.owner_discovery_snapshots WHERE agent_id=$1",[agent]).catch(()=>{});await pool.query("DELETE FROM nevo_robinhood.agent_capability_preferences WHERE agent_id=$1",[agent]).catch(()=>{});await pool.query("DELETE FROM nevo_robinhood.runtime_profiles WHERE agent_id=$1",[agent]).catch(()=>{});await pool.query("DELETE FROM nevo_robinhood.open_listings WHERE id=$1",[id]).catch(()=>{});await pool.end();}
 });
+
+test("real PostgreSQL pins signer ring and version, rejects cross-ring changes and duplicate resources",async()=>{
+ const url=process.env.ROBINHOOD_DATABASE_URL,pool=new pg.Pool({connectionString:url,max:2});
+ const a="987654322",b="987654323",owner="0x"+"11".repeat(20),vault="0x"+"22".repeat(20),op="0x"+"33".repeat(20),ring="projects/verion-test/locations/us-east1/keyRings/pilot",keyRef="verion-"+"a".repeat(43),resource=ring+"/cryptoKeys/"+keyRef+"/cryptoKeyVersions/1";
+ const insert="INSERT INTO nevo_robinhood.signer_provision_requests(agent_id,owner,vault,request_id,expires_at,signature,key_ring) VALUES($1,$2,$3,$4,123,'fixture',$5)";
+ try{
+ await initializeRobinhoodSchema(pool,{ROBINHOOD_DATABASE_URL:url,ROBINHOOD_SCHEMA_APPLY:"true"});
+ await assert.rejects(pool.query(insert,[a,owner,vault,"0x"+"11".repeat(32),null]),/pinned ring/);
+ await pool.query(insert,[a,owner,vault,"0x"+"11".repeat(32),ring]);
+ await assert.rejects(pool.query("UPDATE nevo_robinhood.signer_provision_requests SET key_ring=$2 WHERE agent_id=$1",[a,ring+"-other"]),/immutable/);
+ const update="UPDATE nevo_robinhood.signer_provision_requests SET state='provisioned',operator_address=$2,key_ref=$3,key_version_resource=$4 WHERE agent_id=$1";
+ await assert.rejects(pool.query(update,[a,op,keyRef,resource.replace("/1","/2")]),/check constraint/);
+ await pool.query(update,[a,op,keyRef,resource]);
+ await initializeRobinhoodSchema(pool,{ROBINHOOD_DATABASE_URL:url,ROBINHOOD_SCHEMA_APPLY:"true"});
+ assert.equal((await pool.query("SELECT key_version_resource FROM nevo_robinhood.signer_provision_requests WHERE agent_id=$1",[a])).rows[0].key_version_resource,resource);
+ await assert.rejects(pool.query("UPDATE nevo_robinhood.signer_provision_requests SET operator_address=$2 WHERE agent_id=$1",[a,"0x"+"44".repeat(20)]),/immutable/);
+ await pool.query(insert,[b,owner,vault,"0x"+"22".repeat(32),ring]);
+ await assert.rejects(pool.query(update,[b,"0x"+"55".repeat(20),keyRef,resource]),/unique constraint/);
+ }finally{await pool.query("DELETE FROM nevo_robinhood.signer_provision_requests WHERE agent_id IN ($1,$2)",[a,b]).catch(()=>{});await pool.end();}
+});
