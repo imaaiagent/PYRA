@@ -43,3 +43,5 @@ gcloud auth application-default print-access-token | node agent-engine/gcp-cloud
 ```
 
 Do not paste tokens into chat, Railway, command arguments, or logs. The token is passed over stdin. The CLI's successful status means only that the requested permissions were observed at the ring, not a complete IAM audit. Child key grants, conditional policies, HSM availability, quota, billing, and workload identity still require independent review. The intended provisioner additionally needs cloudkms.keyRings.get for this diagnostic. No production auth mechanism or live signing transport is wired. Tests are mock HTTP only. See https://docs.cloud.google.com/kms/docs/reference/rest/v1/projects.locations.keyRings/testIamPermissions and https://docs.cloud.google.com/kms/docs/reference/rest/v1/projects.locations.keyRings/get .
+
+See [Cloud sandbox setup](./GCP-SANDBOX-SETUP.md) for operator-run setup and the ring-scoped custom role. No cloud resources are automatically created.
