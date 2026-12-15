@@ -1,0 +1,2 @@
+# Bundler adapter phase 1
+Read-only ERC-7769 estimate and receipt reconciliation with exact operation hash, canonical block, pinned code hashes and scoped EntryPoint/router/vault events. A provider receipt is a lookup hint only. No broadcast or signing method is exposed. Durable database journal, real bundler simulation/validation policy compatibility, gas/provider fees, protocol fee and owner migration remain release gates. Alchemy is documented by Robinhood Chain as infrastructure provider; no API credential or live bundler access has been verified.
