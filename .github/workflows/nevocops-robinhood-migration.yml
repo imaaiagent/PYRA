@@ -46,6 +46,8 @@ jobs:
         working-directory: contracts
       - run: node verify-verion-vault.mjs
         working-directory: agent-engine
+      - run: node verify-verion-router.mjs
+        working-directory: agent-engine
       - run: node script/build-wallet-deployment.mjs
         working-directory: contracts
       - run: node script/build-router-wallet-deployment.mjs

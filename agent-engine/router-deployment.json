@@ -1,0 +1,10 @@
+{
+  "chainId": 4663,
+  "contract": "VerionSettlementRouter",
+  "address": "0xe44e339bc45cb3d5b13075961955f0c027c00363",
+  "transactionHash": "0xfcbca54b57b80d81cc8df79d6c20042af0b370378bf517fbbec1a11336379303",
+  "deploymentBlock": 138473479,
+  "vaultAddress": "0x4e9b24d205c73e73cfef44615055151f531aa482",
+  "sourceCommit": "ed7c60ce43677b5389f227478ed868c6e8cdbcaf",
+  "verification": "owner wallet receipt; independent verification required"
+}
