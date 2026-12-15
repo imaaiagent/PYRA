@@ -1,0 +1,13 @@
+import test from "node:test";import assert from "node:assert/strict";
+import {assessSelfFundedUserOp as assess,inspectAgentAccount} from "./agent-aa-preflight.mjs";
+const estimate={callGasLimit:"0x10",verificationGasLimit:"0x20",preVerificationGas:"0x10"};
+const operation={...estimate,maxFeePerGas:"0x2",maxPriorityFeePerGas:"0x1"};
+const base={operation,estimate,accountBalanceWei:64n,entryPointDepositWei:64n,ownerGasCapWei:128n};
+test("agent balance and own EntryPoint deposit cover estimate",()=>assert.deepEqual(assess(base),{status:"prefund_estimate_covered",maximumPrefundWei:128n,paymentAuthorized:false,broadcast:false}));
+test("underfunded agent blocks",()=>assert.equal(assess({...base,accountBalanceWei:0n}).status,"agent_prefund_insufficient"));
+test("owner cap enforced",()=>assert.equal(assess({...base,ownerGasCapWei:127n}).status,"owner_gas_cap_exceeded"));
+test("sponsorship prohibited",()=>assert.equal(assess({...base,operation:{...operation,paymaster:"0x123"}}).status,"unsupported_operation"));
+test("deployment not supported",()=>assert.equal(assess({...base,operation:{...operation,factory:"0x123"}}).status,"unsupported_operation"));
+test("underestimated gas blocks",()=>assert.equal(assess({...base,operation:{...operation,callGasLimit:"0xf"}}).status,"gas_estimate_exceeds_limit"));
+test("invalid fee rejected",()=>assert.throws(()=>assess({...base,operation:{...operation,maxPriorityFeePerGas:"0x3"}})));
+test("unreviewed runtime rejected before RPC",async()=>assert.rejects(inspectAgentAccount({account:"0x1111111111111111111111111111111111111111"}),/Reviewed runtime/));
