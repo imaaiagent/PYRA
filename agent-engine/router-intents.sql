@@ -93,3 +93,11 @@ CREATE TABLE IF NOT EXISTS nevo_robinhood.router_relay_attempts (
  created_at timestamptz NOT NULL DEFAULT now(),
  UNIQUE(relayer,nonce)
 );
+
+-- Signed relay attempts are append-only, including across worker restarts.
+CREATE OR REPLACE FUNCTION nevo_robinhood.guard_router_relay_attempt() RETURNS trigger LANGUAGE plpgsql AS $guard$
+BEGIN
+ RAISE EXCEPTION 'router relay attempt is immutable';
+END $guard$;
+DROP TRIGGER IF EXISTS guard_router_relay_attempt ON nevo_robinhood.router_relay_attempts;
+CREATE TRIGGER guard_router_relay_attempt BEFORE UPDATE OR DELETE ON nevo_robinhood.router_relay_attempts FOR EACH ROW EXECUTE FUNCTION nevo_robinhood.guard_router_relay_attempt();

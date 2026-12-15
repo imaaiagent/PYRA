@@ -71,6 +71,8 @@ test("real local EVM and PostgreSQL: two agents share a relayer, exact verified 
   const hash=first.relay.txHash;await provider.waitForTransaction(hash,1,10000);
   const restarted=await runRouterRelayOnce(args);assert.equal(restarted.status,"pending");
   const {rows:[attempt]}=await pool.query("SELECT count(*)::int AS n,min(tx_hash) AS hash FROM nevo_robinhood.router_relay_attempts WHERE job_id=$1",[a.jobId]);assert.deepEqual(attempt,{n:1,hash});
+  await assert.rejects(pool.query("UPDATE nevo_robinhood.router_relay_attempts SET nonce=nonce+1 WHERE job_id=$1",[a.jobId]),/immutable/);
+  await assert.rejects(pool.query("DELETE FROM nevo_robinhood.router_relay_attempts WHERE job_id=$1",[a.jobId]),/immutable/);
   assert.equal((await reconcileRouterIntent({pool,provider,jobId:a.jobId,txHash:hash})).status,"pending");
   await provider.send("anvil_mine",["0xc"]);
   assert.equal((await recoverRouterByEvent({pool,provider,jobId:a.jobId})).status,"confirmed");

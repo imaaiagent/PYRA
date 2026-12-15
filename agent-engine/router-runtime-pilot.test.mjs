@@ -9,3 +9,16 @@ test("runtime and broadcaster are default off",async()=>{
 test("runtime does not call any signer when subworkers are off",async()=>{
  assert.deepEqual(await runRouterRuntimeTick({env:{ROUTER_RUNTIME_ENABLED:"true"}}),{status:"tick"});
 });
+
+import {assertRouterQueueConfig} from "./router-queue-config.mjs";
+test("queue signer roles fail closed and reject cross-role key access",()=>{
+ const env={ROUTER_RUNTIME_ENABLED:"true",ROUTER_RESTRICTED_PILOT_ACK:"true"};
+ assert.doesNotThrow(()=>assertRouterQueueConfig({}));
+ assert.doesNotThrow(()=>assertRouterQueueConfig(env));
+ assert.doesNotThrow(()=>assertRouterQueueConfig({...env,ROUTER_ISSUER_WORKER_ENABLED:"true"}));
+ assert.doesNotThrow(()=>assertRouterQueueConfig({...env,ROUTER_BROADCAST_PILOT_ENABLED:"true",ROUTER_RELAYER_WORKER_ENABLED:"true"}));
+ assert.throws(()=>assertRouterQueueConfig({...env,ROUTER_ISSUER_WORKER_ENABLED:"true",ROUTER_BROADCAST_PILOT_ENABLED:"true"}),/separate/);
+ assert.throws(()=>assertRouterQueueConfig({...env,ROUTER_ISSUER_WORKER_ENABLED:"true",ROUTER_RELAYER_PRIVATE_KEY:"fixture"}),/must not receive/);
+ assert.throws(()=>assertRouterQueueConfig({...env,ROUTER_VERIFIER_PRIVATE_KEY:"fixture"}),/Recovery-only/);
+ assert.throws(()=>assertRouterQueueConfig({...env,ROUTER_ISSUER_WORKER_ENABLED:"true",ROUTER_RESTRICTED_PILOT_ACK:"false"}),/acknowledgement/);
+});

@@ -37,3 +37,7 @@ Default-off runtime tick supports independent injected signer adapters, recovery
 ## Queue integration (restricted review pilot)
 
 The existing queue can invoke the router runtime every 15 seconds, default off. Dedicated verifier and relayer keys may be injected via server-only environment variables; no keys are generated or configured by this change. Co-locating keys in one queue process is not independent operational isolation and is not appropriate for an unrestricted public release. The local EVM test now exercises the persisted broadcaster and restart reconciliation rather than directly calling settle. No live deployment or configuration is authorized by this commit.
+
+## Security hardening and release gates
+
+Relay attempts are append-only at the database trigger layer. Queue startup rejects simultaneous signing roles and cross-role key variables, and requires an explicit restricted-pilot acknowledgement for signing. This is a configuration guard, not infrastructure isolation: independent process credentials, least-privilege database roles and independently controlled keys must be verified operationally. A single existing queue can run one role at a time; simultaneous independent roles require an appropriate external signer or isolated execution environment. Do not activate public settlement until an independent security review, verified deployment, fee budget including rollup fees, owner activation/revocation tests and operational incident recovery are complete. No production change is made by this commit.

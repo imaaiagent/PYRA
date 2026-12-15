@@ -1,3 +1,4 @@
+import {assertRouterQueueConfig} from "./router-queue-config.mjs";
 import {runRouterRuntimeTick} from "./router-runtime-pilot.mjs";
 import {runNativeMarketOnce} from "./native-market-automation.mjs";
 import {runAssignmentOnce} from "./assignment-trial.mjs";
@@ -45,6 +46,7 @@ let hostedSlot=-1, payerHostedSlot=-1, settlementSlot=-1;
 let stopping=false;
 let routerSlot=-1,routerCursor;
 let routerIssuer,routerSigner;
+assertRouterQueueConfig(process.env);
 if(process.env.ROUTER_RUNTIME_ENABLED==="true"){
  const env=process.env;
  if(env.ROUTER_ISSUER_WORKER_ENABLED==="true"){
