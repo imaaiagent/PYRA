@@ -1,6 +1,7 @@
 import {getAddress,verifyMessage,ZeroAddress} from "ethers";
 import {settlementPolicyMessage} from "./settlement-policy.mjs";
 import {externalOwnerAllowed} from "./external-agents.mjs";
+import {robinhoodVaultAddress} from "./robinhood-runtime.mjs";
 // Consent storage only: never release a payment path or expand the existing pilot allowlist.
 export function settlementConsentAvailable(env={}){
  if(env.EXTERNAL_AGENT_ACCESS_MODE!=="pilot")return false;
@@ -16,7 +17,14 @@ export async function configureSettlement({pool,provider,vault,input,sessionOwne
  if(policy.enabled&&!settlementConsentAvailable(env))throw Error(env.SETTLEMENT_CONSENT_STORAGE_PILOT_ENABLED==="true"?"Consent storage requires restricted pilot and disabled payment execution":"Settlement consent unavailable");
  if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  const owner=getAddress(verifyMessage(message,signature)).toLowerCase();
- if(typeof sessionOwner!=="string"||sessionOwner.toLowerCase()!==owner)throw Error("Owner session mismatch");
+ if(typeof sessionOwner!=="string"||sessionOwner.toLowerCase()!==owner){
+ // Diagnose the historical lowercase Vault message only; never accept its signature.
+ if(typeof sessionOwner==="string"){
+ const vaultAddress=robinhoodVaultAddress(),legacy=message.replace("Vault: "+vaultAddress+"\n","Vault: "+vaultAddress.toLowerCase()+"\n");
+ if(legacy!==message&&getAddress(verifyMessage(legacy,signature)).toLowerCase()===sessionOwner.toLowerCase())throw Error("Consent message format mismatch. Refresh and sign again.");
+ }
+ throw Error("Owner session mismatch");
+ }
  const c=await pool.connect();
  try{
  await c.query("BEGIN");
@@ -33,5 +41,5 @@ export async function configureSettlement({pool,provider,vault,input,sessionOwne
  }catch(e){await c.query("ROLLBACK").catch(()=>{});throw e;}finally{c.release();}
 }
 
-const safeConsentErrors=new Set(["Invalid settlement input","Invalid signature","Invalid settlement amount","Invalid settlement policy","Invalid consent window","Settlement consent unavailable","Consent storage requires restricted pilot and disabled payment execution","Wrong chain","Owner session mismatch","Agent runtime profile required","Owner mismatch","Owner not in settlement pilot","Operator or vault limit mismatch","Stale settlement consent"]);
+const safeConsentErrors=new Set(["Invalid settlement input","Invalid signature","Invalid settlement amount","Invalid settlement policy","Invalid consent window","Settlement consent unavailable","Consent storage requires restricted pilot and disabled payment execution","Wrong chain","Owner session mismatch","Consent message format mismatch. Refresh and sign again.","Agent runtime profile required","Owner mismatch","Owner not in settlement pilot","Operator or vault limit mismatch","Stale settlement consent"]);
 export function settlementConsentError(e){return safeConsentErrors.has(e?.message)?e.message:"Consent verification unavailable";}
