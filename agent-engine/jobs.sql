@@ -318,6 +318,9 @@ CREATE TABLE IF NOT EXISTS nevo_engine.local_settlement_attempts (
  CHECK(state='prepared' OR tx_hash IS NOT NULL)
 );
 
+-- Durable original hash for an explicitly approved same-nonce recovery.
+ALTER TABLE nevo_engine.local_settlement_attempts ADD COLUMN IF NOT EXISTS recovery_hash text CHECK(recovery_hash ~ '^0x[0-9a-f]{64}$');
+
 -- Unified read-only accounting: server intents win on overlap; one row per job.
 CREATE OR REPLACE VIEW nevo_engine.confirmed_job_payments AS
  SELECT job_id,tx_hash,created_at FROM nevo_engine.payment_intents WHERE status='confirmed'

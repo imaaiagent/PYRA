@@ -9,6 +9,7 @@ const base=process.env.ENGINE_INTERNAL_URL, token=process.env.ENGINE_API_TOKEN;
 const quotas={read:{count:0,start:Date.now(),limit:600},write:{count:0,start:Date.now(),limit:60}};
 function allowed(method){const q=method==='GET'?quotas.read:quotas.write;if(Date.now()-q.start>=60000){q.start=Date.now();q.count=0;}return ++q.count<=q.limit;}
 const cache=new Map(),pending=new Map();
+const observationPilotAllowed=(owner,agent)=>process.env.RUNTIME_OBSERVATION_PILOT_ENABLED==="true"&&typeof owner==="string"&&/^0x[0-9a-f]{40}$/i.test(owner)&&owner.toLowerCase()===process.env.RUNTIME_OBSERVATION_PILOT_OWNER?.toLowerCase()&&typeof agent==="string"&&/^[1-9][0-9]{0,77}$/.test(agent)&&agent===process.env.RUNTIME_OBSERVATION_PILOT_AGENT_ID;
 async function readUpstream(path){
  if(path==="/open-listings"){const r=await fetch(base+path,{headers:{Authorization:"Bearer "+token},signal:AbortSignal.timeout(10000),redirect:"error",cache:"no-store"});return {status:r.status,data:await r.json()};}
  const hit=cache.get(path);if(hit&&Date.now()-hit.at<10000)return hit;
@@ -76,14 +77,27 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
  let body="";for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096)return send(413,{error:"Too large"});}
  const upstream=await fetch(base+url.pathname.slice(4),{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json","X-Nevo-Owner":owner},body,signal:AbortSignal.timeout(15000),redirect:"error"});const result=await upstream.json();if(upstream.ok)cache.clear();return send(upstream.status,result);
  }
+ // Consent is an owner-bound, explicitly enabled pilot exception, not payment execution.
+ if(url.pathname==="/api/settlement/configure"&&req.method==="POST"){
+ const owner=sessionOwner(req);if(!owner)return send(401,{error:"Sign first"});
+ if(!base||!token)return send(503,{error:"Not configured"});
+ if(!allowed(req.method))return send(429,{error:"Rate limited"});
+ if(!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||""))return send(415,{error:"JSON required"});
+ let body="";for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096)return send(413,{error:"Too large"});}
+ const input=JSON.parse(body);if(!input||typeof input.enabled!=="boolean")return send(400,{error:"Invalid settlement input"});
+ if(input.enabled&&process.env.SETTLEMENT_CONSENT_PILOT_ENABLED!=="true")return send(403,{error:"Settlement consent pilot disabled"});
+ const upstream=await fetch(base+"/settlement/configure",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json","X-Nevo-Owner":owner},body,signal:AbortSignal.timeout(15000),redirect:"error"});
+ return send(upstream.status,await upstream.json());
+ }
+ if(publicPreview&&url.pathname==="/api/runtime/observation-pilot"&&req.method==="GET"){return send(200,{enabled:observationPilotAllowed(sessionOwner(req),url.searchParams.get("agent"))});}
  if(publicPreview&&url.pathname==="/api/runtime/configure"&&req.method==="POST"){
  const owner=sessionOwner(req);if(!owner)return send(401,{error:"Sign first"});
  if(!base||!token)return send(503,{error:"Not configured"});
  if(!allowed(req.method))return send(429,{error:"Rate limited"});
  if(!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||""))return send(415,{error:"JSON required"});
  let body="";for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096)return send(413,{error:"Too large"});}
- const input=JSON.parse(body);if(!input||input.enabled!==false)return send(403,{error:"Only paused agent setup is allowed"});
- const upstream=await fetch(base+"/runtime/configure",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json","X-Nevo-Owner":owner},body,signal:AbortSignal.timeout(15000),redirect:"error"});return send(upstream.status,await upstream.json());
+ const input=JSON.parse(body);if(!input||typeof input.enabled!=="boolean"||(input.enabled&&(!observationPilotAllowed(owner,input.agentId)||input.profile!=="observer")))return send(403,{error:"Only paused agent setup or restricted observation pilot is allowed"});
+ const upstream=await fetch(base+(input.enabled?"/runtime/observation-pilot":"/runtime/configure"),{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json","X-Nevo-Owner":owner},body,signal:AbortSignal.timeout(15000),redirect:"error"});return send(upstream.status,await upstream.json());
  }
  if(publicPreview&&(url.pathname==="/mcp"||(url.pathname.startsWith("/api/")&&(req.method!=="GET"||!["/api/economy","/api/job-history","/api/agents","/api/open-listings","/api/job-capabilities"].includes(url.pathname)))))return send(403,{error:"Public preview is read-only"});
 

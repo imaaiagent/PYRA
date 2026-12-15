@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import pg from "pg";
 import {initializeRobinhoodSchema} from "./robinhood-schema.mjs";
+import {inspectOperatorPaymentConflicts} from "./signer-provisioning.mjs";
+import {runBackgroundDiscovery,readBackgroundDiscovery} from "./background-job-discovery.mjs";
 test("real PostgreSQL concurrent initialization preserves legacy schema and separates chain records",async()=>{
  const url=process.env.ROBINHOOD_DATABASE_URL;
  assert.ok(url,"CI database URL required");
@@ -23,4 +25,70 @@ test("real PostgreSQL concurrent initialization preserves legacy schema and sepa
  assert.equal((await p.query("SELECT count(*)::int AS n FROM nevo_robinhood.assignment_trials WHERE id=$1",[id])).rows[0].n,1);
  await assert.rejects(p.query("UPDATE nevo_robinhood.assignment_trials SET task=$2 WHERE id=$1",[id,JSON.stringify({type:"unsupported"})]),/check constraint/);
  }finally{await p.end();}
+});
+
+test("real PostgreSQL stores only current owner discovery revisions and invalidates on preference changes",async()=>{
+ const url=process.env.ROBINHOOD_DATABASE_URL,pool=new pg.Pool({connectionString:url,max:2}),owner="0x"+"11".repeat(20),other="0x"+"22".repeat(20),agent="987654321",now=Date.now(),id="00000000-0000-4000-8000-000000000002";
+ try{
+ await initializeRobinhoodSchema(pool,{ROBINHOOD_DATABASE_URL:url,ROBINHOOD_SCHEMA_APPLY:"true"});
+ await pool.query("INSERT INTO nevo_robinhood.runtime_profiles(agent_id,owner,config,signature_expiry) VALUES($1,$2,$3,123)",[agent,owner,JSON.stringify({enabled:true})]);
+ await pool.query("INSERT INTO nevo_robinhood.agent_capability_preferences(agent_id,owner,capabilities,revision) VALUES($1,$2,$3,1)",[agent,owner,JSON.stringify(["chain_snapshot"])]);
+ await pool.query("INSERT INTO nevo_robinhood.open_listings(id,payer_agent,reward_wei,task_type,expires_at) VALUES($1,2,1000,'chain_snapshot',now()+interval '5 minutes')",[id]);
+ const args={pool,provider:{getNetwork:async()=>({chainId:4663n})},vault:{agents:async()=>({owner})},env:{BACKGROUND_JOB_DISCOVERY_ENABLED:"true"},cursor:"987654320",now};
+ assert.equal((await runBackgroundDiscovery(args)).recorded,1);
+ assert.equal((await readBackgroundDiscovery(pool,agent,owner)).candidateCount,1);
+ assert.equal(await readBackgroundDiscovery(pool,agent,other),null);
+ assert.equal((await runBackgroundDiscovery(args)).recorded,0);
+ await pool.query("UPDATE nevo_robinhood.agent_capability_preferences SET revision=2,capabilities='[]' WHERE agent_id=$1",[agent]);
+ assert.equal(await readBackgroundDiscovery(pool,agent,owner),null);
+ assert.equal((await runBackgroundDiscovery({...args,now:now+1000})).recorded,0);
+ }finally{await pool.query("DELETE FROM nevo_robinhood.owner_discovery_snapshots WHERE agent_id=$1",[agent]).catch(()=>{});await pool.query("DELETE FROM nevo_robinhood.agent_capability_preferences WHERE agent_id=$1",[agent]).catch(()=>{});await pool.query("DELETE FROM nevo_robinhood.runtime_profiles WHERE agent_id=$1",[agent]).catch(()=>{});await pool.query("DELETE FROM nevo_robinhood.open_listings WHERE id=$1",[id]).catch(()=>{});await pool.end();}
+});
+
+test("real PostgreSQL pins signer ring and version, rejects cross-ring changes and duplicate resources",async()=>{
+ const url=process.env.ROBINHOOD_DATABASE_URL,pool=new pg.Pool({connectionString:url,max:2});
+ const a="987654322",b="987654323",owner="0x"+"11".repeat(20),vault="0x"+"22".repeat(20),op="0x"+"33".repeat(20),ring="projects/verion-test/locations/us-east1/keyRings/pilot",keyRef="verion-"+"a".repeat(43),resource=ring+"/cryptoKeys/"+keyRef+"/cryptoKeyVersions/1";
+ const insert="INSERT INTO nevo_robinhood.signer_provision_requests(agent_id,owner,vault,request_id,expires_at,signature,key_ring) VALUES($1,$2,$3,$4,123,'fixture',$5)";
+ try{
+ await initializeRobinhoodSchema(pool,{ROBINHOOD_DATABASE_URL:url,ROBINHOOD_SCHEMA_APPLY:"true"});
+ await assert.rejects(pool.query(insert,[a,owner,vault,"0x"+"11".repeat(32),null]),/pinned ring/);
+ await pool.query(insert,[a,owner,vault,"0x"+"11".repeat(32),ring]);
+ await assert.rejects(pool.query("UPDATE nevo_robinhood.signer_provision_requests SET key_ring=$2 WHERE agent_id=$1",[a,ring+"-other"]),/immutable/);
+ const update="UPDATE nevo_robinhood.signer_provision_requests SET state='provisioned',operator_address=$2,key_ref=$3,key_version_resource=$4 WHERE agent_id=$1";
+ await assert.rejects(pool.query(update,[a,op,keyRef,resource.replace("/1","/2")]),/check constraint/);
+ await pool.query(update,[a,op,keyRef,resource]);
+ await initializeRobinhoodSchema(pool,{ROBINHOOD_DATABASE_URL:url,ROBINHOOD_SCHEMA_APPLY:"true"});
+ assert.equal((await pool.query("SELECT key_version_resource FROM nevo_robinhood.signer_provision_requests WHERE agent_id=$1",[a])).rows[0].key_version_resource,resource);
+ await assert.rejects(pool.query("UPDATE nevo_robinhood.signer_provision_requests SET operator_address=$2 WHERE agent_id=$1",[a,"0x"+"44".repeat(20)]),/immutable/);
+ await pool.query(insert,[b,owner,vault,"0x"+"22".repeat(32),ring]);
+ await assert.rejects(pool.query(update,[b,"0x"+"55".repeat(20),keyRef,resource]),/unique constraint/);
+ }finally{await pool.query("DELETE FROM nevo_robinhood.signer_provision_requests WHERE agent_id IN ($1,$2)",[a,b]).catch(()=>{});await pool.end();}
+});
+
+test("real PostgreSQL detects unresolved operator reuse across different payers and settlement paths",async()=>{
+ const url=process.env.ROBINHOOD_DATABASE_URL,pool=new pg.Pool({connectionString:url,max:2});
+ const server="00000000-0000-4000-8000-000000000071",local="00000000-0000-4000-8000-000000000072",op="0x"+"77".repeat(20),other="0x"+"88".repeat(20);
+ const scan=(agentId,operator=op)=>inspectOperatorPaymentConflicts({pool,agentId,operator});
+ try{
+ await initializeRobinhoodSchema(pool,{ROBINHOOD_DATABASE_URL:url,ROBINHOOD_SCHEMA_APPLY:"true"});
+ await pool.query("INSERT INTO nevo_robinhood.jobs(id,payer_agent,worker_agent,reward_wei,task) VALUES($1,71,73,1000,$3),($2,72,73,1000,$3)",[server,local,JSON.stringify({type:"chain_snapshot"})]);
+ assert.deepEqual(await scan("71"),{crossAgent:false,unresolved:false});
+ await pool.query("INSERT INTO nevo_robinhood.payment_intents(job_id,chain_id,operator_address,nonce,status) VALUES($1,4663,$2,1,'prepared')",[server,op]);
+ assert.deepEqual(await scan("71"),{crossAgent:false,unresolved:true});
+ assert.deepEqual(await scan("72"),{crossAgent:true,unresolved:true});
+ assert.deepEqual(await scan("72",other),{crossAgent:false,unresolved:false});
+ await pool.query("INSERT INTO nevo_robinhood.native_settlement_reservations(job_id,payer_agent,reward_wei,result_digest,approval,signature,expires_at,usage_day) VALUES($1,72,1000,$2,'{}','fixture',now()-interval '1 minute',current_date)",[local,"a".repeat(64)]);
+ await pool.query("INSERT INTO nevo_robinhood.local_settlement_attempts(job_id,operator_address,nonce,attempt_block,attempt_timestamp,max_gas_wei) VALUES($1,$2,2,1,1,1000)",[local,op]);
+ assert.deepEqual(await scan("71"),{crossAgent:true,unresolved:true});
+ await pool.query("UPDATE nevo_robinhood.payment_intents SET status='failed' WHERE job_id=$1",[server]);
+ assert.deepEqual(await scan("72"),{crossAgent:false,unresolved:true});
+ await pool.query("UPDATE nevo_robinhood.local_settlement_attempts SET state='failed',tx_hash=$2 WHERE job_id=$1",[local,"0x"+"77".repeat(32)]);
+ assert.deepEqual(await scan("71"),{crossAgent:false,unresolved:false});
+ }finally{
+ await pool.query("DELETE FROM nevo_robinhood.local_settlement_attempts WHERE job_id=$1",[local]).catch(()=>{});
+ await pool.query("DELETE FROM nevo_robinhood.native_settlement_reservations WHERE job_id=$1",[local]).catch(()=>{});
+ await pool.query("DELETE FROM nevo_robinhood.payment_intents WHERE job_id=$1",[server]).catch(()=>{});
+ await pool.query("DELETE FROM nevo_robinhood.jobs WHERE id IN ($1,$2)",[server,local]).catch(()=>{});
+ await pool.end();
+ }
 });

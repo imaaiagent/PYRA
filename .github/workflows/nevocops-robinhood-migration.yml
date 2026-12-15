@@ -1,7 +1,7 @@
 name: VERION Robinhood migration checks
 on:
   push:
-    branches: [nevocops-robinhood-migration]
+    branches: [nevocops-robinhood-migration, review/same-nonce-recovery]
   workflow_dispatch:
 permissions:
   contents: read
@@ -25,11 +25,11 @@ jobs:
         working-directory: agent-engine
         env:
           ROBINHOOD_VAULT_ADDRESS: "0x1111111111111111111111111111111111111111"
-      - run: node --test research-payment-recovery.test.mjs research-settlement-pilot.test.mjs recovery.test.mjs payment-store.test.mjs job-api.test.mjs settlement-policy.test.mjs settlement-evidence.test.mjs native-settlement-preview.test.mjs native-settlement-approval.test.mjs native-settlement-reservation.test.mjs native-settlement-stage.test.mjs native-settlement-recovery.test.mjs local-settlement-receipt.test.mjs local-settlement-diagnostics.test.mjs settlement-approval.test.mjs wallet-report-pilot.test.mjs
+      - run: node --test research-payment-recovery.test.mjs research-settlement-pilot.test.mjs recovery.test.mjs payment-store.test.mjs operator-payment-isolation.test.mjs job-api.test.mjs settlement-policy.test.mjs settlement-evidence.test.mjs native-settlement-preview.test.mjs native-settlement-approval.test.mjs native-autonomous-preview.test.mjs native-autonomous-execution.test.mjs native-pilot-receipt.test.mjs native-settlement-reservation.test.mjs native-settlement-stage.test.mjs native-settlement-recovery.test.mjs local-settlement-receipt.test.mjs local-settlement-diagnostics.test.mjs local-reconciliation-worker.test.mjs settlement-approval.test.mjs wallet-report-pilot.test.mjs
         working-directory: agent-engine
         env:
           ROBINHOOD_VAULT_ADDRESS: "0x1111111111111111111111111111111111111111"
-      - run: node --test runtime.test.mjs self-research.test.mjs agent-capability-preferences.test.mjs
+      - run: node --test runtime.test.mjs owner-dashboard.test.mjs owner-setup-status.test.mjs owner-job-discovery.test.mjs background-job-discovery.test.mjs signer-provisioning.test.mjs gcp-signer-provider.test.mjs gcp-cloud-preflight.test.mjs router-settlement.test.mjs router-pilot-worker.test.mjs router-runtime-pilot.test.mjs router-deployment-preflight.test.mjs router-release-audit.test.mjs isolated-signature.test.mjs gcp-signing-envelope.test.mjs self-research.test.mjs agent-capability-preferences.test.mjs open-market.test.mjs queue-read-rpc.test.mjs
         working-directory: agent-engine
         env:
           ROBINHOOD_VAULT_ADDRESS: "0x4e9b24d205c73e73cfef44615055151f531aa482"
@@ -97,8 +97,42 @@ jobs:
         env:
           ROBINHOOD_DATABASE_URL: postgresql://verion:ci-only-password@127.0.0.1:5432/verion_ci
 
-      - run: node --test native-settlement-postgres.test.mjs
+      - run: node --test --test-concurrency=1 native-settlement-postgres.test.mjs native-autonomous-postgres.test.mjs router-intent-postgres.test.mjs
         working-directory: agent-engine
         env:
           ROBINHOOD_DATABASE_URL: postgresql://verion:ci-only-password@127.0.0.1:5432/verion_ci
           ROBINHOOD_VAULT_ADDRESS: "0x1111111111111111111111111111111111111111"
+
+  router-local-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: verion
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: verion_router_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U verion -d verion_router_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: foundry-rs/foundry-toolchain@v1
+      - run: forge build
+        working-directory: contracts
+      - run: npm install --ignore-scripts --no-audit --no-fund
+        working-directory: agent-engine
+      - run: node --test router-local-e2e.test.mjs
+        working-directory: agent-engine
+        env:
+          ROUTER_LOCAL_TEST_DATABASE_URL: postgresql://verion:ci-only-password@127.0.0.1:5432/verion_router_ci
+          PAYMENT_EXECUTION_ENABLED: "false"
+          SETTLEMENT_EXECUTION_ENABLED: "false"

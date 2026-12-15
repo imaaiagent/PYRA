@@ -2,7 +2,8 @@ import {ELYSIUM as ROBINHOOD_CONFIG} from "./elysium-mainnet.js";
 import {jobLink,jobUuid,isResearchTrial} from "./job-lifecycle.js";
 import {TaskBrief,taskOf} from "./JobCatalog.jsx";
 import React,{useState,useEffect,useRef} from "react";
-import {BrowserProvider,parseEther,formatEther} from "ethers";
+import {BrowserProvider,Contract,getAddress,verifyMessage,parseEther,formatEther} from "ethers";
+import {walletProvider} from "./WalletSession.jsx";
 import CreateJob from "./CreateJob.jsx";
 const amount=v=>v==null?"—":formatEther(v)+" ETH";
 function Glyph({name,size=20}){const paths={search:<><circle cx="11" cy="11" r="7"/><path d="m16 16 4 4"/></>,plus:<path d="M12 5v14M5 12h14"/>,refresh:<><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 8a7 7 0 0 1 12-2l2 6M4 12l2 6a7 7 0 0 0 12-2"/></>,box:<><path d="m3 7 9-4 9 4v10l-9 4-9-4Z"/><path d="m3 7 9 4 9-4M12 11v10"/></>,arrow:<path d="M5 12h14m-6-6 6 6-6 6"/>,close:<path d="m6 6 12 12M18 6 6 18"/>,layers:<><path d="m12 3 9 5-9 5-9-5Z"/><path d="m3 12 9 5 9-5M3 16l9 5 9-5"/></>};return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;}
@@ -16,7 +17,7 @@ export default function OpenMarket({preview=false}){
  useEffect(()=>{if(!preview)return;let active=true;async function refreshPilot(){try{const r=await fetch("/api/market/pilot",{cache:"no-store",signal:AbortSignal.timeout(5000)});const j=await r.json();if(active)setPilot(r.ok&&j.enabled===true);}catch{if(active)setPilot(false);}}refreshPilot();const timer=setInterval(refreshPilot,10000);return()=>{active=false;clearInterval(timer);};},[preview]);
  const writable=!preview||pilot;
  const dialog=useRef(null),loadingRef=useRef(false);
- async function request(path,body){const r=await fetch("/api/"+path,{cache:"no-store",...(body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(15000)});if(!r.ok)throw Error("Marketplace request rejected");return r.json();}
+ async function request(path,body){const r=await fetch("/api/"+path,{cache:"no-store",...(body?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(15000)});const result=await r.json();if(!r.ok){const messages={"Worker capability required":"Worker capability required. Open My Agents, select the worker, and sign/save Chain Snapshot capability.","Owner signature required":"Use the owner wallet of the worker to bid, or payer to publish or match.","Session owner signature required":"Wallet session changed. Sign out and sign in again.","Market pilot unavailable":"Marketplace pilot unavailable for this action.","Marketplace entry already exists. Refresh before retrying.":"Marketplace entry already exists. Refresh before retrying.","Listing changed":"Listing changed. Refresh before retrying.","Listing unavailable":"Listing unavailable. Refresh before retrying.","Invalid payer or budget":"Payer vault balance or budget is invalid.","Invalid bid":"Bid exceeds budget or worker is invalid.","Marketplace chain read unavailable":"Chain read unavailable. Do not resubmit until you check current status.","Matching block changed":"Chain changed during ranking. Reload ranked bids.","Matching block unavailable":"Chain read unavailable.","Sign first":"Sign in first.","Rate limited":"Rate limited. Try again later.","Invalid expiry":"Signature expired. Refresh and review again."};throw Error(Object.hasOwn(messages,result?.error)?messages[result.error]:"Marketplace request rejected");}return result;}
  async function load(force=false){if(loadingRef.current&&force!==true)return;loadingRef.current=true;setLoading(true);try{
  const tasks=[request("open-listings").then(j=>{if(!Array.isArray(j.listings))throw Error("Invalid listings");setListings(j.listings);setLoadError("");}).catch(()=>setLoadError("Unable to refresh open listings."))];
  if(!preview)tasks.push(Promise.allSettled([request("marketplace"),request("bid-recommendations")]).then(([m,r])=>{if(m.status==="fulfilled"&&Array.isArray(m.value.jobs))setAssignments(m.value.jobs);if(r.status==="fulfilled"&&Array.isArray(r.value.recommendations))setRecommendations(r.value.recommendations);setSecondaryError(m.status==="fulfilled"&&r.status==="fulfilled"?"":"Some marketplace data is unavailable.");}));
@@ -32,9 +33,19 @@ export default function OpenMarket({preview=false}){
  if(action==="match")b.jobId=crypto.randomUUID();
  b.expiresAt=Math.floor(Date.now()/1000)+300;
  const message=["VERION market "+action+" (not payment approval)","Chain: 4663","Vault: "+ROBINHOOD_CONFIG.vault.toLowerCase(),"Listing: "+b.id,"Payer: "+b.payer,"Budget wei: "+b.rewardWei,"Task: chain_snapshot",...(action==="list"?[]:["Worker: "+b.worker,"Ask wei: "+b.askWei]),...(action==="match"?["Job: "+b.jobId]:[]),"Signature expiry: "+b.expiresAt].join("\n");
- const eth=window.ethereum?.providers?.find(p=>p.isMetaMask)||(window.ethereum?.isMetaMask?window.ethereum:null);if(!eth)throw Error("MetaMask required");
+ const eth=walletProvider();if(!eth)throw Error("MetaMask required");
  const provider=new BrowserProvider(eth);await provider.send("eth_requestAccounts",[]);if((await provider.getNetwork()).chainId!==4663n)throw Error("Switch to Robinhood Chain");
- b.signature=await (await provider.getSigner()).signMessage(message);
+ const signer=await provider.getSigner(),account=getAddress(await signer.getAddress());
+ const sessionResponse=await fetch("/api/auth/session",{cache:"no-store",credentials:"same-origin",signal:AbortSignal.timeout(12000)}),session=await sessionResponse.json();
+ if(!sessionResponse.ok||!session.address||getAddress(session.address)!==account)throw Error("Wallet session changed. Sign out and sign in again.");
+ const agentId=action==="bid"?b.worker:b.payer;
+ if(!/^[1-9][0-9]{0,77}$/.test(agentId))throw Error("Invalid agent ID");
+ const contract=new Contract(ROBINHOOD_CONFIG.vault,["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],provider);
+ const current=await contract.agents(agentId);
+ if(getAddress(current.owner)!==account)throw Error("Use the owner wallet of Agent #"+agentId+" and sign in again.");
+ b.signature=await signer.signMessage(message);
+ const [latest]=await eth.request({method:"eth_accounts"});
+ if(!latest||getAddress(latest)!==account||getAddress(verifyMessage(message,b.signature))!==account||await eth.request({method:"eth_chainId"})!==ROBINHOOD_CONFIG.chainIdHex)throw Error("Wallet, network or signature changed. No request submitted.");
  const result=await request("market/"+action,b);if(result.id!==b.id||result.action!==action||result.paymentAuthorized!==false)throw Error("Unexpected marketplace response. Refresh before retrying.");if(action==="match"){if(result.jobId!==b.jobId||!jobUuid(result.jobId))throw Error("Unexpected assignment response. Check Job Activity before retrying.");setCreatedJob(result.jobId);}setNotice(action==="match"?"Assigned job: "+result.jobId:action==="list"?"Listing published":"Bid submitted");setRank(null);if(action==="match"||action==="list"){setSelected(null);setModal("");}await load(true);
  }catch(e){setError(e.message);}finally{setBusy(false);}}
  async function ranking(){if(!writable||busy||!selected)return;setBusy(true);setError("");try{setRank(await request("market/rank",{id:selected.id}));}catch(e){setError(e.message);}finally{setBusy(false);}}

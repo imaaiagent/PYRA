@@ -1,0 +1,48 @@
+import React,{useState} from "react";
+import {BrowserProvider,Contract,getAddress,keccak256,ZeroAddress,formatEther} from "ethers";
+import {walletProvider} from "./WalletSession.jsx";
+import {ELYSIUM,VAULT_ABI} from "./elysium-mainnet.js";
+import {buildRouterPolicyPlan} from "./router-policy-plan.js";
+import {sendActivationStep} from "./router-activation.js";
+export default function RouterPolicyPreview({agentId,owner}){
+ const [max,M]=useState("0.00001"),[daily,D]=useState("0.00003"),[total,T]=useState("0.0001"),[hours,H]=useState("24"),[recipients,R]=useState(""),[review,Q]=useState(null),[busy,B]=useState(false),[error,E]=useState("");
+ const [gasEnabled,G]=useState(false),[bounty,GB]=useState("0.000005"),[gasTotal,GT]=useState("0.00002"),[gasFunding,GF]=useState("0.00001");
+ const [step,S]=useState(0),[submitted,X]=useState(null),[blocked,K]=useState(false);
+ const activationEnabled=import.meta.env.VITE_VERION_ROUTER_ACTIVATION_ENABLED==="true";
+ if(import.meta.env.VITE_VERION_ROUTER_PREVIEW_ENABLED!=="true")return null;
+ async function inspect(){
+  B(true);Q(null);E("");S(0);X(null);
+  try{
+   const eth=walletProvider(),router=getAddress(import.meta.env.VITE_VERION_ROUTER_ADDRESS),verifier=getAddress(import.meta.env.VITE_VERION_ROUTER_VERIFIER),hash=import.meta.env.VITE_VERION_ROUTER_CODE_HASH;
+   if(!eth||!/^0x[0-9a-f]{64}$/i.test(hash||""))throw Error("Router preview configuration unavailable");
+   const [account]=await eth.request({method:"eth_accounts"});if(!account||getAddress(account)!==getAddress(owner))throw Error("Connect the owner wallet");
+   const p=new BrowserProvider(eth);if((await p.getNetwork()).chainId!==4663n)throw Error("Connect Robinhood Chain");
+   const block=await p.getBlock("latest"),at={blockTag:block.number},code=await p.getCode(router,block.number);
+   if(code==="0x"||keccak256(code).toLowerCase()!==hash.toLowerCase())throw Error("Unverified router code");
+   const v=new Contract(ELYSIUM.vault,VAULT_ABI,p),r=new Contract(router,["function vault() view returns(address)","function gasBalances(uint256) view returns(uint256)","function policy(uint256) view returns(tuple(address owner,tuple(address verifier,uint256 maxPayment,uint256 dailyLimit,uint256 totalLimit,uint256 expiresAt) terms,uint256 epoch,uint256 spentTotal,uint256 spentToday,uint256 day))"],p);
+   if(getAddress(await r.vault(at))!==getAddress(ELYSIUM.vault))throw Error("Router vault mismatch");
+   const agent=await v.agents(agentId,at);if(getAddress(agent.owner)!==getAddress(owner))throw Error("Owner mismatch");
+   const plan=buildRouterPolicyPlan({agentId:String(agentId),owner,router,vault:ELYSIUM.vault,verifier,max,daily,total,hours:Number(hours),recipients:recipients.split(",").map(x=>x.trim()).filter(Boolean),chainId:4663n,blockTimestamp:block.timestamp,...(gasEnabled?{gas:{relayer:import.meta.env.VITE_VERION_ROUTER_RELAYER,bounty,total:gasTotal,funding:gasFunding}}:{})});
+   const gasBalanceWei=String(await r.gasBalances(agentId,at)),expectedEpoch=String((await r.policy(agentId,at)).epoch);
+   for(const id of plan.workers)if(getAddress((await v.agents(id,at)).owner)===ZeroAddress)throw Error("Recipient does not exist");
+   if((await p.getBlock(block.number))?.hash!==block.hash)throw Error("Chain changed; review again");
+   Q({...plan,currentOperator:agent.operator,gasBalanceWei,expectedEpoch});
+  }catch(e){E(e?.shortMessage?"Router preview unavailable":e?.message||"Router preview unavailable");}finally{B(false);}
+ }
+ async function activate(){
+  if(!activationEnabled||busy||blocked||!review||step>=review.transactions.length)return;
+  B(true);E("");let sent=false;
+  try{
+   const eth=walletProvider(),provider=new BrowserProvider(eth);
+   await sendActivationStep({provider,eth,plan:review,codeHash:import.meta.env.VITE_VERION_ROUTER_CODE_HASH,step,expectedEpoch:review.expectedEpoch,onSubmitted:hash=>{sent=true;X(hash);}});
+   S(step+1);
+  }catch(e){
+   if(sent)K(true);
+   E(sent?"Transaction submitted but not verified. Inspect its hash before taking further action.":e?.shortMessage||e?.message||"Activation failed");
+  }finally{B(false);}
+ }
+ const locked=busy||blocked||step>0;
+ const field=(label,value,set)=><label>{label}<input disabled={locked} value={value} onChange={e=>{set(e.target.value);Q(null);}}/></label>;
+ return <section className="my-agent-panel"><h2>Shared settlement</h2><p>Use a shared router instead of a dedicated wallet. The owner chooses exact payment limits and approved recipients. Review the policy first. Each activation step requires a separate owner wallet approval.</p><div className="market-form">{field("Maximum per payment (ETH)",max,M)}{field("Daily limit (ETH)",daily,D)}{field("Total authorization (ETH)",total,T)}{field("Duration (hours, 1–168)",hours,H)}{field("Approved recipient agent IDs, comma separated",recipients,R)}<label><input type="checkbox" disabled={locked} checked={gasEnabled} onChange={e=>{G(e.target.checked);Q(null);}}/> Fund agent gas separately</label>{gasEnabled&&<>{field("Fixed bounty per successful job (ETH)",bounty,GB)}{field("Total gas authorization (ETH)",gasTotal,GT)}{field("Initial gas escrow deposit (ETH)",gasFunding,GF)}<p>The relayer advances network gas and earns the fixed bounty only after a successful settlement. Unused escrow remains owner-withdrawable. This is not an exact network fee estimate.</p></>}<button disabled={locked} onClick={inspect}>{busy?"Checking…":"Review shared settlement policy"}</button>{review&&<dl className="nevo-facts"><dt>Current operator</dt><dd>{review.currentOperator}</dd><dt>Proposed router</dt><dd>{review.router}</dd><dt>Verifier</dt><dd>{review.verifier}</dd><dt>Approved recipients</dt><dd>{review.workers.join(", ")}</dd><dt>Expires</dt><dd>{new Date(review.expiresAt*1000).toLocaleString()}</dd><dt>Existing gas escrow</dt><dd>{formatEther(review.gasBalanceWei)} ETH</dd>{review.gasPlan&&<><dt>Designated relayer</dt><dd>{review.gasPlan.relayer}</dd><dt>Fixed success bounty</dt><dd>{formatEther(review.gasPlan.bountyWei)} ETH</dd><dt>Gas authorization cap</dt><dd>{formatEther(review.gasPlan.totalWei)} ETH</dd><dt>Proposed escrow deposit</dt><dd>{formatEther(review.gasPlan.fundingWei)} ETH</dd></>}<dt>Required owner transactions</dt><dd>{review.transactions.length} · {review.gasPlan?"configure router, fund gas escrow, authorize router in vault":"configure router, then authorize router in vault"}</dd><dt>Status</dt><dd>{step===review.transactions.length?"Activation transactions confirmed":step>0?"Partially configured":"Review only · no transaction sent"}</dd></dl>}
+ {review&&activationEnabled&&<div><p>Changing the vault operator grants the reviewed router permission to settle within your chosen limits. Network fees are additional. Do not reload or retry an uncertain transaction.</p>{step<review.transactions.length&&<button disabled={busy||blocked} onClick={activate}>{busy?"Awaiting wallet or confirmations…":step===0?"Approve router policy":review.gasPlan&&step===1?"Fund gas escrow":"Authorize router in vault"}</button>}{submitted&&<p>Last submitted transaction: <code>{submitted}</code></p>}{blocked&&<p>Activation paused: verify the submitted transaction on chain before resuming.</p>}</div>}{error&&<p role="status">{error}</p>}</div></section>;
+}

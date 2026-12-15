@@ -1,3 +1,6 @@
+import {assertRouterServiceRole} from "./router-queue-config.mjs";
+import {runRouterRuntimeTick} from "./router-runtime-pilot.mjs";
+import {assertRouterPilot} from "./router-pilot-worker.mjs";
 import {Contract} from "ethers";
 import {nativeExecutionEnabled,stageNativePayment} from "./native-settlement-stage.mjs";
 import {recoverNativePayment} from "./native-settlement-recovery.mjs";
@@ -5,14 +8,29 @@ import {assertMigrationPaymentsDisabled} from "./robinhood-runtime.mjs";
 import {robinhoodVaultAddress,robinhoodRpcUrl} from "./robinhood-runtime.mjs";
 import {RESEARCH_PAYMENT_TYPES,researchPaymentEnabled} from "./research-settlement-pilot.mjs";
 import {walletReportPaymentEnabled} from "./wallet-report-pilot.mjs";
-import {loadSettlementOperatorsFromEnv} from "./settlement-operators.mjs";
+import {loadSettlementOperatorsFromEnv,inspectSettlementOperators} from "./settlement-operators.mjs";
 import pg from "pg";
 import { JsonRpcProvider, Wallet } from "ethers";
 import { stagePayment, recoverPayment } from "./payment-store.mjs";
+import {reconcilePayment} from "./payment.mjs";
+import {readNativePilotReceipt} from "./native-pilot-receipt.mjs";
 import { settlementExecutionEnabled } from "./settlement-execution.mjs";
+import {nativeAutonomousTarget} from "./native-autonomous-execution.mjs";
+import {settlementDryRunEnabled,previewAutonomousSettlement} from "./settlement-approval.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 if (!process.env.ROBINHOOD_DATABASE_URL) throw Error("DATABASE_URL required");
 if(process.env.ROBINHOOD_SETTLEMENT_RELEASE!=="true")assertMigrationPaymentsDisabled();
+assertRouterServiceRole(process.env,"relayer");
+const routerMode=process.env.ROUTER_RUNTIME_ENABLED==="true";
+let routerSigner,routerCursor;
+if(routerMode){
+ assertRouterPilot(process.env,process.env.ROUTER_TEST_JOB_ID,process.env.ROUTER_TEST_OWNER);
+ if(process.env.ROUTER_BROADCAST_PILOT_ENABLED==="true"){
+  if(!/^0x[0-9a-fA-F]{64}$/.test(process.env.ROUTER_RELAYER_PRIVATE_KEY||""))throw Error("Dedicated router relayer key required");
+  routerSigner=new Wallet(process.env.ROUTER_RELAYER_PRIVATE_KEY);
+  if(routerSigner.address.toLowerCase()!==process.env.ROUTER_RELAYER_ADDRESS?.toLowerCase())throw Error("Router relayer key mismatch");
+ }
+}
 const enabled=false;
 const delegated=process.env.ROBINHOOD_SETTLEMENT_RELEASE==="true"&&settlementExecutionEnabled(process.env);
 const native=nativeExecutionEnabled(process.env);
@@ -27,18 +45,45 @@ if(enabled&&!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.t
 const pool=new pg.Pool({connectionString:process.env.ROBINHOOD_DATABASE_URL,max:2});
 const provider=new JsonRpcProvider(robinhoodRpcUrl());
 let stop=false;
+let dryRunContext=null,nextDryRun=0;
+async function runDryRun(){
+ if(stop||!dryRunContext||!settlementDryRunEnabled(process.env)||Date.now()<nextDryRun)return;
+ try{if(process.env.NATIVE_AUTONOMOUS_TEST_JOB_ID){const proof=await readNativePilotReceipt({pool,provider,reconcile:reconcilePayment,env:process.env});console.log("Native pilot receipt:",JSON.stringify(proof));}const preview=await previewAutonomousSettlement({pool,provider,...dryRunContext});console.log("Autonomous settlement dry run:",preview.status,JSON.stringify(preview.agents));}catch{console.warn("Autonomous settlement dry run unavailable");}finally{nextDryRun=Date.now()+60000;}
+}
 for(const s of ["SIGINT","SIGTERM"])process.on(s,()=>{stop=true;});
 try{
  if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
+ if(routerMode){
+  console.log("Restricted router payment worker; legacy paths disabled");
+  while(!stop){
+   try{
+    const result=await runRouterRuntimeTick({pool,provider,signer:routerSigner,cursor:routerCursor});
+    routerCursor=result.recovery?.nextCursor??routerCursor;
+    console.log("Router payment runtime:",result.status,result.relay?.status??"");
+   }catch{console.error("Router payment runtime blocked; inspect pilot configuration");}
+   if(!stop)await delay(15000);
+  }
+ }else{
  const signer=enabled?new Wallet(process.env.OPERATOR_PRIVATE_KEY,provider):null;
  if(enabled&&signer.address.toLowerCase()!=="0x614d46db9e4799d93e22a6c8b4b199294ed8b936")throw Error("Wrong test operator");
  let operators=new Map();
- if(delegated||native){
- try{operators=loadSettlementOperatorsFromEnv(process.env,provider);}
- catch(e){console.error("Pilot signer configuration rejected; read-only recovery:",e.message); }
+ if(delegated||native||process.env.SETTLEMENT_SIGNER_READINESS_ENABLED==="true"||settlementDryRunEnabled(process.env)){
+ try{
+ const configured=loadSettlementOperatorsFromEnv(process.env,provider);
+ const readinessVault=new Contract(robinhoodVaultAddress(),["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],provider);
+ const checked=await inspectSettlementOperators({operators:configured,vault:readinessVault,provider});
+ for(const result of checked.results)console.log("Settlement signer readiness:",result.agentId,result.status);
+ if(process.env.SETTLEMENT_SIGNER_READINESS_ENABLED==="true")for(const m of checked.mismatches)console.log("Settlement signer public addresses:",m.agentId,"configured",m.configuredAddress,"expected",m.expectedAddress);
+ if(settlementDryRunEnabled(process.env)&&!delegated&&!native){
+ const operatorAddresses=new Map();for(const [id,signer] of checked.eligible)operatorAddresses.set(id,await signer.getAddress());
+ dryRunContext={vault:readinessVault,operatorAddresses};await runDryRun();
  }
- console.log(delegated&&operators.size>0?"Pilot settlement execution enabled":enabled?"Test payment execution enabled":"Read-only payment monitoring");
+ if(delegated||native)operators=checked.eligible;
+ }catch{console.error("Pilot signer configuration or readiness rejected; read-only recovery");}
+ }
+ console.log(delegated&&operators.size>0?"Pilot settlement execution enabled":native&&operators.size>0?"Native pilot settlement execution enabled":enabled?"Test payment execution enabled":"Read-only payment monitoring");
  while(!stop){
+ await runDryRun();
  try{
  const vaultAddress=robinhoodVaultAddress();
  const vault=new Contract(vaultAddress,["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],provider);
@@ -56,12 +101,14 @@ try{
  for(const job of rows){
  if(stop)break;
  try{
- const authorizedSigner=RESEARCH_PAYMENT_TYPES.includes(job.task_type)?(job.manual&&delegated&&researchPaymentEnabled(job,process.env)?operators.get(job.payer_agent):null):job.task_type==="wallet_balance_report"?(job.manual&&job.id===reportJob?operators.get(job.payer_agent):null):job.manual?(enabled?signer:null):(delegated?operators.get(job.payer_agent):null);
+ let authorizedSigner=RESEARCH_PAYMENT_TYPES.includes(job.task_type)?(job.manual&&delegated&&researchPaymentEnabled(job,process.env)?operators.get(job.payer_agent):null):job.task_type==="wallet_balance_report"?(job.manual&&job.id===reportJob?operators.get(job.payer_agent):null):job.manual?(enabled?signer:null):(delegated?operators.get(job.payer_agent):null);
+ if(process.env.NATIVE_AUTONOMOUS_EXECUTION_ENABLED==="true"&&(job.manual||!nativeAutonomousTarget(process.env,job.id,job.payer_agent)))authorizedSigner=null;
  if(!job.payment_status){if(!authorizedSigner)continue;await stagePayment(pool,provider,authorizedSigner,job.id,{delegated:!job.manual,env:process.env});}
  await recoverPayment(pool,provider,job.id,{broadcast:Boolean(authorizedSigner)&&!stop,delegated:!job.manual,env:process.env});
  }catch(e){console.error("Payment job error",job.id,e.code||e.name);}
  }
  }catch(e){console.error("Payment queue error",e.code||e.name);}
  await delay(10000);
+ }
  }
 }finally{provider.destroy();await pool.end();}

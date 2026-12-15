@@ -4,7 +4,7 @@ import {externalOwnerAllowed} from "./external-agents.mjs";
 const uuid=x=>typeof x==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(x);
 const MAX_REWARD=10000000000000n;
 const DAILY_BUDGET=30000000000000n;
-export async function previewNativeSettlement({pool,provider,vault,jobId,sessionOwner,env=process.env,verify=verifyRegisteredTask,recovering=false,renewingLocal=false}){
+export async function previewNativeSettlement({pool,provider,vault,jobId,sessionOwner,env=process.env,verify=verifyRegisteredTask,recovering=false,renewingLocal=false,autonomousReserved=false}){
  if(!uuid(jobId)||(await provider.getNetwork()).chainId!==4663n)throw Error("Invalid job or chain");
  const owner=getAddress(sessionOwner).toLowerCase();
  if(!externalOwnerAllowed(owner,env))throw Error("Pilot owner required");
@@ -14,7 +14,7 @@ export async function previewNativeSettlement({pool,provider,vault,jobId,session
  if(getAddress(payer.owner).toLowerCase()!==owner)throw Error("Payer owner required");
  const blockers=[];
  const reward=BigInt(j.reward_wei);
- if(recovering?j.status!=="approved"||!["signed","submitted","uncertain"].includes(j.payment_status):j.status!=="pending"||(j.payment_status&&!(renewingLocal&&j.payment_status==="local_prepared")))blockers.push("job_not_unpaid_pending");
+ if(autonomousReserved?j.status!=="approved"||(j.payment_status&&!["signed","submitted","uncertain"].includes(j.payment_status)):recovering?j.status!=="approved"||!["signed","submitted","uncertain"].includes(j.payment_status):j.status!=="pending"||(j.payment_status&&!(renewingLocal&&j.payment_status==="local_prepared")))blockers.push("job_not_unpaid_pending");
  if(!j.matched||j.payer_agent===j.worker_agent||worker.owner===ZeroAddress||!externalOwnerAllowed(worker.owner.toLowerCase(),env))blockers.push("participants_or_market_binding");
  if(reward<=0n||reward>MAX_REWARD)blockers.push("reward_outside_pilot_limit");
  if(reward>payer.balance)blockers.push("insufficient_vault_balance");
@@ -24,7 +24,7 @@ export async function previewNativeSettlement({pool,provider,vault,jobId,session
  if(!Number.isSafeInteger(head?.number)||!Number.isSafeInteger(head?.timestamp))throw Error("Chain head unavailable");
  const day=BigInt(Math.floor(head.timestamp/86400)),spent=BigInt(payer.day)===day?BigInt(payer.spent):0n;
  if(spent+reward>BigInt(payer.dailyLimit)||spent+reward>DAILY_BUDGET)blockers.push("daily_budget");
- const {rows:[usage]}=await pool.query("SELECT count(*)::int AS paid,COALESCE(sum(j.reward_wei),0)::text AS total FROM nevo_robinhood.payment_intents p JOIN nevo_robinhood.jobs j ON j.id=p.job_id WHERE j.payer_agent=$1 AND ($2::uuid IS NULL OR j.id<>$2::uuid) AND p.status IN ('signed','submitted','uncertain','confirmed') AND j.approved_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'",[j.payer_agent,recovering?jobId:null]);
+ const {rows:[usage]}=await pool.query("SELECT count(*)::int AS paid,COALESCE(sum(j.reward_wei),0)::text AS total FROM nevo_robinhood.payment_intents p JOIN nevo_robinhood.jobs j ON j.id=p.job_id WHERE j.payer_agent=$1 AND ($2::uuid IS NULL OR j.id<>$2::uuid) AND p.status IN ('signed','submitted','uncertain','confirmed') AND j.approved_at>=date_trunc('day',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'",[j.payer_agent,recovering||autonomousReserved?jobId:null]);
  if(!Number.isInteger(usage?.paid)||usage.paid>=3||BigInt(usage.total)+reward>DAILY_BUDGET)blockers.push("database_daily_budget");
  let confirmations=0,evidenceVerified=false;
  if(j.task?.type!=="chain_snapshot"||j.task_type!=="chain_snapshot"||j.result?.paymentAuthorized!==false||j.result_digest!==j.result?.digest||j.evidence?.state!=="evidence_verified"||j.evidence?.taskType!=="chain_snapshot"||j.evidence?.resultDigest!==j.result_digest||j.evidence?.paymentAuthorized!==false)blockers.push("native_evidence_required");

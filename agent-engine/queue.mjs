@@ -1,3 +1,5 @@
+import {assertRouterServiceRole} from "./router-queue-config.mjs";
+import {runRouterRuntimeTick} from "./router-runtime-pilot.mjs";
 import {runNativeMarketOnce} from "./native-market-automation.mjs";
 import {runAssignmentOnce} from "./assignment-trial.mjs";
 import {initializeRobinhoodSchema} from "./robinhood-schema.mjs";
@@ -9,6 +11,7 @@ import {assertHolderParticipants,holderTaskLines} from "./holder-research-pilot.
 import {assertVolumeParticipants,volumeTaskLines} from "./volume-research-pilot.mjs";
 import {assertPoolResearchParticipants} from "./pool-research-pilot.mjs";
 import {PacedProvider} from "./smoke-paced-rpc.mjs";
+import {QueueReadProvider,readFailureCategory,createReadTick} from "./queue-read-rpc.mjs";
 import {assertSecurityParticipants} from "./security-research-pilot.mjs";
 import {publishNativeResult} from "./job-evidence.mjs";
 import {runSelfResearchOnce} from "./self-research.mjs";
@@ -21,21 +24,38 @@ import {runAutonomousReviews} from "./autonomous-review.mjs";
 import {recoverStaleInference} from "./inference-recovery.mjs";
 import {runRuntimeBatch} from "./runtime.mjs";
 import {discoverOpportunities} from "./opportunity-discovery.mjs";
+import {runBackgroundDiscovery} from "./background-job-discovery.mjs";
 import pg from "pg";
 import {scheduleOnce} from "./scheduler.mjs";
-import { JsonRpcProvider,Contract } from "ethers";
+import { JsonRpcProvider,Contract,Wallet } from "ethers";
 import { executeJob } from "./worker.mjs";
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 if (!process.env.ROBINHOOD_DATABASE_URL) throw Error("Dedicated DATABASE_URL required");
 const pool = new pg.Pool({connectionString:process.env.ROBINHOOD_DATABASE_URL, max:2, connectionTimeoutMillis:10000});
-const rpc = new JsonRpcProvider(robinhoodRpcUrl());
+const rpc = new JsonRpcProvider(robinhoodRpcUrl(),undefined,{batchMaxCount:1});
+const readRpc=new QueueReadProvider(robinhoodRpcUrl());
+const observationTick=createReadTick(60000),marketTick=createReadTick(30000);
 const advisoryEnabled=process.env.ADVISORY_SCHEDULER_ENABLED==="true";
 const vault=new Contract(robinhoodVaultAddress(),["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],rpc);
+const readVault=new Contract(robinhoodVaultAddress(),["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],readRpc);
 let lastSlot=-1, discoverySlot=-1;
+const backgroundDiscoveryTick=createReadTick(60000);let backgroundDiscoveryCursor="0";
 let recoverySlot=-1, reviewSlot=-1;
 let hostedSlot=-1, payerHostedSlot=-1, settlementSlot=-1;
 let stopping=false;
+let routerSlot=-1,routerCursor;
+let routerIssuer;
+assertRouterServiceRole(process.env,"verifier");
+if(process.env.ROUTER_RUNTIME_ENABLED==="true"){
+ const env=process.env;
+ if(env.ROUTER_ISSUER_WORKER_ENABLED==="true"){
+  if(!/^0x[0-9a-fA-F]{64}$/.test(env.ROUTER_VERIFIER_PRIVATE_KEY||""))throw Error("Dedicated verifier key required");
+  routerIssuer=new Wallet(env.ROUTER_VERIFIER_PRIVATE_KEY);
+  if(routerIssuer.address.toLowerCase()!==env.ROUTER_VERIFIER_ADDRESS?.toLowerCase())throw Error("Verifier key mismatch");
+ }
+
+}
 for(const signal of ["SIGINT","SIGTERM"]) process.on(signal,()=>{stopping=true;});
 async function runOne(type="chain_snapshot"){
  if(!isNativeQueueEnabled(type,process.env))return false;
@@ -65,13 +85,21 @@ async function runOne(type="chain_snapshot"){
 try{
  await initializeRobinhoodSchema(pool);
  while(!stopping){
+  if(process.env.ROUTER_RUNTIME_ENABLED==="true"&&Math.floor(Date.now()/15000)!==routerSlot){
+   routerSlot=Math.floor(Date.now()/15000);
+   try{
+    const result=await runRouterRuntimeTick({pool,provider:rpc,issuer:routerIssuer,cursor:routerCursor});
+    routerCursor=result.recovery?.nextCursor??routerCursor;
+    console.log("Router runtime:",result.status,result.issuer?.status??"",result.relay?.status??"");
+   }catch{console.error("Router runtime blocked; inspect exact-job configuration and on-chain state");}
+  }
   const currentRecoverySlot=Math.floor(Date.now()/60000);
   if(currentRecoverySlot!==recoverySlot){
    recoverySlot=currentRecoverySlot;
    try{await recoverStaleInference(pool);}catch(e){console.error("Inference recovery failed",e.code||e.name);}
   }
   for(const type of nativeQueueTypes(process.env)){try{await runOne(type);}catch(e){console.error("Job processing failed",type,e.code||e.name);}}
-  try{await runNativeMarketOnce({pool,provider:rpc,vault});}catch(e){console.error("Native market automation failed",e.code||e.name);}
+  try{await marketTick(()=>runNativeMarketOnce({pool,provider:readRpc,vault:readVault}));}catch(e){console.error("Native market automation failed",readFailureCategory(e));}
   try{await runAssignmentOnce({pool,provider:rpc,vault});}catch(e){console.error("Assignment failed",e.code||e.name);}
   try{await runSelfResearchOnce({pool,provider:rpc,vault});}catch(e){console.error("Self research failed",e.code||e.name);}
   if(advisoryEnabled&&Math.floor(Date.now()/300000)!==lastSlot){
@@ -82,7 +110,8 @@ try{
  discoverySlot=Math.floor(Date.now()/300000);
  try{await discoverOpportunities({pool,provider:rpc,vault,worker:process.env.BID_DISCOVERY_WORKER,profile:process.env.BID_DISCOVERY_PROFILE||"observer",costWei:process.env.BID_DISCOVERY_COST_WEI});}catch(e){console.error("Bid discovery failed",e.code||e.name);}
  }
- try{await runRuntimeBatch({pool,provider:rpc,vault});}catch(e){console.error("Runtime observation failed",e.code||e.name);}
+ if(process.env.BACKGROUND_JOB_DISCOVERY_ENABLED==="true"){try{const tick=await backgroundDiscoveryTick(()=>runBackgroundDiscovery({pool,provider:readRpc,vault:readVault,cursor:backgroundDiscoveryCursor}));if(tick.ran){backgroundDiscoveryCursor=tick.value.nextCursor;console.log("Background discovery:",JSON.stringify({scanned:tick.value.scanned,recorded:tick.value.recorded,failed:tick.value.failed}));}}catch(e){console.error("Background discovery failed",readFailureCategory(e));}}
+ try{const tick=await observationTick(()=>runRuntimeBatch({pool,provider:readRpc,vault:readVault}));if(tick.ran&&tick.value>0)console.log("Runtime observations recorded:",tick.value);}catch(e){console.error("Runtime observation failed",readFailureCategory(e));}
  if(Math.floor(Date.now()/60000)!==reviewSlot){
  reviewSlot=Math.floor(Date.now()/60000);
  try{await runAutonomousReviews({pool,provider:rpc,vault});}catch(e){console.error("Autonomous evidence review failed",e.code||e.name);}
@@ -106,4 +135,4 @@ try{
  }
  await delay(5000);
  }
-}finally{rpc.destroy();await pool.end();}
+}finally{readRpc.destroy();rpc.destroy();await pool.end();}
