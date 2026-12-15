@@ -33,3 +33,13 @@ Set SIGNER_PROVISIONING_KEY_RING only in an explicitly approved pilot configurat
 ## Fresh payment staging enforcement
 
 The existing server, native exact-job and fresh local preparation paths now apply `assertFreshOperatorPayment` while holding their shared settlement and operator transaction locks. They reject unresolved payments for the operator (including prepared server intents), cross-agent conflicts, conflicts with already-provisioned registry entries, and a pending or inconsistent chain nonce. Historical nonces cannot force a skipped nonce. Existing signed intent returns and receipt reconciliation are not new staging; their recovery paths remain unchanged. This is intentionally conservative: one unresolved payment blocks new staging for that operator. It is not full cloud execution isolation, does not enumerate every on-chain agent or legacy key, and does not prevent out-of-band transactions. Provisioning/rotation and future cloud execution still require coordinated locks, IAM review and fresh authorization. No flags or production deployment changed.
+
+## Real cloud read-only preflight (operator-run)
+
+The standalone diagnostic can check an existing dedicated ring and inspect a fixed permission set using a short-lived token from a reviewed provisioner identity. It never creates keys, modifies IAM, signs, or broadcasts. Run locally from a trusted checkout using a separately configured least-privilege identity, not a personal administrator or production wallet credential:
+
+```sh
+gcloud auth application-default print-access-token | node agent-engine/gcp-cloud-preflight-cli.mjs projects/PROJECT_ID/locations/LOCATION/keyRings/RING
+```
+
+Do not paste tokens into chat, Railway, command arguments, or logs. The token is passed over stdin. The CLI's successful status means only that the requested permissions were observed at the ring, not a complete IAM audit. Child key grants, conditional policies, HSM availability, quota, billing, and workload identity still require independent review. The intended provisioner additionally needs cloudkms.keyRings.get for this diagnostic. No production auth mechanism or live signing transport is wired. Tests are mock HTTP only. See https://docs.cloud.google.com/kms/docs/reference/rest/v1/projects.locations.keyRings/testIamPermissions and https://docs.cloud.google.com/kms/docs/reference/rest/v1/projects.locations.keyRings/get .
