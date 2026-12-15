@@ -100,7 +100,14 @@ export async function previewAutonomousSettlement({pool,provider,vault,operatorA
    const a=await vault.agents(agentId),p=s.policy,now=Math.floor(Date.now()/1000);
    if(s.runtime_enabled!=="true"){outcome.status="runtime_disabled";continue;}
    if(!p?.enabled||p.validUntil<=now){outcome.status="consent_disabled_or_expired";continue;}
-   if(!externalOwnerAllowed(s.owner,env)||getAddress(a.owner).toLowerCase()!==s.owner||getAddress(a.operator)!==getAddress(address)||getAddress(p.operator)!==getAddress(address)||getAddress(a.owner)===getAddress(address)||getAddress(verifyMessage(settlementPolicyMessage(p),s.signature))!==getAddress(a.owner)||p.agentId!==agentId||String(p.nonce)!==String(s.nonce)){outcome.status="invalid_payer_consent";continue;}
+   if(!externalOwnerAllowed(s.owner,env)){outcome.status="payer_not_in_worker_pilot";continue;}
+   if(getAddress(a.owner).toLowerCase()!==s.owner){outcome.status="stored_owner_mismatch";continue;}
+   if(getAddress(a.operator)!==getAddress(address)){outcome.status="operator_binding_mismatch";continue;}
+   if(getAddress(p.operator)!==getAddress(address)){outcome.status="consent_operator_mismatch";continue;}
+   if(getAddress(a.owner)===getAddress(address)){outcome.status="owner_operator_not_separate";continue;}
+   try{if(getAddress(verifyMessage(settlementPolicyMessage(p),s.signature))!==getAddress(a.owner)){outcome.status="consent_signature_mismatch";continue;}}catch{outcome.status="consent_signature_invalid";continue;}
+   if(p.agentId!==agentId){outcome.status="consent_agent_mismatch";continue;}
+   if(String(p.nonce)!==String(s.nonce)){outcome.status="consent_nonce_mismatch";continue;}
    if(BigInt(p.maxPaymentWei)>BigInt(a.maxPayment)||BigInt(p.dailyBudgetWei)>BigInt(a.dailyLimit)){outcome.status="vault_limit_mismatch";continue;}
    if(await provider.getBalance(address)<=0n){outcome.status="operator_gas_insufficient";continue;}
    const {rows:[job]}=await c.query("SELECT j.id FROM nevo_robinhood.jobs j WHERE j.payer_agent=$1 AND j.status='pending' AND j.result IS NOT NULL AND j.created_at >= $2 AND j.task->>'type'='chain_snapshot' AND EXISTS(SELECT 1 FROM nevo_robinhood.external_job_proposals p WHERE p.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.native_settlement_reservations n WHERE n.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts a WHERE a.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents i WHERE i.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.settlement_reservations r WHERE r.job_id=j.id) ORDER BY j.created_at LIMIT 1",[agentId,s.authorized_at]);
