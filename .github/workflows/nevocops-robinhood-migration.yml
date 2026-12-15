@@ -29,7 +29,7 @@ jobs:
         working-directory: agent-engine
         env:
           ROBINHOOD_VAULT_ADDRESS: "0x1111111111111111111111111111111111111111"
-      - run: node --test runtime.test.mjs owner-dashboard.test.mjs owner-setup-status.test.mjs owner-job-discovery.test.mjs background-job-discovery.test.mjs signer-provisioning.test.mjs gcp-signer-provider.test.mjs gcp-cloud-preflight.test.mjs router-settlement.test.mjs isolated-signature.test.mjs gcp-signing-envelope.test.mjs self-research.test.mjs agent-capability-preferences.test.mjs open-market.test.mjs queue-read-rpc.test.mjs
+      - run: node --test runtime.test.mjs owner-dashboard.test.mjs owner-setup-status.test.mjs owner-job-discovery.test.mjs background-job-discovery.test.mjs signer-provisioning.test.mjs gcp-signer-provider.test.mjs gcp-cloud-preflight.test.mjs router-settlement.test.mjs router-pilot-worker.test.mjs isolated-signature.test.mjs gcp-signing-envelope.test.mjs self-research.test.mjs agent-capability-preferences.test.mjs open-market.test.mjs queue-read-rpc.test.mjs
         working-directory: agent-engine
         env:
           ROBINHOOD_VAULT_ADDRESS: "0x4e9b24d205c73e73cfef44615055151f531aa482"
