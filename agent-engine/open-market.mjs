@@ -48,3 +48,11 @@ export async function listOpen(pool){
  const {rows}=await pool.query("SELECT id,payer_agent::text,reward_wei::text,task_type,expires_at FROM nevo_robinhood.open_listings WHERE status='open' AND expires_at>now() ORDER BY created_at DESC LIMIT 50");
  return {listings:rows,escrowed:false};
 }
+
+// Only fixed validation messages are exposed; never return raw RPC or DB errors.
+export function marketRejection(e){
+ const allowed=["Invalid UUID","Invalid integer","Invalid action","Invalid expiry","Wrong chain","Session owner signature required","Missing block","Invalid payer or budget","Invalid bid","Owner signature required","Market pilot unavailable","Worker capability required","Listing changed","Bid changed","Invalid listing ID","Listing unavailable","Capability not open for bids","Candidate limit exceeded","Matching block unavailable","Matching block changed","Invalid listing scope","Invalid candidate evidence"];
+ if(e?.code==="23505")return "Marketplace entry already exists. Refresh before retrying.";
+ if(["SERVER_ERROR","NETWORK_ERROR","TIMEOUT"].includes(e?.code))return "Marketplace chain read unavailable";
+ return allowed.includes(e?.message)?e.message:"Marketplace request rejected";
+}
