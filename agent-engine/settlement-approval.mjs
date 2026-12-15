@@ -1,5 +1,6 @@
 import {robinhoodVaultAddress,robinhoodRpcUrl} from "./robinhood-runtime.mjs";
 import {assertExternalResultBinding} from "./settlement-evidence.mjs";
+import {previewNativeAutonomous} from "./native-autonomous-preview.mjs";
 import {getAddress,Contract,ZeroAddress,verifyMessage} from "ethers";
 import {validateSettlementCandidate,settlementPolicyMessage} from "./settlement-policy.mjs";
 import {settlementExecutionEnabled} from "./settlement-execution.mjs";
@@ -9,6 +10,7 @@ import {externalOwnerAllowed} from "./external-agents.mjs";
 export function settlementRejectionReason(error){
  const reasons=new Map([
  ["External result binding mismatch","result_binding_mismatch"],
+ ["Native snapshot binding mismatch","native_snapshot_binding_mismatch"],
  ["Ineligible proposal","ineligible_proposal"],
  ["Proposal digest mismatch","proposal_digest_mismatch"],
  ["Insufficient confirmations","insufficient_confirmations"],
@@ -112,10 +114,11 @@ export async function previewAutonomousSettlement({pool,provider,vault,operatorA
    if(await provider.getBalance(address)<=0n){outcome.status="operator_gas_insufficient";continue;}
    const {rows:[job]}=await c.query("SELECT j.id FROM nevo_robinhood.jobs j WHERE j.payer_agent=$1 AND j.status='pending' AND j.result IS NOT NULL AND j.created_at >= $2 AND j.task->>'type'='chain_snapshot' AND EXISTS(SELECT 1 FROM nevo_robinhood.external_job_proposals p WHERE p.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.native_settlement_reservations n WHERE n.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts a WHERE a.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents i WHERE i.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.settlement_reservations r WHERE r.job_id=j.id) ORDER BY j.created_at LIMIT 1",[agentId,s.authorized_at]);
    if(!job){
-    // Diagnose a completed native marketplace job, without making it eligible
-    // for external-proposal settlement or reserving any reward.
-    const {rows:[native]}=await c.query("SELECT n.job_id FROM nevo_robinhood.jobs j JOIN nevo_robinhood.native_job_evidence n ON n.job_id=j.id WHERE j.payer_agent=$1 AND j.status='pending' AND j.result IS NOT NULL AND j.created_at >= $2 AND j.task->>'type'='chain_snapshot' AND n.task_type='chain_snapshot' AND n.result_digest=j.result->>'digest' AND j.result->>'paymentAuthorized'='false' AND n.evidence->>'state'='evidence_verified' AND n.evidence->>'taskType'=n.task_type AND n.evidence->>'resultDigest'=n.result_digest AND n.evidence->>'paymentAuthorized'='false' AND EXISTS(SELECT 1 FROM nevo_robinhood.open_listings l JOIN nevo_robinhood.market_bids b ON b.listing_id=l.id AND b.worker_agent=j.worker_agent AND b.ask_wei=j.reward_wei WHERE l.matched_job=j.id AND l.status='matched' AND l.payer_agent=j.payer_agent AND l.reward_wei>=j.reward_wei) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.external_job_proposals p WHERE p.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.native_settlement_reservations n WHERE n.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts a WHERE a.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents i WHERE i.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.settlement_reservations r WHERE r.job_id=j.id) ORDER BY j.created_at LIMIT 1",[agentId,s.authorized_at]);
-    outcome.status=native?"native_marketplace_evidence_external_proposal_required":"no_candidate";continue;
+    // Native simulation is independently gated and never authorizes settlement.
+    const {rows:[native]}=await c.query("SELECT n.job_id,j.created_at,j.result,n.checked_at FROM nevo_robinhood.jobs j JOIN nevo_robinhood.native_job_evidence n ON n.job_id=j.id WHERE j.payer_agent=$1 AND j.status='pending' AND j.result IS NOT NULL AND j.created_at >= $2 AND j.task->>'type'='chain_snapshot' AND n.task_type='chain_snapshot' AND n.result_digest=j.result->>'digest' AND j.result->>'paymentAuthorized'='false' AND n.evidence->>'state'='evidence_verified' AND n.evidence->>'taskType'=n.task_type AND n.evidence->>'resultDigest'=n.result_digest AND n.evidence->>'paymentAuthorized'='false' AND EXISTS(SELECT 1 FROM nevo_robinhood.open_listings l JOIN nevo_robinhood.market_bids b ON b.listing_id=l.id AND b.worker_agent=j.worker_agent AND b.ask_wei=j.reward_wei WHERE l.matched_job=j.id AND l.status='matched' AND l.payer_agent=j.payer_agent AND l.reward_wei>=j.reward_wei) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.external_job_proposals p WHERE p.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.native_settlement_reservations n WHERE n.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts a WHERE a.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents i WHERE i.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.settlement_reservations r WHERE r.job_id=j.id) ORDER BY j.created_at LIMIT 1",[agentId,s.authorized_at]);
+    if(!native){outcome.status="no_candidate";continue;}
+    if(env.NATIVE_AUTONOMOUS_PREVIEW_ENABLED!=="true"){outcome.status="native_marketplace_evidence_external_proposal_required";continue;}
+    Object.assign(outcome,await previewNativeAutonomous({c,provider,vault,native,s,agent:a,agentId,operator:address,env,paymentContract}));continue;
    }
    const candidate=await checkSettlementCandidate({c,provider,vault,jobId:job.id,env,lock:false,expectedOperator:address,paymentContract});
    outcome.status=candidate?"eligible":"candidate_unavailable";
