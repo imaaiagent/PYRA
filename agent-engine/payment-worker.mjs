@@ -9,6 +9,8 @@ import {loadSettlementOperatorsFromEnv,inspectSettlementOperators} from "./settl
 import pg from "pg";
 import { JsonRpcProvider, Wallet } from "ethers";
 import { stagePayment, recoverPayment } from "./payment-store.mjs";
+import {reconcilePayment} from "./payment.mjs";
+import {readNativePilotReceipt} from "./native-pilot-receipt.mjs";
 import { settlementExecutionEnabled } from "./settlement-execution.mjs";
 import {nativeAutonomousTarget} from "./native-autonomous-execution.mjs";
 import {settlementDryRunEnabled,previewAutonomousSettlement} from "./settlement-approval.mjs";
@@ -32,7 +34,7 @@ let stop=false;
 let dryRunContext=null,nextDryRun=0;
 async function runDryRun(){
  if(stop||!dryRunContext||!settlementDryRunEnabled(process.env)||Date.now()<nextDryRun)return;
- try{const preview=await previewAutonomousSettlement({pool,provider,...dryRunContext});console.log("Autonomous settlement dry run:",preview.status,JSON.stringify(preview.agents));}catch{console.warn("Autonomous settlement dry run unavailable");}finally{nextDryRun=Date.now()+60000;}
+ try{if(process.env.NATIVE_AUTONOMOUS_TEST_JOB_ID){const proof=await readNativePilotReceipt({pool,provider,reconcile:reconcilePayment,env:process.env});console.log("Native pilot receipt:",JSON.stringify(proof));}const preview=await previewAutonomousSettlement({pool,provider,...dryRunContext});console.log("Autonomous settlement dry run:",preview.status,JSON.stringify(preview.agents));}catch{console.warn("Autonomous settlement dry run unavailable");}finally{nextDryRun=Date.now()+60000;}
 }
 for(const s of ["SIGINT","SIGTERM"])process.on(s,()=>{stop=true;});
 try{
