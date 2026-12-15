@@ -1,3 +1,6 @@
+import {assertRouterServiceRole} from "./router-queue-config.mjs";
+import {runRouterRuntimeTick} from "./router-runtime-pilot.mjs";
+import {assertRouterPilot} from "./router-pilot-worker.mjs";
 import {Contract} from "ethers";
 import {nativeExecutionEnabled,stageNativePayment} from "./native-settlement-stage.mjs";
 import {recoverNativePayment} from "./native-settlement-recovery.mjs";
@@ -17,6 +20,17 @@ import {settlementDryRunEnabled,previewAutonomousSettlement} from "./settlement-
 import { setTimeout as delay } from "node:timers/promises";
 if (!process.env.ROBINHOOD_DATABASE_URL) throw Error("DATABASE_URL required");
 if(process.env.ROBINHOOD_SETTLEMENT_RELEASE!=="true")assertMigrationPaymentsDisabled();
+assertRouterServiceRole(process.env,"relayer");
+const routerMode=process.env.ROUTER_RUNTIME_ENABLED==="true";
+let routerSigner,routerCursor;
+if(routerMode){
+ assertRouterPilot(process.env,process.env.ROUTER_TEST_JOB_ID,process.env.ROUTER_TEST_OWNER);
+ if(process.env.ROUTER_BROADCAST_PILOT_ENABLED==="true"){
+  if(!/^0x[0-9a-fA-F]{64}$/.test(process.env.ROUTER_RELAYER_PRIVATE_KEY||""))throw Error("Dedicated router relayer key required");
+  routerSigner=new Wallet(process.env.ROUTER_RELAYER_PRIVATE_KEY);
+  if(routerSigner.address.toLowerCase()!==process.env.ROUTER_RELAYER_ADDRESS?.toLowerCase())throw Error("Router relayer key mismatch");
+ }
+}
 const enabled=false;
 const delegated=process.env.ROBINHOOD_SETTLEMENT_RELEASE==="true"&&settlementExecutionEnabled(process.env);
 const native=nativeExecutionEnabled(process.env);
@@ -39,6 +53,17 @@ async function runDryRun(){
 for(const s of ["SIGINT","SIGTERM"])process.on(s,()=>{stop=true;});
 try{
  if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
+ if(routerMode){
+  console.log("Restricted router payment worker; legacy paths disabled");
+  while(!stop){
+   try{
+    const result=await runRouterRuntimeTick({pool,provider,signer:routerSigner,cursor:routerCursor});
+    routerCursor=result.recovery?.nextCursor??routerCursor;
+    console.log("Router payment runtime:",result.status,result.relay?.status??"");
+   }catch{console.error("Router payment runtime blocked; inspect pilot configuration");}
+   if(!stop)await delay(15000);
+  }
+ }else{
  const signer=enabled?new Wallet(process.env.OPERATOR_PRIVATE_KEY,provider):null;
  if(enabled&&signer.address.toLowerCase()!=="0x614d46db9e4799d93e22a6c8b4b199294ed8b936")throw Error("Wrong test operator");
  let operators=new Map();
@@ -84,5 +109,6 @@ try{
  }
  }catch(e){console.error("Payment queue error",e.code||e.name);}
  await delay(10000);
+ }
  }
 }finally{provider.destroy();await pool.end();}

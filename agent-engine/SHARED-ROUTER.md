@@ -45,3 +45,6 @@ Relay attempts are append-only at the database trigger layer. Queue startup reje
 ## Read-only deployment preflight
 
 Run npm run router:preflight from agent-engine with exact pilot target, pinned router address/code hash, vault, role addresses and execution gas cap. This performs read-only checks only and never reads private keys or broadcasts. A passing result does not certify operational key isolation, additional rollup fees, or public launch. No production contract deployment is performed here.
+
+## Existing Railway service mapping
+Existing job worker starts queue.mjs and is verifier-only. Existing payment worker starts payment-worker.mjs and is relayer-only; restricted router mode bypasses the legacy payment processing loop. Both remain default-off. Verified Railway source branch is nevocops-robinhood-migration; review changes must be reviewed and promoted deliberately. No new service required. Before enabling either role, confirm shared dedicated database binding, independent keys and no cross-role secrets, exact job authorization, pinned router deployment, and disabled legacy execution. No environment variables or deployment changed by this commit.
