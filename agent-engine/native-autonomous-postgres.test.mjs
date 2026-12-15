@@ -1,0 +1,53 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import pg from "pg";
+import {Wallet,Interface,Transaction} from "ethers";
+import {createHash} from "node:crypto";
+import {initializeRobinhoodSchema} from "./robinhood-schema.mjs";
+import {settlementPolicyMessage} from "./settlement-policy.mjs";
+import {approveSettlement} from "./settlement-approval.mjs";
+import {stagePayment,recoverPayment} from "./payment-store.mjs";
+test("native autonomous lifecycle uses actual PostgreSQL, signed consent and transaction with simulated chain",async()=>{
+ const url=process.env.ROBINHOOD_DATABASE_URL;assert.ok(url);const pool=new pg.Pool({connectionString:url,max:4});
+ const owner=Wallet.createRandom(),signer=Wallet.createRandom(),worker=Wallet.createRandom(),vaultAddress=process.env.ROBINHOOD_VAULT_ADDRESS;
+ const id="10000000-0000-4000-8000-000000000091",listing="10000000-0000-4000-8000-000000000092",payer="902",recipient="901",now=Math.floor(Date.now()/1000),reward="10000000000000";
+ const policy={agentId:payer,operator:signer.address,enabled:true,maxPaymentWei:reward,dailyBudgetWei:reward,totalBudgetWei:reward,maxGasWei:"100000",validUntil:now+600,nonce:now};
+ const signature=await owner.signMessage(settlementPolicyMessage(policy));
+ const env={ROBINHOOD_DATABASE_URL:url,ROBINHOOD_SCHEMA_APPLY:"true",NATIVE_AUTONOMOUS_EXECUTION_ENABLED:"true",NATIVE_AUTONOMOUS_TEST_JOB_ID:id,NATIVE_AUTONOMOUS_PAYER_AGENT_ID:payer,ROBINHOOD_SETTLEMENT_RELEASE:"true",SETTLEMENT_EXECUTION_ENABLED:"true",SETTLEMENT_POLICY_ENABLED:"true",SETTLEMENT_AUTO_APPROVAL_ENABLED:"true",SETTLEMENT_PAUSED:"false",EXTERNAL_AGENT_ACCESS_MODE:"pilot",EXTERNAL_AGENT_PILOT_OWNERS:owner.address+","+worker.address};
+ const block={type:"chain_snapshot",chainId:4663,blockNumber:100,blockHash:"0x"+"ab".repeat(32),timestamp:now-10},digest=createHash("sha256").update(JSON.stringify(block)).digest("hex"),result={result:block,digest,paymentAuthorized:false},evidence={state:"evidence_verified",taskType:"chain_snapshot",resultDigest:digest,paymentAuthorized:false};
+ const agent={owner:owner.address,operator:signer.address,balance:100000000000000n,maxPayment:BigInt(reward),dailyLimit:30000000000000n,spent:0n,day:BigInt(Math.floor(now/86400))};
+ let broadcasts=0,signatures=0,known=false,mined=false,confirmations=0,nonce=0;
+ const abi=new Interface(["function pay(uint256,uint256,uint256)","event NevoPayment(uint256 indexed from,uint256 indexed to,uint256 amount)"]);
+ const log=abi.encodeEventLog(abi.getEvent("NevoPayment"),[payer,recipient,reward]);
+ const vault={agents:async n=>String(n)===payer?agent:{owner:worker.address},pay:{estimateGas:async()=>50000n,staticCall:async()=>{}}};
+ const provider={getNetwork:async()=>({chainId:4663n}),getBlock:async n=>n==="latest"?{number:120,timestamp:now}:{number:100,hash:block.blockHash,timestamp:block.timestamp},getFeeData:async()=>({gasPrice:1n}),getBalance:async()=>1000000n,getTransactionCount:async()=>nonce,getTransaction:async()=>known?{}:null,broadcastTransaction:async raw=>{assert.equal(Transaction.from(raw).nonce,0);broadcasts++;known=true;},getTransactionReceipt:async()=>mined?{status:1,blockNumber:110,logs:[{address:vaultAddress,...log}],confirmations:async()=>confirmations}:null};
+ const prepare=async({nonce,from,to,amount})=>{signatures++;const raw=await signer.signTransaction({chainId:4663,nonce,to:vaultAddress,value:0,data:abi.encodeFunctionData("pay",[from,to,amount]),gasLimit:50000,gasPrice:1,type:0});return {raw,hash:Transaction.from(raw).hash};};
+ const approve=()=>approveSettlement({pool,provider,vault,jobId:id,env,paymentContract:vault});
+ const stage=()=>stagePayment(pool,provider,signer,id,{delegated:true,env,vault,prepare});
+ const recover=(overrides={})=>recoverPayment(pool,provider,id,{broadcast:true,delegated:true,env,vault,...overrides});
+ try{
+ await initializeRobinhoodSchema(pool,env);
+ await pool.query("INSERT INTO nevo_robinhood.runtime_profiles(agent_id,owner,config,signature_expiry) VALUES($1,$2,$3,$4)",[payer,owner.address.toLowerCase(),{enabled:true},now+600]);
+ await pool.query("INSERT INTO nevo_robinhood.settlement_policies(agent_id,owner,policy,signature,nonce,authorized_at) VALUES($1,$2,$3,$4,$5,$6)",[payer,owner.address.toLowerCase(),policy,signature,now,new Date((now-30)*1000)]);
+ await pool.query("INSERT INTO nevo_robinhood.jobs(id,payer_agent,worker_agent,reward_wei,task,result,created_at) VALUES($1,$2,$3,$4,$5,$6,$7)",[id,payer,recipient,reward,{type:"chain_snapshot"},result,new Date((now-20)*1000)]);
+ await pool.query("INSERT INTO nevo_robinhood.native_job_evidence(job_id,task_type,result_digest,evidence,checked_at) VALUES($1,'chain_snapshot',$2,$3,$4)",[id,digest,evidence,new Date((now-5)*1000)]);
+ await pool.query("INSERT INTO nevo_robinhood.open_listings(id,payer_agent,reward_wei,task_type,status,expires_at,matched_job) VALUES($1,$2,$3,'chain_snapshot','matched',now()+interval '1 hour',$4)",[listing,payer,reward,id]);
+ await pool.query("INSERT INTO nevo_robinhood.market_bids(listing_id,worker_agent,ask_wei) VALUES($1,$2,$3)",[listing,recipient,reward]);
+ assert.equal((await Promise.all([approve(),approve()])).filter(Boolean).length,1);
+ assert.equal((await pool.query("SELECT count(*)::int n FROM nevo_robinhood.settlement_reservations WHERE job_id=$1",[id])).rows[0].n,1);
+ const staged=await Promise.all([stage(),stage()]);assert.equal(staged[0].tx_hash,staged[1].tx_hash);assert.equal(signatures,1);assert.equal(broadcasts,0);
+ await recover({broadcast:false});assert.equal(broadcasts,0);
+ await assert.rejects(recover({env:{...env,SETTLEMENT_PAUSED:"true"}}));assert.equal(broadcasts,0);
+ await pool.query("UPDATE nevo_robinhood.settlement_policies SET policy=jsonb_set(policy,'{enabled}','false') WHERE agent_id=$1",[payer]);
+ await assert.rejects(recover());assert.equal(broadcasts,0);
+ await pool.query("UPDATE nevo_robinhood.settlement_policies SET policy=$2 WHERE agent_id=$1",[payer,policy]);
+ nonce=1;await assert.rejects(recover());assert.equal(broadcasts,0);nonce=0;
+ await recover();await recover();assert.equal(broadcasts,1);
+ mined=true;confirmations=11;assert.equal(await recover({broadcast:false}),"uncertain");
+ confirmations=12;assert.equal(await recover({broadcast:false}),"confirmed");assert.equal(await recover({broadcast:false}),"confirmed");
+ const {rows:[row]}=await pool.query("SELECT j.status AS job,p.status AS payment FROM nevo_robinhood.jobs j JOIN nevo_robinhood.payment_intents p ON p.job_id=j.id WHERE j.id=$1",[id]);assert.deepEqual(row,{job:"completed",payment:"confirmed"});assert.equal(broadcasts,1);
+ }finally{
+ for(const [table,col,value] of [["payment_intents","job_id",id],["settlement_reservations","job_id",id],["market_bids","listing_id",listing],["open_listings","id",listing],["native_job_evidence","job_id",id],["jobs","id",id],["settlement_policies","agent_id",payer],["runtime_profiles","agent_id",payer]])await pool.query("DELETE FROM nevo_robinhood."+table+" WHERE "+col+"=$1",[value]).catch(()=>{});
+ await pool.end();
+ }
+});

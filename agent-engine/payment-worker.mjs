@@ -10,6 +10,7 @@ import pg from "pg";
 import { JsonRpcProvider, Wallet } from "ethers";
 import { stagePayment, recoverPayment } from "./payment-store.mjs";
 import { settlementExecutionEnabled } from "./settlement-execution.mjs";
+import {nativeAutonomousTarget} from "./native-autonomous-execution.mjs";
 import {settlementDryRunEnabled,previewAutonomousSettlement} from "./settlement-approval.mjs";
 import { setTimeout as delay } from "node:timers/promises";
 if (!process.env.ROBINHOOD_DATABASE_URL) throw Error("DATABASE_URL required");
@@ -73,7 +74,8 @@ try{
  for(const job of rows){
  if(stop)break;
  try{
- const authorizedSigner=RESEARCH_PAYMENT_TYPES.includes(job.task_type)?(job.manual&&delegated&&researchPaymentEnabled(job,process.env)?operators.get(job.payer_agent):null):job.task_type==="wallet_balance_report"?(job.manual&&job.id===reportJob?operators.get(job.payer_agent):null):job.manual?(enabled?signer:null):(delegated?operators.get(job.payer_agent):null);
+ let authorizedSigner=RESEARCH_PAYMENT_TYPES.includes(job.task_type)?(job.manual&&delegated&&researchPaymentEnabled(job,process.env)?operators.get(job.payer_agent):null):job.task_type==="wallet_balance_report"?(job.manual&&job.id===reportJob?operators.get(job.payer_agent):null):job.manual?(enabled?signer:null):(delegated?operators.get(job.payer_agent):null);
+ if(process.env.NATIVE_AUTONOMOUS_EXECUTION_ENABLED==="true"&&(job.manual||!nativeAutonomousTarget(process.env,job.id,job.payer_agent)))authorizedSigner=null;
  if(!job.payment_status){if(!authorizedSigner)continue;await stagePayment(pool,provider,authorizedSigner,job.id,{delegated:!job.manual,env:process.env});}
  await recoverPayment(pool,provider,job.id,{broadcast:Boolean(authorizedSigner)&&!stop,delegated:!job.manual,env:process.env});
  }catch(e){console.error("Payment job error",job.id,e.code||e.name);}

@@ -15,7 +15,7 @@ export function validateStoredPayment(p){
  if(tx.hash!==p.tx_hash||tx.chainId!==4663n||tx.to?.toLowerCase()!==robinhoodVaultAddress().toLowerCase()||tx.from?.toLowerCase()!==p.operator_address.toLowerCase()||BigInt(tx.nonce)!==BigInt(p.nonce)||tx.value!==0n||tx.data!==expected)throw Error("Invalid stored payment");
  return tx;
 }
-export async function stagePayment(pool,provider,signer,jobId,{delegated=false,env=process.env}={}){
+export async function stagePayment(pool,provider,signer,jobId,{delegated=false,env=process.env,vault:injectedVault,prepare=preparePayment}={}){
  if(env.SETTLEMENT_PAUSED==="true")throw Error("Settlement paused");
  if(env.ROBINHOOD_SETTLEMENT_RELEASE!=="true")throw Error("Robinhood settlement release disabled");
  const operator=(await signer.getAddress()).toLowerCase();
@@ -29,11 +29,11 @@ export async function stagePayment(pool,provider,signer,jobId,{delegated=false,e
  if(!job||!job.approved_at)throw Error("Persisted owner approval required");
  const research=RESEARCH_PAYMENT_TYPES.includes(job.task?.type);
  if(research&&researchPaymentEnabled(job,env)){if(delegated)throw Error("Manual research settlement required");}else assertPayableTask(job);
- const vault=new Contract(robinhoodVaultAddress(),["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],provider);
+ const vault=injectedVault??new Contract(robinhoodVaultAddress(),["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],provider);
  if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  const agent=await vault.agents(job.payer_agent);
  let authorization=null;
- if(delegated){authorization=await revalidateSettlement({client:c,provider,job,operator,env});}
+ if(delegated){authorization=await revalidateSettlement({client:c,provider,job,operator,env,vault:injectedVault});}
  else if(!job.approval_signature||getAddress(verifyMessage(approvalMessage(job,env),job.approval_signature))!==getAddress(agent.owner))throw Error("Invalid persisted approval");
  assertCurrentPaymentOperator(agent,operator);
  if(research)await validateResearchApproval({client:c,job,provider,vault,signature:job.approval_signature,env});
@@ -46,7 +46,7 @@ export async function stagePayment(pool,provider,signer,jobId,{delegated=false,e
  const pending=await provider.getTransactionCount(operator,"pending");
  const nonce=Math.max(pending,last.nonce===null?0:Number(last.nonce)+1);
  if(authorization?.native){const latest=await provider.getTransactionCount(operator,"latest");if(!Number.isSafeInteger(latest)||latest!==pending||nonce!==latest)throw Error("Native operator nonce unresolved");}
- const p=await preparePayment({provider,signer,from:BigInt(job.payer_agent),to:BigInt(job.worker_agent),amount:BigInt(job.reward_wei),nonce});
+ const p=await prepare({provider,signer,from:BigInt(job.payer_agent),to:BigInt(job.worker_agent),amount:BigInt(job.reward_wei),nonce});
  if(authorization){const tx=validateStoredPayment({signed_transaction:p.raw,tx_hash:p.hash,operator_address:operator,nonce,payer_agent:job.payer_agent,worker_agent:job.worker_agent,reward_wei:job.reward_wei});checkSignedGas(tx,authorization.policy,authorization.balance);if(authorization.native&&authorization.policy.validUntil<=Math.floor(Date.now()/1000))throw Error("Consent expired during preparation");}
  if(research)await validateResearchGas({provider,operator,tx:Transaction.from(p.raw),env});
  if(report)await validateWalletReportGas({provider,operator,tx:Transaction.from(p.raw),env});
@@ -61,7 +61,7 @@ export async function recoverPayment(pool,provider,jobId,{broadcast=false,delega
  try{
  await c.query("BEGIN");
  await c.query("SELECT pg_advisory_xact_lock(4663,8135)");
- const {rows:[p]}=await c.query("SELECT p.*,j.payer_agent,j.worker_agent,j.reward_wei,(j.approval_signature IS NULL AND EXISTS(SELECT 1 FROM nevo_robinhood.native_job_evidence n WHERE n.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.external_job_proposals e WHERE e.job_id=j.id)) AS native_autonomous FROM nevo_robinhood.payment_intents p JOIN nevo_robinhood.jobs j ON j.id=p.job_id WHERE p.job_id=$1 FOR UPDATE OF p,j",[jobId]);
+ const {rows:[p]}=await c.query("SELECT p.*,j.payer_agent,j.worker_agent,j.reward_wei,(j.approval_signature IS NULL) AS delegated_payment FROM nevo_robinhood.payment_intents p JOIN nevo_robinhood.jobs j ON j.id=p.job_id WHERE p.job_id=$1 FOR UPDATE OF p,j",[jobId]);
  if(!p)throw Error("Payment not found");
  if(["confirmed","failed"].includes(p.status)){await c.query("COMMIT");return p.status;}
  validateStoredPayment(p);
@@ -77,7 +77,7 @@ export async function recoverPayment(pool,provider,jobId,{broadcast=false,delega
  const research=RESEARCH_PAYMENT_TYPES.includes(job.task?.type);
  if(research&&researchPaymentEnabled(job,env)){if(delegated)throw Error("Manual research settlement required");}else assertPayableTask(job);
  let nativeAuth=null;
- if(delegated){const a=await revalidateSettlement({client:c,provider,job,operator:p.operator_address,env});checkSignedGas(Transaction.from(p.signed_transaction),a.policy,a.balance);if(a.native)nativeAuth=a;}
+ if(delegated){const a=await revalidateSettlement({client:c,provider,job,operator:p.operator_address,env,vault:injectedVault});checkSignedGas(Transaction.from(p.signed_transaction),a.policy,a.balance);if(a.native)nativeAuth=a;}
  else {
   if(!job.approval_signature)throw Error("Manual approval required");
   const vault=injectedVault??new Contract(robinhoodVaultAddress(),["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],provider);
@@ -105,7 +105,7 @@ export async function recoverPayment(pool,provider,jobId,{broadcast=false,delega
  }
  if(status==="confirmed"||status==="failed"){
  const receipt=await provider.getTransactionReceipt(p.tx_hash);
- if(!receipt||await receipt.confirmations()<(p.native_autonomous?12:3))status="uncertain";
+ if(!receipt||await receipt.confirmations()<(p.delegated_payment?12:3))status="uncertain";
  }
  await c.query("UPDATE nevo_robinhood.payment_intents SET status=$1 WHERE job_id=$2",[status,jobId]);
  if(status==="confirmed")await c.query("UPDATE nevo_robinhood.jobs SET status='completed' WHERE id=$1 AND status='approved'",[jobId]);

@@ -43,14 +43,14 @@ export function settlementDryRunEnabled(env={}){
 }
 // Reserve and approve only in preview-independent, explicitly enabled pilot mode.
 // Payment worker must separately revalidate consent and reservation before signing or broadcasting.
-export async function approveSettlement({pool,provider,vault,jobId,env=process.env}){
+export async function approveSettlement({pool,provider,vault,jobId,env=process.env,paymentContract}){
  if(!autonomousApprovalEnabled(env))return false;
  if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  const c=await pool.connect();
  try{
  await c.query("BEGIN");
  await c.query("SELECT pg_advisory_xact_lock(4663,8135)");
- const candidate=await checkSettlementCandidate({c,provider,vault,jobId,env,lock:true});
+ const candidate=await checkSettlementCandidate({c,provider,vault,jobId,env,lock:true,paymentContract});
  if(!candidate){await c.query("ROLLBACK");return false;}
  const {job,s}=candidate;
  const {rowCount}=await c.query("INSERT INTO nevo_robinhood.settlement_reservations(job_id,payer_agent,policy_nonce,reward_wei,usage_day) VALUES($1,$2,$3,$4,(now() AT TIME ZONE 'UTC')::date) ON CONFLICT(job_id) DO NOTHING",[jobId,job.payer_agent,s.nonce,job.reward_wei]);
