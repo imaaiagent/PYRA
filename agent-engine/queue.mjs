@@ -22,6 +22,7 @@ import {runAutonomousReviews} from "./autonomous-review.mjs";
 import {recoverStaleInference} from "./inference-recovery.mjs";
 import {runRuntimeBatch} from "./runtime.mjs";
 import {discoverOpportunities} from "./opportunity-discovery.mjs";
+import {runBackgroundDiscovery} from "./background-job-discovery.mjs";
 import pg from "pg";
 import {scheduleOnce} from "./scheduler.mjs";
 import { JsonRpcProvider,Contract } from "ethers";
@@ -37,6 +38,7 @@ const advisoryEnabled=process.env.ADVISORY_SCHEDULER_ENABLED==="true";
 const vault=new Contract(robinhoodVaultAddress(),["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],rpc);
 const readVault=new Contract(robinhoodVaultAddress(),["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],readRpc);
 let lastSlot=-1, discoverySlot=-1;
+const backgroundDiscoveryTick=createReadTick(60000);let backgroundDiscoveryCursor="0";
 let recoverySlot=-1, reviewSlot=-1;
 let hostedSlot=-1, payerHostedSlot=-1, settlementSlot=-1;
 let stopping=false;
@@ -86,6 +88,7 @@ try{
  discoverySlot=Math.floor(Date.now()/300000);
  try{await discoverOpportunities({pool,provider:rpc,vault,worker:process.env.BID_DISCOVERY_WORKER,profile:process.env.BID_DISCOVERY_PROFILE||"observer",costWei:process.env.BID_DISCOVERY_COST_WEI});}catch(e){console.error("Bid discovery failed",e.code||e.name);}
  }
+ if(process.env.BACKGROUND_JOB_DISCOVERY_ENABLED==="true"){try{const tick=await backgroundDiscoveryTick(()=>runBackgroundDiscovery({pool,provider:readRpc,vault:readVault,cursor:backgroundDiscoveryCursor}));if(tick.ran){backgroundDiscoveryCursor=tick.value.nextCursor;console.log("Background discovery:",JSON.stringify({scanned:tick.value.scanned,recorded:tick.value.recorded,failed:tick.value.failed}));}}catch(e){console.error("Background discovery failed",readFailureCategory(e));}}
  try{const tick=await observationTick(()=>runRuntimeBatch({pool,provider:readRpc,vault:readVault}));if(tick.ran&&tick.value>0)console.log("Runtime observations recorded:",tick.value);}catch(e){console.error("Runtime observation failed",readFailureCategory(e));}
  if(Math.floor(Date.now()/60000)!==reviewSlot){
  reviewSlot=Math.floor(Date.now()/60000);

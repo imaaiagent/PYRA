@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import pg from "pg";
 import {initializeRobinhoodSchema} from "./robinhood-schema.mjs";
+import {runBackgroundDiscovery,readBackgroundDiscovery} from "./background-job-discovery.mjs";
 test("real PostgreSQL concurrent initialization preserves legacy schema and separates chain records",async()=>{
  const url=process.env.ROBINHOOD_DATABASE_URL;
  assert.ok(url,"CI database URL required");
@@ -23,4 +24,22 @@ test("real PostgreSQL concurrent initialization preserves legacy schema and sepa
  assert.equal((await p.query("SELECT count(*)::int AS n FROM nevo_robinhood.assignment_trials WHERE id=$1",[id])).rows[0].n,1);
  await assert.rejects(p.query("UPDATE nevo_robinhood.assignment_trials SET task=$2 WHERE id=$1",[id,JSON.stringify({type:"unsupported"})]),/check constraint/);
  }finally{await p.end();}
+});
+
+test("real PostgreSQL stores only current owner discovery revisions and invalidates on preference changes",async()=>{
+ const url=process.env.ROBINHOOD_DATABASE_URL,pool=new pg.Pool({connectionString:url,max:2}),owner="0x"+"11".repeat(20),other="0x"+"22".repeat(20),agent="987654321",now=Date.now(),id="00000000-0000-4000-8000-000000000002";
+ try{
+ await initializeRobinhoodSchema(pool,{ROBINHOOD_DATABASE_URL:url,ROBINHOOD_SCHEMA_APPLY:"true"});
+ await pool.query("INSERT INTO nevo_robinhood.runtime_profiles(agent_id,owner,config,signature_expiry) VALUES($1,$2,$3,123)",[agent,owner,JSON.stringify({enabled:true})]);
+ await pool.query("INSERT INTO nevo_robinhood.agent_capability_preferences(agent_id,owner,capabilities,revision) VALUES($1,$2,$3,1)",[agent,owner,JSON.stringify(["chain_snapshot"])]);
+ await pool.query("INSERT INTO nevo_robinhood.open_listings(id,payer_agent,reward_wei,task_type,expires_at) VALUES($1,2,1000,'chain_snapshot',now()+interval '5 minutes')",[id]);
+ const args={pool,provider:{getNetwork:async()=>({chainId:4663n})},vault:{agents:async()=>({owner})},env:{BACKGROUND_JOB_DISCOVERY_ENABLED:"true"},cursor:"987654320",now};
+ assert.equal((await runBackgroundDiscovery(args)).recorded,1);
+ assert.equal((await readBackgroundDiscovery(pool,agent,owner)).candidateCount,1);
+ assert.equal(await readBackgroundDiscovery(pool,agent,other),null);
+ assert.equal((await runBackgroundDiscovery(args)).recorded,0);
+ await pool.query("UPDATE nevo_robinhood.agent_capability_preferences SET revision=2,capabilities='[]' WHERE agent_id=$1",[agent]);
+ assert.equal(await readBackgroundDiscovery(pool,agent,owner),null);
+ assert.equal((await runBackgroundDiscovery({...args,now:now+1000})).recorded,0);
+ }finally{await pool.query("DELETE FROM nevo_robinhood.owner_discovery_snapshots WHERE agent_id=$1",[agent]).catch(()=>{});await pool.query("DELETE FROM nevo_robinhood.agent_capability_preferences WHERE agent_id=$1",[agent]).catch(()=>{});await pool.query("DELETE FROM nevo_robinhood.runtime_profiles WHERE agent_id=$1",[agent]).catch(()=>{});await pool.query("DELETE FROM nevo_robinhood.open_listings WHERE id=$1",[id]).catch(()=>{});await pool.end();}
 });
