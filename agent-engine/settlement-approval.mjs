@@ -1,6 +1,7 @@
 import {robinhoodVaultAddress,robinhoodRpcUrl} from "./robinhood-runtime.mjs";
 import {assertExternalResultBinding} from "./settlement-evidence.mjs";
 import {previewNativeAutonomous} from "./native-autonomous-preview.mjs";
+import {nativeAutonomousTarget,validateNativeAutonomousExecution} from "./native-autonomous-execution.mjs";
 import {getAddress,Contract,ZeroAddress,verifyMessage} from "ethers";
 import {validateSettlementCandidate,settlementPolicyMessage} from "./settlement-policy.mjs";
 import {settlementExecutionEnabled} from "./settlement-execution.mjs";
@@ -54,13 +55,16 @@ export async function approveSettlement({pool,provider,vault,jobId,env=process.e
  const {job,s}=candidate;
  const {rowCount}=await c.query("INSERT INTO nevo_robinhood.settlement_reservations(job_id,payer_agent,policy_nonce,reward_wei,usage_day) VALUES($1,$2,$3,$4,(now() AT TIME ZONE 'UTC')::date) ON CONFLICT(job_id) DO NOTHING",[jobId,job.payer_agent,s.nonce,job.reward_wei]);
  if(rowCount!==1)throw Error("Duplicate reservation");
- await c.query("UPDATE nevo_robinhood.jobs SET status='approved',approved_at=now() WHERE id=$1 AND status='pending'",[jobId]);
+ const changed=await c.query("UPDATE nevo_robinhood.jobs SET status='approved',approved_at=now() WHERE id=$1 AND status='pending'",[jobId]);
+ if(changed.rowCount!==1)throw Error("Ineligible job");
  await c.query("COMMIT");return true;
  }catch(e){await c.query("ROLLBACK").catch(()=>{});throw e;}finally{c.release();}
 }
 export async function runSettlementApprovals(args){
- if(!autonomousApprovalEnabled(args.env??process.env))return 0;
- const {rows}=await args.pool.query("SELECT j.id FROM nevo_robinhood.jobs j JOIN nevo_robinhood.settlement_policies s ON s.agent_id=j.payer_agent WHERE j.status='pending' AND j.result IS NOT NULL AND s.policy->>'enabled'='true' AND j.created_at>=s.authorized_at AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.native_settlement_reservations n WHERE n.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts a WHERE a.job_id=j.id) ORDER BY j.created_at LIMIT 5");
+ const env=args.env??process.env;
+ if(!autonomousApprovalEnabled(env))return 0;
+ if(env.NATIVE_AUTONOMOUS_EXECUTION_ENABLED==="true"&&!nativeAutonomousTarget(env,env.NATIVE_AUTONOMOUS_TEST_JOB_ID,env.NATIVE_AUTONOMOUS_PAYER_AGENT_ID))return 0;
+ const {rows}=await args.pool.query("SELECT j.id FROM nevo_robinhood.jobs j JOIN nevo_robinhood.settlement_policies s ON s.agent_id=j.payer_agent WHERE j.status='pending' AND j.result IS NOT NULL AND s.policy->>'enabled'='true' AND j.created_at>=s.authorized_at AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.native_settlement_reservations n WHERE n.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts a WHERE a.job_id=j.id) AND ($1::uuid IS NULL OR j.id=$1) ORDER BY j.created_at LIMIT 5",[env.NATIVE_AUTONOMOUS_EXECUTION_ENABLED==="true"?env.NATIVE_AUTONOMOUS_TEST_JOB_ID:null]);
  let count=0;for(const j of rows){try{if(await approveSettlement({...args,jobId:j.id}))count++;}catch(e){console.warn("Settlement candidate rejected",j.id,settlementRejectionReason(e));}}return count;
 }
 
@@ -70,6 +74,12 @@ async function checkSettlementCandidate({c,provider,vault,jobId,env,lock,expecte
  const {rows:[s]}=await c.query("SELECT s.* FROM nevo_robinhood.settlement_policies s JOIN nevo_robinhood.runtime_profiles r ON r.agent_id=s.agent_id WHERE s.agent_id=$1 AND lower(r.owner)=s.owner AND r.config->>'enabled'='true'"+(lock?" FOR UPDATE OF s,r":""),[job.payer_agent]);
  if(!s||!externalOwnerAllowed(s.owner,env))return null;
  const {rows:[p]}=await c.query("SELECT * FROM nevo_robinhood.external_job_proposals WHERE job_id=$1"+(lock?" FOR UPDATE":""),[jobId]);
+ if(env.NATIVE_AUTONOMOUS_EXECUTION_ENABLED==="true"){
+  if(p||!lock||!nativeAutonomousTarget(env,job.id,String(job.payer_agent)))throw Error("Ineligible job");
+  const a=await vault.agents(job.payer_agent);
+  await validateNativeAutonomousExecution({c,provider,vault,job,s,agent:a,operator:a.operator,env,paymentContract});
+  return {job,s};
+ }
  assertExternalResultBinding(job,p);
  const evidence=await verifyExternalSnapshot({provider,proposal:p,job});
  const agent=await vault.agents(job.payer_agent);

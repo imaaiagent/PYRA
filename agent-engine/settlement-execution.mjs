@@ -1,5 +1,6 @@
 import {robinhoodVaultAddress,robinhoodRpcUrl} from "./robinhood-runtime.mjs";
 import {assertExternalResultBinding} from "./settlement-evidence.mjs";
+import {validateNativeAutonomousExecution} from "./native-autonomous-execution.mjs";
 import {getAddress,verifyMessage,Contract,ZeroAddress} from "ethers";
 import {settlementPolicyMessage,validateSettlementCandidate} from "./settlement-policy.mjs";
 import {verifyExternalSnapshot} from "./external-job-verification.mjs";
@@ -30,6 +31,10 @@ export async function revalidateSettlement({client,provider,job,operator,env=pro
  if(a.owner===ZeroAddress||a.operator===ZeroAddress||getAddress(a.owner).toLowerCase()!==s.owner||getAddress(verifyMessage(settlementPolicyMessage(p),s.signature))!==getAddress(a.owner)||getAddress(p.operator)!==getAddress(a.operator)||getAddress(operator)!==getAddress(a.operator)||getAddress(a.owner)===getAddress(a.operator))throw Error("Operator or owner mismatch");
  const {rows:[market]}=await client.query("SELECT EXISTS(SELECT 1 FROM nevo_robinhood.open_listings l JOIN nevo_robinhood.market_bids b ON b.listing_id=l.id AND b.worker_agent=$2 AND b.ask_wei=$3 WHERE l.matched_job=$1 AND l.status='matched' AND l.payer_agent=$4 AND l.reward_wei>=$3) AS matched",[job.id,job.worker_agent,job.reward_wei,job.payer_agent]);
  const {rows:[proposal]}=await client.query("SELECT * FROM nevo_robinhood.external_job_proposals WHERE job_id=$1 FOR UPDATE",[job.id]);
+ if(env.NATIVE_AUTONOMOUS_EXECUTION_ENABLED==="true"){
+  if(proposal||market?.matched!==true)throw Error("Ineligible job");
+  return validateNativeAutonomousExecution({c:client,provider,vault:contract,job,s,agent:a,operator,env,reserved:true});
+ }
  const pendingJob={...job,status:"pending",marketplaceMatched:market?.matched===true};
  assertExternalResultBinding(job,proposal);
  const evidence=await verifyExternalSnapshot({provider,proposal,job:pendingJob});

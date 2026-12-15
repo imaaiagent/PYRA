@@ -4,13 +4,13 @@ import {previewNativeSettlement} from "./native-settlement-preview.mjs";
 
 // Only called from a read-only transaction after the signed payer policy is checked.
 // Native evidence is never converted to an external proposal or used to reserve a payment.
-export async function previewNativeAutonomous({c,provider,vault,native,s,agent,agentId,operator,env,paymentContract}){
- const checked=await previewNativeSettlement({pool:c,provider,vault,jobId:native.job_id,sessionOwner:s.owner,env});
+export async function previewNativeAutonomous({c,provider,vault,native,s,agent,agentId,operator,env,paymentContract,reserved=false}){
+ const checked=await previewNativeSettlement({pool:c,provider,vault,jobId:native.job_id,sessionOwner:s.owner,env,autonomousReserved:reserved});
  if(!checked.checksPassed)return {status:"native_preflight_blocked",blockers:checked.blockers};
  const p=s.policy,created=new Date(native.created_at).getTime(),reviewed=new Date(native.checked_at).getTime(),authorized=new Date(s.authorized_at).getTime();
  const timestamp=native.result?.result?.timestamp;
  if(!Number.isFinite(created)||!Number.isFinite(reviewed)||!Number.isFinite(authorized)||!Number.isSafeInteger(timestamp)||created<authorized||timestamp<Math.ceil(created/1000)||timestamp>Math.floor(reviewed/1000)||checked.resultDigest!==native.result?.digest||checked.payerAgent!==agentId||getAddress(checked.operator)!==getAddress(operator)||getAddress(checked.owner)!==getAddress(s.owner))throw Error("Native snapshot binding mismatch");
- const {rows:[busy]}=await c.query("SELECT (EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts WHERE operator_address=$1 AND state IN ('prepared','submitted')) OR EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents WHERE operator_address=$1 AND status IN ('signed','submitted','uncertain'))) AS busy",[getAddress(operator).toLowerCase()]);
+ const {rows:[busy]}=await c.query("SELECT (EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts WHERE operator_address=$1 AND state IN ('prepared','submitted')) OR EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents WHERE operator_address=$1 AND status IN ('signed','submitted','uncertain') AND ($2::uuid IS NULL OR job_id<>$2))) AS busy",[getAddress(operator).toLowerCase(),reserved?native.job_id:null]);
  if(busy?.busy!==false)return {status:"native_operator_unresolved"};
  // Count each job once across settlement paths; conservatively include all reserved
  // or approved jobs within the applicable window, even if a prior attempt failed.
