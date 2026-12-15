@@ -1,5 +1,6 @@
 import {classifyMissingLocalTransaction} from "./local-settlement-diagnostics.mjs";
 import {getAddress} from "ethers";
+import {assertFreshOperatorPayment,assertFreshNonce} from "./operator-payment-isolation.mjs";
 import {previewNativeSettlement} from "./native-settlement-preview.mjs";
 import {validateNativeApproval} from "./native-settlement-approval.mjs";
 import {inspectLocalSettlement} from "./local-settlement-receipt.mjs";
@@ -17,11 +18,11 @@ export async function prepareLocalAttempt({pool,provider,vault,vaultAddress,jobI
  validateNativeApproval({approval:a,signature:r.signature,preview:checked,agent:await vault.agents(a.payerAgent),vault:vaultAddress,now:clock()});
  const operator=getAddress(a.operator).toLowerCase();
  await c.query("SELECT pg_advisory_xact_lock(hashtext($1))",[operator]);
- const {rows:[serverAttempt]}=await c.query("SELECT job_id FROM nevo_robinhood.payment_intents WHERE chain_id=4663 AND operator_address=$1 AND status IN ('signed','submitted','uncertain') LIMIT 1",[operator]);
+ const {rows:[serverAttempt]}=await c.query("SELECT job_id FROM nevo_robinhood.payment_intents WHERE chain_id=4663 AND operator_address=$1 AND status IN ('prepared','signed','submitted','uncertain') LIMIT 1",[operator]);
  if(serverAttempt)throw Error("Existing local attempt; reconcile before retrying");
  const {rows:[otherLocal]}=await c.query("SELECT job_id FROM nevo_robinhood.local_settlement_attempts WHERE operator_address=$1 AND job_id<>$2 AND state IN ('prepared','submitted') LIMIT 1",[operator,jobId]);
  if(otherLocal)throw Error("Existing local attempt; reconcile before retrying");
- const head=await provider.getBlock("latest"),nonce=await provider.getTransactionCount(operator,"pending");
+ const head=await provider.getBlock("latest"),nonce=local?await provider.getTransactionCount(operator,"pending"):await assertFreshOperatorPayment({client:c,provider,agentId:a.payerAgent,operator});
  const maxGasWei=BigInt(env.LOCAL_SETTLEMENT_MAX_GAS_WEI||"0");
  if(!Number.isSafeInteger(nonce)||nonce<0||!Number.isSafeInteger(head?.number)||head.number<1||!Number.isSafeInteger(head.timestamp)||head.timestamp<1||maxGasWei<=0n||maxGasWei>100000000000000n)throw Error("Invalid pilot parameters");
  if(await provider.getBalance(operator)<maxGasWei)throw Error("Insufficient operator gas");
@@ -33,6 +34,8 @@ export async function prepareLocalAttempt({pool,provider,vault,vaultAddress,jobI
  if(local.recovery_hash){const [tx,receipt]=await Promise.all([provider.getTransaction(local.recovery_hash),provider.getTransactionReceipt(local.recovery_hash)]);if(tx||receipt)throw Error("Existing local attempt; reconcile before retrying");}
  await c.query("COMMIT");return {jobId,approval:a,nonce,maxGasWei:String(maxGasWei),prepared:true,paymentConfirmed:false,...(local.recovery_hash?{previousHash:local.recovery_hash}:{})};
  }
+ const {rows:[lastLocal]}=await c.query("SELECT max(nonce) AS nonce FROM nevo_robinhood.local_settlement_attempts WHERE operator_address=$1",[operator]);
+ assertFreshNonce(nonce,lastLocal.nonce);
  const {rowCount}=await c.query("INSERT INTO nevo_robinhood.local_settlement_attempts(job_id,operator_address,nonce,attempt_block,attempt_timestamp,max_gas_wei) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING",[jobId,operator,nonce,head.number,head.timestamp,String(maxGasWei)]);
  if(rowCount!==1)throw Error("Existing local attempt; reconcile before retrying");
  await c.query("COMMIT");return {jobId,approval:a,nonce,maxGasWei:String(maxGasWei),prepared:true,paymentConfirmed:false};

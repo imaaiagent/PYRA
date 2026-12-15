@@ -2,6 +2,7 @@ import {getAddress,Transaction,Interface} from "ethers";
 import {previewNativeSettlement} from "./native-settlement-preview.mjs";
 import {validateNativeApproval} from "./native-settlement-approval.mjs";
 import {preparePayment} from "./payment.mjs";
+import {assertFreshOperatorPayment,assertFreshNonce} from "./operator-payment-isolation.mjs";
 const abi=new Interface(["function pay(uint256,uint256,uint256)"]);
 export function nativeExecutionEnabled(env){return env.ROBINHOOD_SETTLEMENT_RELEASE==="true"&&env.NATIVE_SETTLEMENT_EXECUTION_ENABLED==="true"&&env.SETTLEMENT_PAUSED==="false"&&env.EXTERNAL_AGENT_ACCESS_MODE==="pilot";}
 export function assertNativeSignedTransaction({raw,hash,nonce,approval,maxGasWei,balance}){
@@ -34,10 +35,9 @@ export async function stageNativePayment({pool,provider,vault,vaultAddress,signe
  const checked=await preview({pool:c,provider,vault,jobId,sessionOwner:r.approval.owner,env});
  const agent=await vault.agents(j.payer_agent);
  validateNativeApproval({approval:r.approval,signature:r.signature,preview:checked,agent,vault:vaultAddress,now:clock()});
+ const chainNonce=await assertFreshOperatorPayment({client:c,provider,agentId:j.payer_agent,operator});
  const {rows:[last]}=await c.query("SELECT max(nonce) AS nonce FROM (SELECT nonce FROM nevo_robinhood.payment_intents WHERE chain_id=4663 AND operator_address=$1 UNION ALL SELECT nonce FROM nevo_robinhood.local_settlement_attempts WHERE operator_address=$1 AND state IN (\'confirmed\',\'failed\')) AS used_nonces",[operator.toLowerCase()]);
- const pending=await provider.getTransactionCount(operator,"pending");
- const nonce=Math.max(pending,last.nonce===null?0:Number(last.nonce)+1);
- if(!Number.isSafeInteger(nonce)||nonce<0)throw Error("Invalid nonce");
+ const nonce=assertFreshNonce(chainNonce,last.nonce);
  const maxGasWei=BigInt(env.NATIVE_SETTLEMENT_MAX_GAS_WEI||"0");
  if(maxGasWei<=0n||maxGasWei>100000000000000n)throw Error("Explicit bounded gas budget required");
  const balance=await provider.getBalance(operator);

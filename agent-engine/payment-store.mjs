@@ -8,6 +8,7 @@ import {Transaction,Contract,verifyMessage,getAddress,Interface} from "ethers";
 import {approvalMessage} from "./job-api.mjs";
 import {revalidateSettlement,checkSignedGas} from "./settlement-execution.mjs";
 import {assertNoUnresolvedLocalOperator} from "./native-settlement-stage.mjs";
+import {assertFreshOperatorPayment,assertFreshNonce} from "./operator-payment-isolation.mjs";
 export function validateStoredPayment(p){
  const tx=Transaction.from(p.signed_transaction);
  const abi=new Interface(["function pay(uint256,uint256,uint256)"]);
@@ -42,10 +43,9 @@ export async function stagePayment(pool,provider,signer,jobId,{delegated=false,e
  if(report){if(delegated)throw Error("Manual report approval required");const a=await validateReportApproval({job,provider,vault,signature:job.approval_signature,env,requirePayment:true});if(getAddress(a.payer.operator)!==getAddress(operator))throw Error("Report operator mismatch");}
  const {rows:[existing]}=await c.query("SELECT job_id,tx_hash,status FROM nevo_robinhood.payment_intents WHERE job_id=$1",[jobId]);
  if(existing){await c.query("COMMIT");return existing;}
+ const chainNonce=await assertFreshOperatorPayment({client:c,provider,agentId:String(job.payer_agent),operator});
  const {rows:[last]}=await c.query("SELECT max(nonce) AS nonce FROM (SELECT nonce FROM nevo_robinhood.payment_intents WHERE chain_id=4663 AND operator_address=$1 UNION ALL SELECT nonce FROM nevo_robinhood.local_settlement_attempts WHERE operator_address=$1 AND state IN ('confirmed','failed')) AS used_nonces",[operator]);
- const pending=await provider.getTransactionCount(operator,"pending");
- const nonce=Math.max(pending,last.nonce===null?0:Number(last.nonce)+1);
- if(authorization?.native){const latest=await provider.getTransactionCount(operator,"latest");if(!Number.isSafeInteger(latest)||latest!==pending||nonce!==latest)throw Error("Native operator nonce unresolved");}
+ const nonce=assertFreshNonce(chainNonce,last.nonce);
  const p=await prepare({provider,signer,from:BigInt(job.payer_agent),to:BigInt(job.worker_agent),amount:BigInt(job.reward_wei),nonce});
  if(authorization){const tx=validateStoredPayment({signed_transaction:p.raw,tx_hash:p.hash,operator_address:operator,nonce,payer_agent:job.payer_agent,worker_agent:job.worker_agent,reward_wei:job.reward_wei});checkSignedGas(tx,authorization.policy,authorization.balance);if(authorization.native&&authorization.policy.validUntil<=Math.floor(Date.now()/1000))throw Error("Consent expired during preparation");}
  if(research)await validateResearchGas({provider,operator,tx:Transaction.from(p.raw),env});
