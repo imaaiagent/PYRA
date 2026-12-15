@@ -9,6 +9,7 @@ import {initializeRobinhoodSchema} from "./robinhood-schema.mjs";
 import {executeRegisteredTask,verifyRegisteredTask} from "./capability-registry.mjs";
 import {routerTypedData,previewRouterSettlement} from "./router-settlement.mjs";
 import {issueRouterIntent,reconcileRouterIntent,recoverRouterByEvent} from "./router-intent.mjs";
+import {runRouterRuntimeTick,runRouterRelayOnce} from "./router-runtime-pilot.mjs";
 const artifact=async name=>JSON.parse(await readFile(new URL("../contracts/out/"+name+".sol/"+name+".json",import.meta.url),"utf8"));
 test("real local EVM and PostgreSQL: two agents share a relayer, exact verified vouchers settle and account independently",{timeout:90000},async()=>{
  // Never use a configured public RPC or a production signing key.
@@ -23,7 +24,8 @@ test("real local EVM and PostgreSQL: two agents share a relayer, exact verified 
  let connected=false;
  for(let i=0;i<100;i++){if(spawnError||child.exitCode!==null)throw Error("Local anvil failed");try{const res=await fetch(rpc,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"eth_chainId",params:[]}),signal:AbortSignal.timeout(500)});if((await res.json()).result==="0x1237"){connected=true;break;}}catch{}await new Promise(r=>setTimeout(r,100));}
  assert.ok(connected);assert.equal((await provider.getNetwork()).chainId,4663n);
- const alice=await provider.getSigner(0),worker=await provider.getSigner(1),carol=await provider.getSigner(2),relayer=await provider.getSigner(3),verifier=Wallet.createRandom();
+ const alice=await provider.getSigner(0),worker=await provider.getSigner(1),carol=await provider.getSigner(2),relayer=Wallet.createRandom().connect(provider),verifier=Wallet.createRandom();
+ await mined(alice.sendTransaction({to:relayer.address,value:parseEther("1")}));
  const va=await artifact("VerionAgentVault"),ra=await artifact("VerionSettlementRouter");
  const vault=await new ContractFactory(va.abi,va.bytecode.object,alice).deploy();await vault.waitForDeployment();
  const router=await new ContractFactory(ra.abi,ra.bytecode.object,alice).deploy(await vault.getAddress());await router.waitForDeployment();
@@ -60,15 +62,20 @@ test("real local EVM and PostgreSQL: two agents share a relayer, exact verified 
   const [a,b]=await Promise.all([issue(),issue()]);assert.equal(a.status,"reserved");assert.equal(a.voucherDigest,b.voucherDigest);assert.equal(issues,1);assert.equal(a.signature,undefined);
   const {rows:[stored]}=await pool.query("SELECT typed,signature FROM nevo_robinhood.router_intents WHERE job_id=$1",[jobId]);
   assert.equal(stored.typed.digest,typed.digest);
-  return {jobId,typed:stored.typed,signature:stored.signature};
+  return {jobId,typed:stored.typed,signature:stored.signature,env:{...env,ROUTER_TEST_OWNER:owner,ROUTER_VERIFIER_ADDRESS:verifier.address,ROUTER_RELAYER_ADDRESS:relayerAddress,ROUTER_MAX_TX_GAS_WEI:String(parseEther("0.01")),ROUTER_RUNTIME_ENABLED:"true",ROUTER_RELAYER_WORKER_ENABLED:"true",ROUTER_BROADCAST_PILOT_ENABLED:"true",ROUTER_ISSUER_WORKER_ENABLED:"true",ROUTER_RECOVERY_WORKER_ENABLED:"true"}};
  }
  const one=await prepare(alice,"1"),two=await prepare(carol,"3");
  for(const a of [one,two]){
-  const tx=await router.connect(relayer).settle(a.typed.message,a.signature);await tx.wait();
-  assert.equal((await reconcileRouterIntent({pool,provider,jobId:a.jobId,txHash:tx.hash})).status,"pending");
+  const args={pool,provider,env:a.env,signer:relayer,issuer:verifier};
+  const first=await runRouterRuntimeTick(args);assert.equal(first.relay.status,"submitted");
+  const hash=first.relay.txHash;await provider.waitForTransaction(hash,1,10000);
+  const restarted=await runRouterRelayOnce(args);assert.equal(restarted.status,"pending");
+  const {rows:[attempt]}=await pool.query("SELECT count(*)::int AS n,min(tx_hash) AS hash FROM nevo_robinhood.router_relay_attempts WHERE job_id=$1",[a.jobId]);assert.deepEqual(attempt,{n:1,hash});
+  assert.equal((await reconcileRouterIntent({pool,provider,jobId:a.jobId,txHash:hash})).status,"pending");
   await provider.send("anvil_mine",["0xc"]);
   assert.equal((await recoverRouterByEvent({pool,provider,jobId:a.jobId})).status,"confirmed");
-  assert.equal((await reconcileRouterIntent({pool,provider,jobId:a.jobId,txHash:tx.hash})).status,"confirmed");
+  assert.equal((await runRouterRuntimeTick(args)).status,"confirmed");
+  assert.equal((await reconcileRouterIntent({pool,provider,jobId:a.jobId,txHash:hash})).status,"confirmed");
   await assert.rejects(router.connect(relayer).settle.staticCall(a.typed.message,a.signature));
  }
  assert.equal((await vault.agents(1))[2],deposit-reward);assert.equal((await vault.agents(3))[2],deposit-reward);assert.equal((await vault.agents(2))[2],2n*reward);

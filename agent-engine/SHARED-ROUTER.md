@@ -33,3 +33,7 @@ Canonical receipt parsing records an optional exact GasCredited event from the p
 ## Restricted relay runtime adapter
 
 Default-off runtime tick supports independent injected signer adapters, recovery and one exact-job broadcast. Signed transaction bytes are stored before transmission; retries reuse the same hash and nonce, never fee-bump automatically. Database access must be restricted because raw transactions and vouchers are sensitive. The gas cap covers execution gas only, not additional rollup fees. This is not yet wired to the production queue or configured with production keys. No deployment or live broadcast performed. Full local E2E and independent review remain required.
+
+## Queue integration (restricted review pilot)
+
+The existing queue can invoke the router runtime every 15 seconds, default off. Dedicated verifier and relayer keys may be injected via server-only environment variables; no keys are generated or configured by this change. Co-locating keys in one queue process is not independent operational isolation and is not appropriate for an unrestricted public release. The local EVM test now exercises the persisted broadcaster and restart reconciliation rather than directly calling settle. No live deployment or configuration is authorized by this commit.

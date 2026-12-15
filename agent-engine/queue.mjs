@@ -1,3 +1,4 @@
+import {runRouterRuntimeTick} from "./router-runtime-pilot.mjs";
 import {runNativeMarketOnce} from "./native-market-automation.mjs";
 import {runAssignmentOnce} from "./assignment-trial.mjs";
 import {initializeRobinhoodSchema} from "./robinhood-schema.mjs";
@@ -25,7 +26,7 @@ import {discoverOpportunities} from "./opportunity-discovery.mjs";
 import {runBackgroundDiscovery} from "./background-job-discovery.mjs";
 import pg from "pg";
 import {scheduleOnce} from "./scheduler.mjs";
-import { JsonRpcProvider,Contract } from "ethers";
+import { JsonRpcProvider,Contract,Wallet } from "ethers";
 import { executeJob } from "./worker.mjs";
 import { readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
@@ -42,6 +43,21 @@ const backgroundDiscoveryTick=createReadTick(60000);let backgroundDiscoveryCurso
 let recoverySlot=-1, reviewSlot=-1;
 let hostedSlot=-1, payerHostedSlot=-1, settlementSlot=-1;
 let stopping=false;
+let routerSlot=-1,routerCursor;
+let routerIssuer,routerSigner;
+if(process.env.ROUTER_RUNTIME_ENABLED==="true"){
+ const env=process.env;
+ if(env.ROUTER_ISSUER_WORKER_ENABLED==="true"){
+  if(!/^0x[0-9a-fA-F]{64}$/.test(env.ROUTER_VERIFIER_PRIVATE_KEY||""))throw Error("Dedicated verifier key required");
+  routerIssuer=new Wallet(env.ROUTER_VERIFIER_PRIVATE_KEY);
+  if(routerIssuer.address.toLowerCase()!==env.ROUTER_VERIFIER_ADDRESS?.toLowerCase())throw Error("Verifier key mismatch");
+ }
+ if(env.ROUTER_BROADCAST_PILOT_ENABLED==="true"){
+  if(!/^0x[0-9a-fA-F]{64}$/.test(env.ROUTER_RELAYER_PRIVATE_KEY||""))throw Error("Dedicated relayer key required");
+  routerSigner=new Wallet(env.ROUTER_RELAYER_PRIVATE_KEY);
+  if(routerSigner.address.toLowerCase()!==env.ROUTER_RELAYER_ADDRESS?.toLowerCase()||routerSigner.address.toLowerCase()===env.ROUTER_VERIFIER_ADDRESS?.toLowerCase())throw Error("Relayer key mismatch");
+ }
+}
 for(const signal of ["SIGINT","SIGTERM"]) process.on(signal,()=>{stopping=true;});
 async function runOne(type="chain_snapshot"){
  if(!isNativeQueueEnabled(type,process.env))return false;
@@ -71,6 +87,14 @@ async function runOne(type="chain_snapshot"){
 try{
  await initializeRobinhoodSchema(pool);
  while(!stopping){
+  if(process.env.ROUTER_RUNTIME_ENABLED==="true"&&Math.floor(Date.now()/15000)!==routerSlot){
+   routerSlot=Math.floor(Date.now()/15000);
+   try{
+    const result=await runRouterRuntimeTick({pool,provider:rpc,issuer:routerIssuer,signer:routerSigner,cursor:routerCursor});
+    routerCursor=result.recovery?.nextCursor??routerCursor;
+    console.log("Router runtime:",result.status,result.issuer?.status??"",result.relay?.status??"");
+   }catch{console.error("Router runtime blocked; inspect exact-job configuration and on-chain state");}
+  }
   const currentRecoverySlot=Math.floor(Date.now()/60000);
   if(currentRecoverySlot!==recoverySlot){
    recoverySlot=currentRecoverySlot;

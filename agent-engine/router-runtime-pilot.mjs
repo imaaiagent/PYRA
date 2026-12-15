@@ -46,7 +46,10 @@ export async function runRouterRelayOnce({pool,provider,signer,env=process.env})
 export async function runRouterRuntimeTick({pool,provider,issuer,signer,env=process.env,cursor}){
  if(env.ROUTER_RUNTIME_ENABLED!=="true")return {status:"disabled"};
  const out={};
- if(env.ROUTER_RECOVERY_WORKER_ENABLED==="true")out.recovery=await runRouterRecoveryOnce({pool,provider,env,cursor});
+ if(env.ROUTER_RECOVERY_WORKER_ENABLED==="true"){
+  const {rows:[intent]}=await pool.query("SELECT status FROM nevo_robinhood.router_intents WHERE job_id=$1",[env.ROUTER_TEST_JOB_ID]);
+  if(intent)out.recovery=await runRouterRecoveryOnce({pool,provider,env,cursor});
+ }
  if(out.recovery?.paymentConfirmed)return {status:"confirmed",...out};
  if(env.ROUTER_ISSUER_WORKER_ENABLED==="true"){
   const {rows:[r]}=await pool.query("SELECT status FROM nevo_robinhood.router_intents WHERE job_id=$1",[env.ROUTER_TEST_JOB_ID]);
