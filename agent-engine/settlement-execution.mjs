@@ -33,7 +33,7 @@ export async function revalidateSettlement({client,provider,job,operator,env=pro
  const {rows:[proposal]}=await client.query("SELECT * FROM nevo_robinhood.external_job_proposals WHERE job_id=$1 FOR UPDATE",[job.id]);
  if(env.NATIVE_AUTONOMOUS_EXECUTION_ENABLED==="true"){
   if(proposal||market?.matched!==true)throw Error("Ineligible job");
-  return validateNativeAutonomousExecution({c:client,provider,vault:contract,job,s,agent:a,operator,env,reserved:true});
+  return validateNativeAutonomousExecution({c:client,provider,vault:contract,job,s,agent:a,operator,env,reserved:true,paymentContract:contract});
  }
  const pendingJob={...job,status:"pending",marketplaceMatched:market?.matched===true};
  assertExternalResultBinding(job,proposal);
