@@ -6,8 +6,9 @@ interface IVerionVault {
     function pay(uint256 from,uint256 to,uint256 amount) external;
 }
 
-/// @notice Opt-in settlement operator for an existing VERION vault. No custody,
-/// arbitrary calls, withdrawals, admin, upgradeability or privileged relayer.
+/// @notice Opt-in settlement operator for an existing VERION vault. Job capital stays in vault.
+/// Optional owner-funded gas escrow has separate liabilities and pull withdrawals.
+/// No admin, upgradeability or arbitrary calls.
 /// @dev Owner trusts their chosen evidence verifier within explicit caps and recipient set.
 /// A verifier signature is an attestation, not independent on-chain proof of work.
 contract VerionSettlementRouter {
@@ -23,7 +24,17 @@ contract VerionSettlementRouter {
     mapping(uint256 => Policy) private policies;
     mapping(uint256 => mapping(uint256 => mapping(uint256 => bool))) private recipients;
     mapping(bytes32 => bool) public settled;
+    struct GasPolicy { address relayer; uint256 bounty; uint256 totalLimit; uint256 spent; }
+    mapping(uint256 => GasPolicy) public gasPolicies;
+    mapping(uint256 => uint256) public gasBalances;
+    mapping(address => uint256) public gasCredits;
+    uint256 public gasLiability;
     uint256 private entered;
+    event GasPolicyConfigured(uint256 indexed payer,uint256 indexed epoch,address indexed relayer,uint256 bounty,uint256 totalLimit);
+    event GasFunded(uint256 indexed payer,address indexed sender,uint256 amount);
+    event GasWithdrawn(uint256 indexed payer,address indexed owner,uint256 amount);
+    event GasCredited(bytes32 indexed jobId,uint256 indexed payer,address indexed relayer,uint256 amount);
+    event GasClaimed(address indexed relayer,uint256 amount);
     event PolicyConfigured(uint256 indexed payer,uint256 indexed epoch,address indexed verifier,uint256 maxPayment,uint256 dailyLimit,uint256 totalLimit,uint256 expiresAt);
     event RecipientAllowed(uint256 indexed payer,uint256 indexed epoch,uint256 indexed worker);
     event PolicyRevoked(uint256 indexed payer,uint256 indexed epoch);
@@ -40,6 +51,16 @@ contract VerionSettlementRouter {
     function policy(uint256 payer) external view returns(Policy memory){ return policies[payer]; }
     function recipientAllowed(uint256 payer,uint256 epoch,uint256 worker) external view returns(bool){ return recipients[payer][epoch][worker]; }
     function configure(uint256 payer,Terms calldata terms,uint256[] calldata workers) external lock {
+        _configure(payer,terms,workers);
+    }
+    function configureWithGas(uint256 payer,Terms calldata terms,uint256[] calldata workers,address relayer,uint256 bounty,uint256 totalGasLimit) external lock {
+        require(relayer!=address(0)&&relayer!=address(this)&&relayer!=terms.verifier&&relayer!=msg.sender,"invalid relayer");
+        require(bounty>0&&bounty<=totalGasLimit,"invalid gas limit");
+        _configure(payer,terms,workers);
+        gasPolicies[payer]=GasPolicy(relayer,bounty,totalGasLimit,0);
+        emit GasPolicyConfigured(payer,policies[payer].epoch,relayer,bounty,totalGasLimit);
+    }
+    function _configure(uint256 payer,Terms calldata terms,uint256[] calldata workers) private {
         (address owner,,,,,,)=vault.agents(payer);
         require(owner!=address(0)&&msg.sender==owner,"owner only");
         require(terms.verifier!=address(0)&&terms.verifier!=address(this)&&terms.verifier!=owner,"invalid verifier");
@@ -47,6 +68,7 @@ contract VerionSettlementRouter {
         require(terms.expiresAt>block.timestamp&&terms.expiresAt<=block.timestamp+MAX_DURATION,"invalid expiry");
         require(workers.length>0&&workers.length<=MAX_RECIPIENTS,"invalid recipients");
         uint256 epoch=policies[payer].epoch+1;
+        delete gasPolicies[payer];
         policies[payer]=Policy(owner,terms,epoch,0,0,block.timestamp/1 days);
         uint256 previous;
         for(uint256 i;i<workers.length;++i){
@@ -63,9 +85,30 @@ contract VerionSettlementRouter {
         (address owner,,,,,,)=vault.agents(payer);
         require(owner!=address(0)&&owner==msg.sender,"owner only");
         uint256 epoch=policies[payer].epoch+1;
+        delete gasPolicies[payer];
         delete policies[payer];
         policies[payer].epoch=epoch;
         emit PolicyRevoked(payer,epoch);
+    }
+    function fundGas(uint256 payer) external payable lock {
+        (address owner,,,,,,)=vault.agents(payer);
+        require(owner!=address(0)&&msg.value>0,"invalid gas deposit");
+        gasBalances[payer]+=msg.value; gasLiability+=msg.value;
+        emit GasFunded(payer,msg.sender,msg.value);
+    }
+    function withdrawGas(uint256 payer,uint256 amount) external lock {
+        (address owner,,,,,,)=vault.agents(payer);
+        require(owner!=address(0)&&msg.sender==owner,"owner only");
+        require(amount>0&&amount<=gasBalances[payer],"invalid gas withdrawal");
+        gasBalances[payer]-=amount; gasLiability-=amount;
+        (bool ok,)=payable(owner).call{value:amount}("");require(ok,"gas transfer failed");
+        emit GasWithdrawn(payer,owner,amount);
+    }
+    function claimGas(uint256 amount) external lock {
+        require(amount>0&&amount<=gasCredits[msg.sender],"invalid gas claim");
+        gasCredits[msg.sender]-=amount;gasLiability-=amount;
+        (bool ok,)=payable(msg.sender).call{value:amount}("");require(ok,"gas transfer failed");
+        emit GasClaimed(msg.sender,amount);
     }
     function voucherDigest(Voucher calldata v) public view returns(bytes32){
         return keccak256(abi.encodePacked("\x19\x01",domainSeparator(),keccak256(abi.encode(VOUCHER_TYPEHASH,v.jobId,v.payer,v.worker,v.reward,v.evidenceDigest,v.epoch,v.deadline))));
@@ -95,6 +138,8 @@ contract VerionSettlementRouter {
         require(v.reward<=p.terms.maxPayment&&v.reward<=p.terms.totalLimit-p.spentTotal,"router total or max limit");
         uint256 used=p.day==block.timestamp/1 days?p.spentToday:0;
         require(v.reward<=p.terms.dailyLimit-used,"router daily limit");
+        GasPolicy storage g=gasPolicies[v.payer];
+        if(g.relayer!=address(0))require(g.bounty<=g.totalLimit-g.spent&&g.bounty<=gasBalances[v.payer],"gas budget exceeded");
         _checkVault(v,p.owner);
         digest=voucherDigest(v);
         _verify(digest,signature,p.terms.verifier);
@@ -107,6 +152,12 @@ contract VerionSettlementRouter {
         if(p.day!=day){p.day=day;p.spentToday=0;}
         p.spentToday+=v.reward;
         p.spentTotal+=v.reward;
+        GasPolicy storage g=gasPolicies[v.payer];
+        if(g.relayer!=address(0)){
+            require(msg.sender==g.relayer,"gas relayer only");
+            g.spent+=g.bounty;gasBalances[v.payer]-=g.bounty;gasCredits[g.relayer]+=g.bounty;
+            emit GasCredited(v.jobId,v.payer,g.relayer,g.bounty);
+        }
         vault.pay(v.payer,v.worker,v.reward);
         emit JobSettled(v.jobId,v.payer,v.worker,v.reward,v.evidenceDigest,v.epoch,digest);
     }

@@ -27,12 +27,13 @@ test("real local EVM and PostgreSQL: two agents share a relayer, exact verified 
  const va=await artifact("VerionAgentVault"),ra=await artifact("VerionSettlementRouter");
  const vault=await new ContractFactory(va.abi,va.bytecode.object,alice).deploy();await vault.waitForDeployment();
  const router=await new ContractFactory(ra.abi,ra.bytecode.object,alice).deploy(await vault.getAddress());await router.waitForDeployment();
- const vaultAddress=await vault.getAddress(),routerAddress=await router.getAddress(),routerCodeHash=keccak256(await provider.getCode(routerAddress)),reward=parseEther("0.00001"),deposit=parseEther("0.01");
+ const vaultAddress=await vault.getAddress(),routerAddress=await router.getAddress(),routerCodeHash=keccak256(await provider.getCode(routerAddress)),reward=parseEther("0.00001"),deposit=parseEther("0.01"),bounty=parseEther("0.000005"),gasDeposit=bounty*3n,relayerAddress=await relayer.getAddress();
  for(const signer of [alice,worker,carol])await mined(vault.connect(signer).register());
  for(const [signer,payer] of [[alice,"1"],[carol,"3"]]){
   await mined(vault.connect(signer).deposit(payer,{value:deposit}));
   const now=(await provider.getBlock("latest")).timestamp;
-  await mined(router.connect(signer).configure(payer,[verifier.address,reward,reward*3n,reward*5n,now+3600],[2]));
+  await mined(router.connect(signer).configureWithGas(payer,[verifier.address,reward,reward*3n,reward*5n,now+3600],[2],relayerAddress,bounty,bounty*2n));
+  await mined(router.connect(signer).fundGas(payer,{value:gasDeposit}));
   await mined(vault.connect(signer).setPolicy(payer,routerAddress,reward*3n,reward));
  }
  await initializeRobinhoodSchema(pool,{ROBINHOOD_SCHEMA_APPLY:"true",ROBINHOOD_DATABASE_URL:url});
@@ -73,7 +74,11 @@ test("real local EVM and PostgreSQL: two agents share a relayer, exact verified 
  assert.equal((await vault.agents(1))[2],deposit-reward);assert.equal((await vault.agents(3))[2],deposit-reward);assert.equal((await vault.agents(2))[2],2n*reward);
  assert.equal(await vault.totalLiability(),2n*deposit);assert.equal(await provider.getBalance(vaultAddress),2n*deposit);
  assert.equal((await router.policy(1)).spentTotal,reward);assert.equal((await router.policy(3)).spentTotal,reward);
- assert.ok(await provider.getBalance(await relayer.getAddress())<relayerBefore);
+ assert.ok(await provider.getBalance(relayerAddress)<relayerBefore);
+ assert.equal(await router.gasBalances(1),gasDeposit-bounty);assert.equal(await router.gasBalances(3),gasDeposit-bounty);
+ assert.equal(await router.gasCredits(relayerAddress),2n*bounty);assert.equal(await router.gasLiability(),2n*gasDeposit);
+ await mined(router.connect(relayer).claimGas(2n*bounty));assert.equal(await router.gasCredits(relayerAddress),0n);assert.equal(await router.gasLiability(),2n*(gasDeposit-bounty));
+ assert.equal(await provider.getBalance(routerAddress),await router.gasLiability());
  const {rows:[account]}=await pool.query("SELECT count(*)::int AS n,coalesce(sum(j.reward_wei),0)::text AS total FROM nevo_robinhood.confirmed_job_payments p JOIN nevo_robinhood.jobs j ON j.id=p.job_id WHERE j.id=ANY($1::uuid[]) AND j.status='completed'",[[one.jobId,two.jobId]]);
  assert.deepEqual(account,{n:2,total:String(2n*reward)});
  await mined(router.connect(alice).revoke(1));

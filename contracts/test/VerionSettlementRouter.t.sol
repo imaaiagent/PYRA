@@ -83,4 +83,49 @@ contract VerionSettlementRouterTest {
  function testFuzzPaymentConservesFunds(uint96 amount) public {
   uint256 a=uint256(amount)%0.3 ether+1;pay(voucher(1,1,a));require(balance(1)+balance(2)+balance(3)==vault.totalLiability());
  }
+ function gasConfig(uint256 payer,address owner,uint256 bounty,uint256 total) internal {
+  uint256[] memory workers=new uint256[](1);workers[0]=2;
+  vm.prank(owner);router.configureWithGas(payer,VerionSettlementRouter.Terms(verifier,0.3 ether,0.5 ether,0.7 ether,block.timestamp+7 days),workers,RELAYER,bounty,total);
+ }
+ function testGasEscrowCreditIsSeparateAndOwnerFunded() public {
+  gasConfig(1,ALICE,0.01 ether,0.02 ether);
+  vm.prank(ALICE);router.fundGas{value:0.03 ether}(1);
+  pay(voucher(1,1,0.1 ether));
+  require(router.gasBalances(1)==0.02 ether&&router.gasCredits(RELAYER)==0.01 ether&&router.gasLiability()==0.03 ether);
+  require(vault.totalLiability()==3 ether&&balance(1)==1.9 ether&&balance(2)==0.1 ether&&router.gasBalances(3)==0);
+  vm.prank(RELAYER);router.claimGas(0.01 ether);
+  vm.prank(ALICE);router.withdrawGas(1,0.02 ether);
+  require(router.gasLiability()==0&&address(router).balance==0);
+ }
+ function testGasCapAndExactRelayerAndReplay() public {
+  gasConfig(1,ALICE,0.01 ether,0.01 ether);
+  vm.prank(ALICE);router.fundGas{value:0.03 ether}(1);
+  VerionSettlementRouter.Voucher memory v=voucher(1,1,0.1 ether);bytes memory sig=sign(v,VERIFIER_KEY);
+  vm.expectRevert(bytes("gas relayer only"));vm.prank(BOB);router.settle(v,sig);
+  require(!router.settled(v.jobId)&&router.gasCredits(RELAYER)==0);
+  pay(v);
+  vm.expectRevert(bytes("job already settled"));vm.prank(RELAYER);router.settle(v,sig);
+  v=voucher(2,1,0.1 ether);sig=sign(v,VERIFIER_KEY);
+  vm.expectRevert(bytes("gas budget exceeded"));vm.prank(RELAYER);router.settle(v,sig);
+  require(router.gasCredits(RELAYER)==0.01 ether);
+ }
+ function testGasCannotBeChargedWithoutFundingOrValidSettlement() public {
+  gasConfig(1,ALICE,0.01 ether,0.02 ether);
+  VerionSettlementRouter.Voucher memory v=voucher(1,1,0.1 ether);bytes memory sig=sign(v,VERIFIER_KEY);
+  vm.expectRevert(bytes("gas budget exceeded"));vm.prank(RELAYER);router.settle(v,sig);
+  vm.prank(ALICE);router.fundGas{value:0.02 ether}(1);
+  vm.prank(ALICE);vault.setPolicy(1,address(0),0,0);
+  vm.expectRevert(bytes("vault authorization changed"));vm.prank(RELAYER);router.settle(v,sig);
+  require(router.gasBalances(1)==0.02 ether&&router.gasCredits(RELAYER)==0);
+  vm.expectRevert(bytes("owner only"));vm.prank(RELAYER);router.withdrawGas(1,0.01 ether);
+  vm.expectRevert(bytes("invalid gas claim"));vm.prank(RELAYER);router.claimGas(0.01 ether);
+  vm.prank(ALICE);router.revoke(1);
+  vm.prank(ALICE);router.withdrawGas(1,0.02 ether);require(router.gasLiability()==0);
+ }
+ function testGasPolicyChangeInvalidatesOldVoucher() public {
+  gasConfig(1,ALICE,0.01 ether,0.02 ether);
+  VerionSettlementRouter.Voucher memory v=voucher(1,1,0.1 ether);bytes memory sig=sign(v,VERIFIER_KEY);
+  config(1,ALICE,0.3 ether,0.5 ether,0.7 ether);
+  vm.expectRevert(bytes("inactive policy"));vm.prank(RELAYER);router.settle(v,sig);
+ }
 }
