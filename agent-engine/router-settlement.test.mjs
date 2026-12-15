@@ -19,3 +19,13 @@ test("read-only preview checks trusted evidence and contract without authorizing
 test("reject existing settlement, wrong code, owner, invalid verifier or missing evidence",async()=>{for(const change of [f=>f.state.settled=true,f=>f.args.routerCodeHash=id("wrong"),f=>f.args.sessionOwner=verifier.address,f=>f.args.signature="0x",f=>f.state.job=null,f=>f.state.job.result_digest="b".repeat(64),f=>f.args.verify=async()=>({state:"failed"})]){const f=await fixture();change(f);await assert.rejects(previewRouterSettlement(f.args));assert.equal(f.state.checks,0);}});
 test("receipt needs exact voucher calldata and both matching canonical events",async()=>{const f=await fixture(),a={provider:f.provider,routerAddress,vaultAddress,typed:f.typed,signature:f.signature,txHash:f.txHash};assert.equal((await inspectRouterReceipt(a)).paymentConfirmed,true);f.state.receipt.confirmations=async()=>11;assert.equal((await inspectRouterReceipt(a)).status,"pending");f.state.receipt.confirmations=async()=>12;f.state.receipt.logs.pop();await assert.rejects(inspectRouterReceipt(a),/events/);});
 test("reject altered calldata or reorg even with success status",async()=>{const f=await fixture(),a={provider:f.provider,routerAddress,vaultAddress,typed:f.typed,signature:f.signature,txHash:f.txHash};const data=f.state.tx.data;f.state.tx.data="0x";await assert.rejects(inspectRouterReceipt(a));f.state.tx.data=data;f.state.blockHash=id("reorg");await assert.rejects(inspectRouterReceipt(a));});
+
+test("gas bounty comes only from the exact router event and actual relayer",async()=>{
+ const f=await fixture(),a={provider:f.provider,routerAddress,vaultAddress,typed:f.typed,signature:f.signature,txHash:f.txHash},relayer=Wallet.createRandom().address,m=f.typed.message;
+ assert.equal((await inspectRouterReceipt(a)).gasBountyWei,"0");
+ f.state.tx.from=relayer;f.state.receipt.from=relayer;
+ const log={address:routerAddress,...abi.encodeEventLog(abi.getEvent("GasCredited"),[m.jobId,m.payer,relayer,500])};
+ f.state.receipt.logs.push(log);assert.equal((await inspectRouterReceipt(a)).gasBountyWei,"500");
+ f.state.receipt.logs.push(log);await assert.rejects(inspectRouterReceipt(a),/Ambiguous gas bounty/);f.state.receipt.logs.pop();
+ f.state.tx.from=verifier.address;await assert.rejects(inspectRouterReceipt(a),/Gas bounty event mismatch/);
+});

@@ -19,12 +19,13 @@ CREATE TABLE IF NOT EXISTS nevo_robinhood.router_intents (
  CHECK((tx_hash IS NULL)=(confirmed_block IS NULL))
 );
 ALTER TABLE nevo_robinhood.router_intents ADD COLUMN IF NOT EXISTS observed_from_block bigint CHECK(observed_from_block>0);
+ALTER TABLE nevo_robinhood.router_intents ADD COLUMN IF NOT EXISTS gas_bounty_wei numeric(78,0) CHECK(gas_bounty_wei>=0 AND status='confirmed');
 CREATE OR REPLACE FUNCTION nevo_robinhood.guard_router_intent() RETURNS trigger LANGUAGE plpgsql AS $guard$
 DECLARE j nevo_robinhood.jobs%ROWTYPE;
 BEGIN
  IF TG_OP='DELETE' THEN RAISE EXCEPTION 'router intent cannot be deleted'; END IF;
  IF TG_OP='UPDATE' THEN
-  IF (to_jsonb(NEW)-'status'-'tx_hash'-'confirmed_block') IS DISTINCT FROM (to_jsonb(OLD)-'status'-'tx_hash'-'confirmed_block') OR OLD.status<>'reserved' OR NEW.status<>'confirmed' THEN
+  IF (to_jsonb(NEW)-'status'-'tx_hash'-'confirmed_block'-'gas_bounty_wei') IS DISTINCT FROM (to_jsonb(OLD)-'status'-'tx_hash'-'confirmed_block'-'gas_bounty_wei') OR OLD.status<>'reserved' OR NEW.status<>'confirmed' OR NEW.gas_bounty_wei IS NULL THEN
    RAISE EXCEPTION 'router intent is immutable';
   END IF;
   RETURN NEW;

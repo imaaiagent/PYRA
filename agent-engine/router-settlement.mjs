@@ -6,7 +6,7 @@ const integer=x=>{if(typeof x!=="string"||!/^[1-9][0-9]{0,77}$/.test(x)||BigInt(
 const addr=x=>{const a=getAddress(x);if(a===ZeroAddress)throw Error("Invalid router address");return a;};
 const TYPES={Voucher:[{name:"jobId",type:"bytes32"},{name:"payer",type:"uint256"},{name:"worker",type:"uint256"},{name:"reward",type:"uint256"},{name:"evidenceDigest",type:"bytes32"},{name:"epoch",type:"uint256"},{name:"deadline",type:"uint256"}]};
 const tuple="(bytes32 jobId,uint256 payer,uint256 worker,uint256 reward,bytes32 evidenceDigest,uint256 epoch,uint256 deadline)";
-export const ROUTER_ABI=["function vault() view returns(address)","function policy(uint256) view returns(tuple(address owner,tuple(address verifier,uint256 maxPayment,uint256 dailyLimit,uint256 totalLimit,uint256 expiresAt) terms,uint256 epoch,uint256 spentTotal,uint256 spentToday,uint256 day))","function recipientAllowed(uint256,uint256,uint256) view returns(bool)","function settled(bytes32) view returns(bool)","function checkVoucher("+tuple+",bytes) view returns(bytes32)","function settle("+tuple+",bytes)","event JobSettled(bytes32 indexed jobId,uint256 indexed payer,uint256 indexed worker,uint256 reward,bytes32 evidenceDigest,uint256 epoch,bytes32 voucherDigest)"];
+export const ROUTER_ABI=["function vault() view returns(address)","function policy(uint256) view returns(tuple(address owner,tuple(address verifier,uint256 maxPayment,uint256 dailyLimit,uint256 totalLimit,uint256 expiresAt) terms,uint256 epoch,uint256 spentTotal,uint256 spentToday,uint256 day))","function recipientAllowed(uint256,uint256,uint256) view returns(bool)","function settled(bytes32) view returns(bool)","function checkVoucher("+tuple+",bytes) view returns(bytes32)","function settle("+tuple+",bytes)","event JobSettled(bytes32 indexed jobId,uint256 indexed payer,uint256 indexed worker,uint256 reward,bytes32 evidenceDigest,uint256 epoch,bytes32 voucherDigest)","event GasCredited(bytes32 indexed jobId,uint256 indexed payer,address indexed relayer,uint256 amount)"];
 const routerAbi=new Interface(ROUTER_ABI),vaultAbi=new Interface(["event NevoPayment(uint256 indexed from,uint256 indexed to,uint256 amount)"]);
 export function routerTypedData({routerAddress,job,epoch,deadline}){
  if(!uuid.test(job?.id||"")||! /^[0-9a-f]{64}$/.test(job.result_digest||"")||!Number.isSafeInteger(deadline)||deadline<=0)throw Error("Invalid router job");
@@ -71,5 +71,13 @@ export async function inspectRouterReceipt({provider,routerAddress,vaultAddress,
  if(jobs.length!==1||payments.length!==1)throw Error("Exact settlement events required");
  const j=jobs[0].args,p=payments[0].args;
  if(j.jobId!==m.jobId||j.payer!==BigInt(m.payer)||j.worker!==BigInt(m.worker)||j.reward!==BigInt(m.reward)||j.evidenceDigest!==m.evidenceDigest||j.epoch!==BigInt(m.epoch)||j.voucherDigest!==typed.digest||p[0]!==j.payer||p[1]!==j.worker||p[2]!==j.reward)throw Error("Settlement event mismatch");
- return {status:"confirmed",paymentConfirmed:true,txHash,confirmations,blockNumber:receipt.blockNumber,blockHash:receipt.blockHash};
+ const credits=events(routerAbi,router,"GasCredited");
+ if(credits.length>1)throw Error("Ambiguous gas bounty");
+ let gasBountyWei="0";
+ if(credits.length===1){
+  const g=credits[0].args;
+  if(g.jobId!==m.jobId||g.payer!==BigInt(m.payer)||addr(g.relayer)!==addr(tx.from)||addr(receipt.from)!==addr(tx.from)||g.amount<=0n)throw Error("Gas bounty event mismatch");
+  gasBountyWei=String(g.amount);
+ }
+ return {status:"confirmed",paymentConfirmed:true,txHash,confirmations,blockNumber:receipt.blockNumber,blockHash:receipt.blockHash,gasBountyWei};
 }

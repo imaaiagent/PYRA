@@ -73,7 +73,7 @@ export async function reconcileRouterIntent({pool,provider,jobId,txHash}){
  if(checked.paymentConfirmed!==true){await c.query("COMMIT");return {jobId,...checked};}
  const block=await provider.getBlock(checked.blockNumber),code=await provider.getCode(r.router_address,checked.blockNumber);
  if(!block?.hash||block.hash!==checked.blockHash||code==="0x"||keccak256(code)!==r.router_code_hash||(await provider.getBlock(checked.blockNumber))?.hash!==block.hash)throw Error("Router receipt code mismatch");
- const saved=await c.query("UPDATE nevo_robinhood.router_intents SET status='confirmed',tx_hash=$2,confirmed_block=$3 WHERE job_id=$1 AND status='reserved'",[jobId,txHash,checked.blockNumber]);
+ const saved=await c.query("UPDATE nevo_robinhood.router_intents SET status='confirmed',tx_hash=$2,confirmed_block=$3,gas_bounty_wei=$4 WHERE job_id=$1 AND status='reserved'",[jobId,txHash,checked.blockNumber,checked.gasBountyWei]);
  const updated=await c.query("UPDATE nevo_robinhood.jobs SET status='completed',approved_at=now() WHERE id=$1 AND status='pending'",[jobId]);
  if(saved.rowCount!==1||updated.rowCount!==1)throw Error("Router accounting transition failed");
  await c.query("COMMIT");return {jobId,...checked};

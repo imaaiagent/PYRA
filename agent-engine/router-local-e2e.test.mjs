@@ -81,6 +81,7 @@ test("real local EVM and PostgreSQL: two agents share a relayer, exact verified 
  assert.equal(await provider.getBalance(routerAddress),await router.gasLiability());
  const {rows:[account]}=await pool.query("SELECT count(*)::int AS n,coalesce(sum(j.reward_wei),0)::text AS total FROM nevo_robinhood.confirmed_job_payments p JOIN nevo_robinhood.jobs j ON j.id=p.job_id WHERE j.id=ANY($1::uuid[]) AND j.status='completed'",[[one.jobId,two.jobId]]);
  assert.deepEqual(account,{n:2,total:String(2n*reward)});
+ const {rows:[fees]}=await pool.query("SELECT sum(gas_bounty_wei)::text AS total FROM nevo_robinhood.router_intents WHERE job_id=ANY($1::uuid[]) AND status='confirmed'",[[one.jobId,two.jobId]]);assert.equal(fees.total,String(2n*bounty));
  await mined(router.connect(alice).revoke(1));
  assert.equal((await router.policy(1)).terms.verifier,"0x0000000000000000000000000000000000000000");
  // The other agent's authorization is unaffected.
