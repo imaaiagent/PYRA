@@ -1,0 +1,15 @@
+import test from "node:test";import assert from "node:assert/strict";import {Interface,Wallet,keccak256} from "ethers";import {buildSessionGrant,verifySessionConsent,reviewSessionCall} from "./agent-aa-session.mjs";
+const owner=Wallet.createRandom(),key=Wallet.createRandom(),account="0x1111111111111111111111111111111111111111",target="0x2222222222222222222222222222222222222222",h="0x"+"11".repeat(32),e="0x"+"22".repeat(32),j="0x"+"33".repeat(32);
+const grant=buildSessionGrant({account,owner:owner.address,sessionKey:key.address,target,targetCodeHash:h,payer:"2",maxReward:"10",totalReward:"20",maxGas:"5",totalGas:"10",recipientRoot:keccak256("0x"+"1".padStart(64,"0")),expiresAt:200,epoch:"1",now:100});
+const abi=new Interface(["function settle(bytes32,uint256,uint256,uint256,bytes32)"]);
+const call={to:target,targetCodeHash:h,value:"0",data:abi.encodeFunctionData("settle",[j,2,1,10,e])};
+const base={grant,call,now:101,currentEpoch:"1",spentReward:"0",spentGas:"0",maximumGas:"5",expectedJob:{jobId:j,evidenceDigest:e,payer:"2",worker:"1",reward:"10"},approvedRecipients:["1"]};
+test("owner consent binds chain and account",async()=>assert.equal(verifySessionConsent(grant,await owner.signTypedData(grant.domain,grant.types,grant.message)),true));
+test("wrong signer rejected",async()=>assert.equal(verifySessionConsent(grant,await key.signTypedData(grant.domain,grant.types,grant.message)),false));
+test("exact job passes read-only review",()=>assert.equal(reviewSessionCall(base).status,"review_passed"));
+test("expiry and revocation epoch deny",()=>{assert.equal(reviewSessionCall({...base,now:200}).status,"session_inactive");assert.equal(reviewSessionCall({...base,currentEpoch:"2"}).status,"session_inactive")});
+test("arbitrary native transfer denied",()=>assert.equal(reviewSessionCall({...base,call:{...call,value:"1"}}).status,"target_denied"));
+test("gas cumulative budget enforced",()=>assert.equal(reviewSessionCall({...base,spentGas:"6"}).status,"budget_denied"));
+test("reward cumulative budget enforced",()=>assert.equal(reviewSessionCall({...base,spentReward:"11"}).status,"budget_denied"));
+test("recipient commitment cannot be expanded",()=>assert.equal(reviewSessionCall({...base,approvedRecipients:["1","3"]}).status,"recipient_set_denied"));
+test("job substitution denied",()=>assert.equal(reviewSessionCall({...base,expectedJob:{...base.expectedJob,jobId:h}}).status,"job_denied"));
