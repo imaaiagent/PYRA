@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {Wallet,ZeroAddress,id} from "ethers";
-import {requestDedicatedSigner,provisionRequestedSigner,signerProvisionMessage} from "./signer-provisioning.mjs";
+import {requestDedicatedSigner,provisionRequestedSigner,signerProvisionMessage,readBoundSigner} from "./signer-provisioning.mjs";
 async function fixture(){
  const wallet=Wallet.createRandom(),owner=wallet.address.toLowerCase(),operator=Wallet.createRandom().address.toLowerCase(),vaultAddress="0x"+"11".repeat(20),now=1700000000,agentId="2",expiresAt=now+60;
  const keyRing="projects/verion-test/locations/us-east1/keyRings/pilot";
@@ -23,3 +23,19 @@ test("provider failures, key material, changed owner and expiry fail closed",asy
 
 test("signed ring changes and legacy requests cannot provision or silently rebind",async()=>{for(const change of [f=>{f.args.env.SIGNER_PROVISIONING_KEY_RING=f.keyRing+"-other";},f=>{f.state.row.key_ring=null;},f=>{delete f.args.env.SIGNER_PROVISIONING_KEY_RING;}]){const f=await fixture();change(f);await assert.rejects(provisionRequestedSigner({...f.args,...f.provision}));assert.equal(f.state.calls,0);}const f=await fixture();f.args.env.SIGNER_PROVISIONING_KEY_RING=f.keyRing+"-other";await assert.rejects(requestDedicatedSigner({...f.args,...f.request}));assert.equal(f.state.queries.length,0);});
 test("provider cannot substitute a different full resource, even with the same address",async()=>{const f=await fixture();f.provision.adapter.createOrGet=async()=>({address:f.operator,keyRef:f.keyRef,keyVersionResource:f.keyVersionResource.replace("/1","/2")});await assert.rejects(provisionRequestedSigner({...f.args,...f.provision}));assert.equal(f.state.queries.at(-1).sql,"ROLLBACK");});
+
+async function boundFixture(){
+ const f=await fixture();Object.assign(f.state.row,{state:"provisioned",operator_address:f.operator,key_ref:f.keyRef,key_version_resource:f.keyVersionResource});f.state.operator=f.operator;
+ f.args.provider.getBlock=async()=>({number:100,hash:"canonical"});
+ return f;
+}
+test("bound signer read requires persisted identity and canonical owner/operator match, grants no authorization",async()=>{
+ const f=await boundFixture(),result=await readBoundSigner({...f.args,agentId:"2",sessionOwner:f.owner});
+ assert.equal(result.binding.keyVersionResource,f.keyVersionResource);assert.equal(result.binding.operatorAddress,f.operator);assert.equal(result.checkedBlock,100);assert.equal(result.paymentAuthorized,false);assert.equal(result.signerReady,false);
+ assert.equal(f.state.queries.length,1);assert.match(f.state.queries[0].sql,/WHERE agent_id=\$1 AND owner=\$2 AND vault=\$3/);assert.deepEqual(f.state.queries[0].args,["2",f.owner,f.state.row.vault]);assert.equal(f.state.calls,0);assert.equal(JSON.stringify(result).includes(f.state.row.signature),false);
+});
+test("bound signer read rejects mismatched owner, operator, cloud identity, reorg and non-pilot access",async()=>{
+ for(const change of [f=>{f.state.owner=f.operator;},f=>{f.state.operator=ZeroAddress;},f=>{f.state.row.key_version_resource=f.keyVersionResource.replace("/1","/2");},f=>{f.state.row.key_ring=null;},f=>{f.state.row.agent_id="3";},f=>{f.state.row.owner=f.operator;},f=>{f.args.env.SIGNER_PROVISIONING_KEY_RING=f.keyRing+"-other";},f=>{f.args.env.EXTERNAL_AGENT_ACCESS_MODE="public";},f=>{f.args.provider.getCode=async()=>"0x6000";},f=>{f.args.provider.getNetwork=async()=>({chainId:1n});},f=>{let n=0;f.args.provider.getBlock=async()=>({number:100,hash:String(n++)});}]){
+  const f=await boundFixture();change(f);await assert.rejects(readBoundSigner({...f.args,agentId:"2",sessionOwner:f.owner}),{message:"Bound signer unavailable"});assert.equal(f.state.calls,0);
+ }
+});

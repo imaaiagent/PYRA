@@ -61,3 +61,24 @@ export async function provisionRequestedSigner({pool,provider,vault,agentId,adap
   return {agentId,status:"provisioned",operatorAddress:operator,paymentAuthorized:false,signerReady:false};
  }catch{await c.query("ROLLBACK").catch(()=>{});throw Error("Signer provisioning rejected or unavailable");}finally{c.release();}
 }
+
+ // Read-only lookup for a future restricted signer worker. This is not signing authorization.
+ // Callers must separately validate current consent, job, budget, nonce and locked payment state.
+export async function readBoundSigner({pool,provider,vault,agentId,sessionOwner,env=process.env}){
+ try{
+  if(!validAgent(agentId))throw Error("Invalid agent");
+  const owner=address(sessionOwner),vaultAddress=address(robinhoodVaultAddress(env)),keyRing=pinnedRing(env);
+  gate(env,owner);
+  if((await provider.getNetwork()).chainId!==4663n||address(await vault.getAddress())!==vaultAddress)throw Error("Invalid chain or vault");
+  const {rows:[r]}=await pool.query("SELECT agent_id::text,owner,vault,request_id,state,operator_address,key_ref,key_ring,key_version_resource FROM nevo_robinhood.signer_provision_requests WHERE agent_id=$1 AND owner=$2 AND vault=$3 AND state='provisioned'",[agentId,owner,vaultAddress]);
+  const rid=requestId(agentId,owner,vaultAddress),keyRef="verion-"+Buffer.from(rid.slice(2),"hex").toString("base64url"),resource=keyRing+"/cryptoKeys/"+keyRef+"/cryptoKeyVersions/1";
+  if(!r||r.agent_id!==agentId||r.owner!==owner||r.vault!==vaultAddress||r.state!=="provisioned"||r.request_id!==rid||r.key_ring!==keyRing||r.key_ref!==keyRef||r.key_version_resource!==resource)throw Error("Invalid stored signer");
+  const operator=address(r.operator_address);
+  if(operator===owner||operator===ZeroAddress)throw Error("Invalid operator");
+  const block=await provider.getBlock("latest");
+  if(!block?.hash||!Number.isSafeInteger(block.number)||block.number<0)throw Error("Invalid block");
+  const a=await vault.agents(agentId,{blockTag:block.number});
+  if(address(a.owner)!==owner||address(a.operator)!==operator||await provider.getCode(operator,block.number)!=="0x"||(await provider.getBlock(block.number))?.hash!==block.hash)throw Error("On-chain binding mismatch");
+  return {binding:{state:"provisioned",chainId:4663,agentId,owner,vault:vaultAddress,operatorAddress:operator,requestId:rid,keyRef,keyVersionResource:resource},pinnedKeyRing:keyRing,checkedBlock:block.number,paymentAuthorized:false,signerReady:false};
+ }catch{throw Error("Bound signer unavailable");}
+}
