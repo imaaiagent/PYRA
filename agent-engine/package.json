@@ -6,7 +6,8 @@
     "start": "node server.mjs",
     "test": "node --test",
     "worker": "node queue.mjs",
-    "router:preflight": "node router-deployment-preflight.mjs"
+    "router:preflight": "node router-deployment-preflight.mjs",
+    "router:release-audit": "node router-release-audit.mjs"
   },
   "dependencies": {
     "ethers": "6.15.0",

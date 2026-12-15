@@ -48,3 +48,6 @@ Run npm run router:preflight from agent-engine with exact pilot target, pinned r
 
 ## Existing Railway service mapping
 Existing job worker starts queue.mjs and is verifier-only. Existing payment worker starts payment-worker.mjs and is relayer-only; restricted router mode bypasses the legacy payment processing loop. Both remain default-off. Verified Railway source branch is nevocops-robinhood-migration; review changes must be reviewed and promoted deliberately. No new service required. Before enabling either role, confirm shared dedicated database binding, independent keys and no cross-role secrets, exact job authorization, pinned router deployment, and disabled legacy execution. No environment variables or deployment changed by this commit.
+
+## Read-only release audit
+Run npm run router:release-audit in each existing worker environment. Compare database and role outputs against the intended database binding; matching database names alone do not prove identical servers. Investigate all unresolved legacy payments before switching payment mode. This command never changes schema, signs, broadcasts or approves launch. A zero count is not a substitute for independent security review.
