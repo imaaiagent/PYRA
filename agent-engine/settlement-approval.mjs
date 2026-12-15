@@ -98,11 +98,25 @@ async function checkSettlementCandidate({c,provider,vault,jobId,env,lock,expecte
 }
 
 // Only public operator addresses enter this function. Every DB query runs in a read-only transaction.
+// Match the staging nonce allocator without signing, reserving or broadcasting.
+export async function previewPilotNonce({c,provider,operator}){
+ const {rows:[last]}=await c.query("SELECT max(nonce) AS nonce FROM (SELECT nonce FROM nevo_robinhood.payment_intents WHERE chain_id=4663 AND operator_address=$1 UNION ALL SELECT nonce FROM nevo_robinhood.local_settlement_attempts WHERE operator_address=$1 AND state IN ('confirmed','failed')) AS used_nonces",[getAddress(operator).toLowerCase()]);
+ const latest=await provider.getTransactionCount(operator,"latest"),pending=await provider.getTransactionCount(operator,"pending");
+ if(!last||last.nonce===undefined||!Number.isSafeInteger(latest)||!Number.isSafeInteger(pending)||latest<0||pending<0)return {status:"native_pilot_nonce_unavailable"};
+ const used=last.nonce===null?-1:Number(last.nonce);
+ if(!Number.isSafeInteger(used)||used< -1||latest!==pending||Math.max(pending,used+1)!==latest)return {status:"native_pilot_nonce_unresolved",latest,pending};
+ return {status:"native_pilot_nonce_ready",latest,pending};
+}
 export async function previewAutonomousSettlement({pool,provider,vault,operatorAddresses,env=process.env,paymentContract}){
  if(!settlementDryRunEnabled(env))return {status:"disabled",agents:[]};
  if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  const agents=[];
+ const target=env.NATIVE_AUTONOMOUS_TEST_JOB_ID;
+ const targeted=target!==undefined||env.NATIVE_AUTONOMOUS_PAYER_AGENT_ID!==undefined;
+ if(targeted&&(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(target||"")||!/^[1-9][0-9]{0,77}$/.test(env.NATIVE_AUTONOMOUS_PAYER_AGENT_ID||"")||env.NATIVE_AUTONOMOUS_PREVIEW_ENABLED!=="true"))return {status:"invalid_pilot_target",agents:[],paymentAuthorized:false,paymentExecuted:false};
+ if(targeted&&!operatorAddresses.has(env.NATIVE_AUTONOMOUS_PAYER_AGENT_ID))return {status:"pilot_signer_unavailable",agents:[],paymentAuthorized:false,paymentExecuted:false};
  for(const [agentId,address] of operatorAddresses){
+  if(targeted&&agentId!==env.NATIVE_AUTONOMOUS_PAYER_AGENT_ID)continue;
   const c=await pool.connect();
   let outcome={agentId,status:"unavailable"};
   try{
@@ -122,13 +136,21 @@ export async function previewAutonomousSettlement({pool,provider,vault,operatorA
    if(String(p.nonce)!==String(s.nonce)){outcome.status="consent_nonce_mismatch";continue;}
    if(BigInt(p.maxPaymentWei)>BigInt(a.maxPayment)||BigInt(p.dailyBudgetWei)>BigInt(a.dailyLimit)){outcome.status="vault_limit_mismatch";continue;}
    if(await provider.getBalance(address)<=0n){outcome.status="operator_gas_insufficient";continue;}
-   const {rows:[job]}=await c.query("SELECT j.id FROM nevo_robinhood.jobs j WHERE j.payer_agent=$1 AND j.status='pending' AND j.result IS NOT NULL AND j.created_at >= $2 AND j.task->>'type'='chain_snapshot' AND EXISTS(SELECT 1 FROM nevo_robinhood.external_job_proposals p WHERE p.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.native_settlement_reservations n WHERE n.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts a WHERE a.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents i WHERE i.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.settlement_reservations r WHERE r.job_id=j.id) ORDER BY j.created_at LIMIT 1",[agentId,s.authorized_at]);
+   const {rows:[job]}=targeted?{rows:[]}:await c.query("SELECT j.id FROM nevo_robinhood.jobs j WHERE j.payer_agent=$1 AND j.status='pending' AND j.result IS NOT NULL AND j.created_at >= $2 AND j.task->>'type'='chain_snapshot' AND EXISTS(SELECT 1 FROM nevo_robinhood.external_job_proposals p WHERE p.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.native_settlement_reservations n WHERE n.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts a WHERE a.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents i WHERE i.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.settlement_reservations r WHERE r.job_id=j.id) ORDER BY j.created_at LIMIT 1",[agentId,s.authorized_at]);
    if(!job){
     // Native simulation is independently gated and never authorizes settlement.
-    const {rows:[native]}=await c.query("SELECT n.job_id,j.created_at,j.result,n.checked_at FROM nevo_robinhood.jobs j JOIN nevo_robinhood.native_job_evidence n ON n.job_id=j.id WHERE j.payer_agent=$1 AND j.status='pending' AND j.result IS NOT NULL AND j.created_at >= $2 AND j.task->>'type'='chain_snapshot' AND n.task_type='chain_snapshot' AND n.result_digest=j.result->>'digest' AND j.result->>'paymentAuthorized'='false' AND n.evidence->>'state'='evidence_verified' AND n.evidence->>'taskType'=n.task_type AND n.evidence->>'resultDigest'=n.result_digest AND n.evidence->>'paymentAuthorized'='false' AND EXISTS(SELECT 1 FROM nevo_robinhood.open_listings l JOIN nevo_robinhood.market_bids b ON b.listing_id=l.id AND b.worker_agent=j.worker_agent AND b.ask_wei=j.reward_wei WHERE l.matched_job=j.id AND l.status='matched' AND l.payer_agent=j.payer_agent AND l.reward_wei>=j.reward_wei) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.external_job_proposals p WHERE p.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.native_settlement_reservations n WHERE n.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts a WHERE a.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents i WHERE i.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.settlement_reservations r WHERE r.job_id=j.id) ORDER BY j.created_at LIMIT 1",[agentId,s.authorized_at]);
-    if(!native){outcome.status="no_candidate";continue;}
+    const {rows:[native]}=await c.query("SELECT n.job_id,j.created_at,j.result,n.checked_at,j.worker_agent::text AS worker_agent,j.reward_wei::text AS reward_wei FROM nevo_robinhood.jobs j JOIN nevo_robinhood.native_job_evidence n ON n.job_id=j.id WHERE j.payer_agent=$1 AND j.status='pending' AND j.result IS NOT NULL AND j.created_at >= $2 AND j.task->>'type'='chain_snapshot' AND n.task_type='chain_snapshot' AND n.result_digest=j.result->>'digest' AND j.result->>'paymentAuthorized'='false' AND n.evidence->>'state'='evidence_verified' AND n.evidence->>'taskType'=n.task_type AND n.evidence->>'resultDigest'=n.result_digest AND n.evidence->>'paymentAuthorized'='false' AND EXISTS(SELECT 1 FROM nevo_robinhood.open_listings l JOIN nevo_robinhood.market_bids b ON b.listing_id=l.id AND b.worker_agent=j.worker_agent AND b.ask_wei=j.reward_wei WHERE l.matched_job=j.id AND l.status='matched' AND l.payer_agent=j.payer_agent AND l.reward_wei>=j.reward_wei) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.external_job_proposals p WHERE p.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.native_settlement_reservations n WHERE n.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts a WHERE a.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents i WHERE i.job_id=j.id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.settlement_reservations r WHERE r.job_id=j.id) AND ($3::uuid IS NULL OR j.id=$3::uuid) ORDER BY j.created_at LIMIT 1",[agentId,s.authorized_at,targeted?target:null]);
+    if(!native){outcome.status=targeted?"native_pilot_target_unavailable":"no_candidate";continue;}
+    if(targeted&&native.job_id!==target){outcome.status="native_pilot_target_mismatch";continue;}
     if(env.NATIVE_AUTONOMOUS_PREVIEW_ENABLED!=="true"){outcome.status="native_marketplace_evidence_external_proposal_required";continue;}
-    Object.assign(outcome,await previewNativeAutonomous({c,provider,vault,native,s,agent:a,agentId,operator:address,env,paymentContract}));continue;
+    Object.assign(outcome,await previewNativeAutonomous({c,provider,vault,native,s,agent:a,agentId,operator:address,env,paymentContract}));
+    if(targeted&&outcome.status==="native_simulation_passed"){
+     Object.assign(outcome,{jobId:native.job_id,workerAgent:native.worker_agent,rewardWei:native.reward_wei,maxGasWei:String(p.maxGasWei),consentValidUntil:p.validUntil});
+     const nonce=await previewPilotNonce({c,provider,operator:address});
+     outcome.nonce=nonce;
+     if(nonce.status!=="native_pilot_nonce_ready")outcome.status=nonce.status;
+    }
+    continue;
    }
    const candidate=await checkSettlementCandidate({c,provider,vault,jobId:job.id,env,lock:false,expectedOperator:address,paymentContract});
    outcome.status=candidate?"eligible":"candidate_unavailable";
