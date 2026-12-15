@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {Wallet,ZeroAddress,id} from "ethers";
-import {requestDedicatedSigner,provisionRequestedSigner,signerProvisionMessage,readBoundSigner} from "./signer-provisioning.mjs";
+import {requestDedicatedSigner,provisionRequestedSigner,signerProvisionMessage,readBoundSigner,inspectBoundSignerIsolation,inspectOperatorPaymentConflicts} from "./signer-provisioning.mjs";
 async function fixture(){
  const wallet=Wallet.createRandom(),owner=wallet.address.toLowerCase(),operator=Wallet.createRandom().address.toLowerCase(),vaultAddress="0x"+"11".repeat(20),now=1700000000,agentId="2",expiresAt=now+60;
  const keyRing="projects/verion-test/locations/us-east1/keyRings/pilot";
@@ -38,4 +38,31 @@ test("bound signer read rejects mismatched owner, operator, cloud identity, reor
  for(const change of [f=>{f.state.owner=f.operator;},f=>{f.state.operator=ZeroAddress;},f=>{f.state.row.key_version_resource=f.keyVersionResource.replace("/1","/2");},f=>{f.state.row.key_ring=null;},f=>{f.state.row.agent_id="3";},f=>{f.state.row.owner=f.operator;},f=>{f.args.env.SIGNER_PROVISIONING_KEY_RING=f.keyRing+"-other";},f=>{f.args.env.EXTERNAL_AGENT_ACCESS_MODE="public";},f=>{f.args.provider.getCode=async()=>"0x6000";},f=>{f.args.provider.getNetwork=async()=>({chainId:1n});},f=>{let n=0;f.args.provider.getBlock=async()=>({number:100,hash:String(n++)});}]){
   const f=await boundFixture();change(f);await assert.rejects(readBoundSigner({...f.args,agentId:"2",sessionOwner:f.owner}),{message:"Bound signer unavailable"});assert.equal(f.state.calls,0);
  }
+});
+
+test("isolation diagnostic is owner scoped, checks both payment paths and never authorizes signing",async()=>{
+ const f=await boundFixture();const original=f.args.pool.query;
+ f.args.pool.query=async(sql,args)=>{
+  if(sql.startsWith("SELECT agent_id"))return original(sql,args);
+  assert.match(sql,/payment_intents/);assert.match(sql,/local_settlement_attempts/);assert.match(sql,/native_settlement_reservations/);assert.match(sql,/j.payer_agent<>\$2 OR n.payer_agent<>\$2/);assert.deepEqual(args,[f.operator,"2"]);assert.match(sql,/^SELECT/);
+  return {rows:[{cross_agent:false,unresolved:false}]};
+ };
+ f.args.provider.getTransactionCount=async(op,tag)=>{assert.equal(op,f.operator);assert.ok(["latest","pending"].includes(tag));return 4;};
+ const a={...f.args,agentId:"2",sessionOwner:f.owner};
+ assert.deepEqual(await inspectBoundSignerIsolation(a),{paymentAuthorized:false,signerReady:false,mode:"advisory",status:"no_known_conflict"});
+ f.args.provider.getTransactionCount=async(op,tag)=>tag==="latest"?4:5;
+ assert.equal((await inspectBoundSignerIsolation(a)).status,"operator_nonce_pending");
+ f.args.provider.getTransactionCount=async()=>{throw Error("RPC unavailable");};
+ assert.equal((await inspectBoundSignerIsolation(a)).status,"unavailable");
+ f.args.provider.getTransactionCount=async()=>NaN;
+ assert.equal((await inspectBoundSignerIsolation(a)).status,"unavailable");
+ for(const [cross_agent,unresolved,status] of [[true,true,"cross_agent_conflict"],[false,true,"existing_payment_unresolved"],[true,false,"unavailable"],[null,false,"unavailable"]]){
+  f.args.pool.query=async(sql,args)=>sql.startsWith("SELECT agent_id")?original(sql,args):{rows:[{cross_agent,unresolved}]};
+  assert.equal((await inspectBoundSignerIsolation(a)).status,status);
+ }
+ f.state.owner=f.operator;assert.equal((await inspectBoundSignerIsolation(a)).status,"unavailable");assert.equal(f.state.calls,0);
+});
+test("invalid agent or operator rejected before isolation query",async()=>{
+ const pool={query:async()=>{assert.fail("unexpected query");}};
+ for(const [agentId,operator] of [["0","0x"+"11".repeat(20)],["2",ZeroAddress],["2","bad"]])await assert.rejects(inspectOperatorPaymentConflicts({pool,agentId,operator}));
 });

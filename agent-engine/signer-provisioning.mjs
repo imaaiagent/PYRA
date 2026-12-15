@@ -82,3 +82,35 @@ export async function readBoundSigner({pool,provider,vault,agentId,sessionOwner,
   return {binding:{state:"provisioned",chainId:4663,agentId,owner,vault:vaultAddress,operatorAddress:operator,requestId:rid,keyRef,keyVersionResource:resource},pinnedKeyRing:keyRing,checkedBlock:block.number,paymentAuthorized:false,signerReady:false};
  }catch{throw Error("Bound signer unavailable");}
 }
+
+// Advisory database snapshot only, with no signing authority. Scope by operator
+// across ALL payers and both settlement paths. Never return another agent's job IDs.
+export async function inspectOperatorPaymentConflicts({pool,agentId,operator}){
+ if(!validAgent(agentId))throw Error("Invalid agent");
+ const op=address(operator);
+ if(op===ZeroAddress)throw Error("Invalid operator");
+ const {rows:[r]}=await pool.query(
+ `SELECT
+ EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents p JOIN nevo_robinhood.jobs j ON j.id=p.job_id WHERE p.chain_id=4663 AND p.operator_address=$1 AND p.status IN ('prepared','signed','submitted','uncertain') AND j.payer_agent<>$2) OR
+ EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts a JOIN nevo_robinhood.native_settlement_reservations n ON n.job_id=a.job_id JOIN nevo_robinhood.jobs j ON j.id=a.job_id WHERE a.operator_address=$1 AND a.state IN ('prepared','submitted') AND (j.payer_agent<>$2 OR n.payer_agent<>$2)) AS cross_agent,
+ EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents p WHERE p.chain_id=4663 AND p.operator_address=$1 AND p.status IN ('prepared','signed','submitted','uncertain')) OR
+ EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts a WHERE a.operator_address=$1 AND a.state IN ('prepared','submitted')) AS unresolved`,[op,agentId]);
+ if(typeof r?.cross_agent!=="boolean"||typeof r?.unresolved!=="boolean"||(r.cross_agent&&!r.unresolved))throw Error("Isolation status unavailable");
+ return {crossAgent:r.cross_agent,unresolved:r.unresolved};
+}
+// Not used for recovery: an existing payment must be reconciled by the original path.
+// A clean diagnostic is NOT an execution gate or a reservation. Future execution
+// must repeat checks under shared DB locks and revalidate all consent and chain state.
+export async function inspectBoundSignerIsolation(args){
+ const base={paymentAuthorized:false,signerReady:false,mode:"advisory"};
+ try{
+  const {binding}=await readBoundSigner(args);
+  const conflicts=await inspectOperatorPaymentConflicts({pool:args.pool,agentId:binding.agentId,operator:binding.operatorAddress});
+  if(conflicts.crossAgent)return {...base,status:"cross_agent_conflict"};
+  if(conflicts.unresolved)return {...base,status:"existing_payment_unresolved"};
+  const [latest,pending]=await Promise.all(["latest","pending"].map(tag=>args.provider.getTransactionCount(binding.operatorAddress,tag)));
+  if(!Number.isSafeInteger(latest)||!Number.isSafeInteger(pending)||latest<0||pending<latest)throw Error("Invalid nonce state");
+  if(latest!==pending)return {...base,status:"operator_nonce_pending"};
+  return {...base,status:"no_known_conflict"};
+ }catch{return {...base,status:"unavailable"};}
+}
