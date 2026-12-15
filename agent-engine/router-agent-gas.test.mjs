@@ -1,0 +1,10 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {assessAgentGasBudget as assess} from "./router-agent-gas.mjs";
+const base={gasLimit:10n,maxFeePerGas:2n,additionalFeeUpperBoundWei:5n,relayerBalanceWei:25n,escrowWei:30n,bountyWei:30n,remainingGasAuthorizationWei:30n,protocolFeeWei:5n};
+test("covers capped fees plus protocol fee",()=>assert.equal(assess(base).status,"funded"));
+test("missing rollup bound blocks",()=>assert.equal(assess({...base,additionalFeeUpperBoundWei:undefined}).status,"fee_bound_unavailable"));
+test("insufficient bounty blocks",()=>assert.equal(assess({...base,bountyWei:29n}).status,"agent_gas_bounty_insufficient"));
+test("insufficient escrow blocks",()=>assert.equal(assess({...base,escrowWei:29n}).status,"agent_gas_budget_insufficient"));
+test("insufficient authorization blocks",()=>assert.equal(assess({...base,remainingGasAuthorizationWei:29n}).status,"agent_gas_budget_insufficient"));
+test("zero working capital blocks",()=>assert.equal(assess({...base,relayerBalanceWei:0n}).status,"relayer_prefund_required"));

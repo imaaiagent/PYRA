@@ -23,6 +23,7 @@ if (!process.env.ROBINHOOD_DATABASE_URL) throw Error("DATABASE_URL required");
 if(process.env.ROBINHOOD_SETTLEMENT_RELEASE!=="true")assertMigrationPaymentsDisabled();
 assertRouterServiceRole(process.env,"relayer");
 const routerMode=process.env.ROUTER_RUNTIME_ENABLED==="true";
+if(process.env.ROUTER_BROADCAST_PILOT_ENABLED==="true")throw Error("Live fixed-bounty relay disabled pending agent-funded full-cost settlement");
 let routerSigner,routerCursor;
 if(routerMode){
  assertRouterPilot(process.env,process.env.ROUTER_TEST_JOB_ID,process.env.ROUTER_TEST_OWNER);
