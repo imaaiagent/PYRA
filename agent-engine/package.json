@@ -5,7 +5,8 @@
   "scripts": {
     "start": "node server.mjs",
     "test": "node --test",
-    "worker": "node queue.mjs"
+    "worker": "node queue.mjs",
+    "router:preflight": "node router-deployment-preflight.mjs"
   },
   "dependencies": {
     "ethers": "6.15.0",

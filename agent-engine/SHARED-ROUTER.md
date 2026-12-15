@@ -41,3 +41,7 @@ The existing queue can invoke the router runtime every 15 seconds, default off. 
 ## Security hardening and release gates
 
 Relay attempts are append-only at the database trigger layer. Queue startup rejects simultaneous signing roles and cross-role key variables, and requires an explicit restricted-pilot acknowledgement for signing. This is a configuration guard, not infrastructure isolation: independent process credentials, least-privilege database roles and independently controlled keys must be verified operationally. A single existing queue can run one role at a time; simultaneous independent roles require an appropriate external signer or isolated execution environment. Do not activate public settlement until an independent security review, verified deployment, fee budget including rollup fees, owner activation/revocation tests and operational incident recovery are complete. No production change is made by this commit.
+
+## Read-only deployment preflight
+
+Run npm run router:preflight from agent-engine with exact pilot target, pinned router address/code hash, vault, role addresses and execution gas cap. This performs read-only checks only and never reads private keys or broadcasts. A passing result does not certify operational key isolation, additional rollup fees, or public launch. No production contract deployment is performed here.
