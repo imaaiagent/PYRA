@@ -7,7 +7,7 @@ const ring="projects/verion-test/locations/us-east1/keyRings/pilot",owner="0x"+"
 const input={chainId:4663,agentId:"2",owner,vaultAddress,requestId:id(["verion-signer-v1","4663",vaultAddress,"2",owner].join(":"))};
 function fixture({exists=false,conflict=false,curve="secp256k1"}={}){
  const {publicKey}=generateKeyPairSync("ec",{namedCurve:curve}),pem=publicKey.export({format:"pem",type:"spki"}),jwk=publicKey.export({format:"jwk"});
- const address=computeAddress("0x04"+Buffer.from(jwk.x,"base64url").toString("hex")+Buffer.from(jwk.y,"base64url").toString("hex")).toLowerCase();
+ const address=curve==="secp256k1"?computeAddress("0x04"+Buffer.from(jwk.x,"base64url").toString("hex")+Buffer.from(jwk.y,"base64url").toString("hex")).toLowerCase():null;
  const keyId="verion-"+Buffer.from(input.requestId.slice(2),"hex").toString("base64url"),name=ring+"/cryptoKeys/"+keyId,version=name+"/cryptoKeyVersions/1";
  const state={exists,conflict,calls:[],key:{name,purpose:"ASYMMETRIC_SIGN",versionTemplate:{algorithm,protectionLevel:"HSM"},labels:{verion_request_a:input.requestId.slice(2,34),verion_request_b:input.requestId.slice(34),verion_chain:"4663"}},version:{name:version,algorithm,protectionLevel:"HSM",state:"ENABLED"},pub:{name:version,algorithm,protectionLevel:"HSM",pem,pemCrc32c:String(crc32c(pem))}};
  const response=(status,data)=>({status,ok:status>=200&&status<300,json:async()=>data});
