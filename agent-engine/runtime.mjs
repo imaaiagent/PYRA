@@ -1,6 +1,7 @@
 import {robinhoodVaultAddress,robinhoodRpcUrl} from "./robinhood-runtime.mjs";
 import {analyzeFundedCase} from "./brain.mjs";
 import {verifyMessage,getAddress,ZeroAddress} from "ethers";
+import {externalOwnerAllowed} from "./external-agents.mjs";
 const VAULT=robinhoodVaultAddress();
 const uint=(v,positive=false)=>{if(typeof v!=="string"||! /^(0|[1-9][0-9]{0,77})$/.test(v)||BigInt(v)>=2n**256n||(positive&&v==="0"))throw Error("Invalid integer");return v;};
 export function runtimeMessage(b){
@@ -9,11 +10,12 @@ export function runtimeMessage(b){
  if(BigInt(b.gasReserveWei)<BigInt(b.maxGasWei))throw Error("Gas reserve below per-tx cap");
  return ["VERION self-funded runtime (advisory only; no payment approval)","Chain: 4663","Vault: "+VAULT.toLowerCase(),"Agent: "+b.agentId,"Name: "+b.name,"Profile: "+b.profile,"Capital reserve wei: "+b.capitalReserveWei,"Gas reserve wei: "+b.gasReserveWei,"Max gas wei: "+b.maxGasWei,"Minimum profit wei: "+b.minProfitWei,"Compute estimate wei: "+b.computeEstimateWei,"Enabled: "+b.enabled,"Signature expiry: "+b.expiresAt].join("\n");
 }
-export async function configureRuntime(pool,provider,vault,b,now=Math.floor(Date.now()/1000)){
+export async function configureRuntime(pool,provider,vault,b,now=Math.floor(Date.now()/1000),sessionOwner=null){
  const message=runtimeMessage(b);
  if(b.expiresAt<=now||b.expiresAt>now+300)throw Error("Expired configuration");
  if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
  const owner=getAddress(verifyMessage(message,b.signature));
+ if(sessionOwner!==null&&getAddress(sessionOwner)!==owner)throw Error("Owner session mismatch");
  const a=await vault.agents(b.agentId);
  if(a.owner===ZeroAddress||getAddress(a.owner)!==owner)throw Error("Owner signature required");
  const config={name:b.name,profile:b.profile,capitalReserveWei:b.capitalReserveWei,gasReserveWei:b.gasReserveWei,maxGasWei:b.maxGasWei,minProfitWei:b.minProfitWei,computeEstimateWei:b.computeEstimateWei,enabled:b.enabled};
@@ -99,4 +101,13 @@ export async function runtimeCaseHistory(pool,agentId){
 export async function runtimeDirectory(pool){
  const {rows}=await pool.query("SELECT p.agent_id::text,p.config,p.updated_at,a.report,a.created_at AS observed_at FROM nevo_robinhood.runtime_profiles p LEFT JOIN LATERAL (SELECT report,created_at FROM nevo_robinhood.runtime_activity WHERE agent_id=p.agent_id ORDER BY slot DESC LIMIT 1) a ON true ORDER BY p.updated_at DESC LIMIT 50");
  return {agents:rows,mode:"self_funded_advisory",paymentAuthorized:false,transactionSubsidy:false};
+}
+
+const observationReleaseFlags=["ROBINHOOD_SETTLEMENT_RELEASE","SETTLEMENT_EXECUTION_ENABLED","NATIVE_SETTLEMENT_EXECUTION_ENABLED","PAYMENT_EXECUTION_ENABLED","SETTLEMENT_AUTO_APPROVAL_ENABLED","INFERENCE_BRAIN_ENABLED","EXTERNAL_AGENT_ENABLED","HOSTED_PAYER_ENABLED","HOSTED_RUNNER_ENABLED","EXTERNAL_RUNNER_BIDDING_ENABLED"];
+export function observationPilotAllowed(owner,agentId,env={}){
+ return env.RUNTIME_OBSERVATION_PILOT_ENABLED==="true"&&env.EXTERNAL_AGENT_ACCESS_MODE==="pilot"&&typeof owner==="string"&&/^0x[0-9a-f]{40}$/i.test(owner)&&typeof agentId==="string"&&/^[1-9][0-9]{0,77}$/.test(agentId)&&agentId===env.RUNTIME_OBSERVATION_PILOT_AGENT_ID&&owner.toLowerCase()===env.RUNTIME_OBSERVATION_PILOT_OWNER?.toLowerCase()&&externalOwnerAllowed(owner,env)&&observationReleaseFlags.every(k=>env[k]!=="true");
+}
+export async function configureObservationPilot({pool,provider,vault,input,sessionOwner,env=process.env,now=Math.floor(Date.now()/1000)}){
+ if(!observationPilotAllowed(sessionOwner,input?.agentId,env)||input?.enabled!==true||input?.profile!=="observer")throw Error("Restricted observation pilot unavailable");
+ return configureRuntime(pool,provider,vault,input,now,sessionOwner);
 }

@@ -110,7 +110,7 @@ test("settlement consent pilot forwards only authenticated owner session and nev
  const owner=Wallet.createRandom(),other=Wallet.createRandom(),seen=[];
  const upstream=http.createServer((req,res)=>{seen.push({path:req.url,owner:req.headers["x-nevo-owner"],auth:req.headers.authorization});res.setHeader("Content-Type","application/json");res.end(JSON.stringify({paymentExecuted:false}));});
  await new Promise(resolve=>upstream.listen(0,"127.0.0.1",resolve));t.after(()=>{upstream.closeAllConnections();upstream.close();});
- const child=spawn(process.execPath,[fileURLToPath(new URL("./serve.mjs",import.meta.url))],{env:{...process.env,PORT:"0",ENGINE_INTERNAL_URL:"http://127.0.0.1:"+upstream.address().port,ENGINE_API_TOKEN:"internal-test-token",NEVOCOPS_PUBLIC_PREVIEW:"true",SETTLEMENT_CONSENT_PILOT_ENABLED:"true"},stdio:["ignore","pipe","pipe"]});
+ const child=spawn(process.execPath,[fileURLToPath(new URL("./serve.mjs",import.meta.url))],{env:{...process.env,PORT:"0",ENGINE_INTERNAL_URL:"http://127.0.0.1:"+upstream.address().port,ENGINE_API_TOKEN:"internal-test-token",NEVOCOPS_PUBLIC_PREVIEW:"true",SETTLEMENT_CONSENT_PILOT_ENABLED:"true",RUNTIME_OBSERVATION_PILOT_ENABLED:"true",RUNTIME_OBSERVATION_PILOT_OWNER:owner.address,RUNTIME_OBSERVATION_PILOT_AGENT_ID:"2"},stdio:["ignore","pipe","pipe"]});
  t.after(async()=>{if(child.exitCode===null&&child.signalCode===null){const done=once(child,"exit");child.kill();await done;}});
  const port=await new Promise((resolve,reject)=>{let output="";const timer=setTimeout(()=>reject(Error("Server startup timed out")),5000);child.once("exit",()=>{clearTimeout(timer);reject(Error("Server exited"));});child.stdout.on("data",chunk=>{output+=chunk;const m=/VERION frontend listening (\d+)/.exec(output);if(m){clearTimeout(timer);resolve(m[1]);}});});
  const call=(path,body,cookie)=>fetch("http://127.0.0.1:"+port+path,{method:"POST",headers:{"Content-Type":"application/json","X-Nevo-Owner":other.address,...(cookie?{Cookie:cookie}:{})},body:JSON.stringify(body),signal:AbortSignal.timeout(5000)});
@@ -119,4 +119,10 @@ test("settlement consent pilot forwards only authenticated owner session and nev
  assert.equal((await call("/api/settlement/configure",{},cookie)).status,400);assert.equal(seen.length,0);
  assert.equal((await call("/api/settlement/configure",{enabled:true},cookie)).status,200);assert.deepEqual(seen,[{path:"/settlement/configure",owner:owner.address.toLowerCase(),auth:"Bearer internal-test-token"}]);
  assert.equal((await call("/api/live-jobs/83d1c367-0334-4110-927c-67c1a5df6551/approve",{},cookie)).status,403);assert.equal(seen.length,1);
+ const status=async(agent,session)=>await(await fetch("http://127.0.0.1:"+port+"/api/runtime/observation-pilot?agent="+agent,{headers:session?{Cookie:session}:{}})).json();
+ assert.deepEqual(await status("2",cookie),{enabled:true});assert.deepEqual(await status("3",cookie),{enabled:false});assert.deepEqual(await status("2"),{enabled:false});
+ assert.equal((await call("/api/runtime/configure",{enabled:true,agentId:"3",profile:"observer"},cookie)).status,403);
+ assert.equal((await call("/api/runtime/configure",{enabled:true,agentId:"2",profile:"analyst"},cookie)).status,403);
+ assert.equal((await call("/api/runtime/configure",{enabled:true,agentId:"2",profile:"observer"},cookie)).status,200);
+ assert.deepEqual(seen.at(-1),{path:"/runtime/observation-pilot",owner:owner.address.toLowerCase(),auth:"Bearer internal-test-token"});
 });
