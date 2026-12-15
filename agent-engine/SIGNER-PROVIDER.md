@@ -11,3 +11,7 @@ This adapter is a candidate, not a deployed signer. It is not wired to a route, 
 - Before activation: real sandbox integration test, IAM review, account/ring binding persistence, per-agent limits and rate limits, separate narrowly scoped signing identity, signing policy enforcement and revocation design. Do not enable payment flags.
 
 References: https://docs.cloud.google.com/kms/docs/reference/rest/v1/projects.locations.keyRings.cryptoKeys/create and https://docs.cloud.google.com/kms/docs/reference/rest/v1/projects.locations.keyRings.cryptoKeys.cryptoKeyVersions/getPublicKey
+
+## Offline signature assembly
+
+`isolated-signature.mjs` implements strict DER parsing, low-s normalization, recovery of the bound operator address and EIP-1559 payment-envelope validation. Tests use ephemeral local keys and compare signed bytes against ethers. No Cloud KMS asymmetricSign call, signer credential, worker wiring, broadcast or production release is provided. Expected transaction fields must be sourced from locked, freshly revalidated settlement state; this helper is not an authorization or accounting boundary. Production integration still requires independent signer IAM review, live sandbox tests, durable per-key resource identity, revocation and nonce handling, and verification of complete rollup gas costs.
