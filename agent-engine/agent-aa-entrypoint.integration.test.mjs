@@ -21,7 +21,8 @@ test(forkMode?"Robinhood mainnet fork: canonical EntryPoint and self-funded sett
   let ready=false;
   for(let i=0;i<(forkMode?120:40);i++){try{await p.send("eth_chainId",[]);ready=true;break;}catch{await new Promise(r=>setTimeout(r,250));}}
   assert.ok(ready,"local chain unavailable");
-  const deployer=await p.getSigner(0),beneficiary=await p.getSigner(1),owner=Wallet.createRandom();
+  // Use a fresh, non-impersonated beneficiary rather than an Anvil pre-funded signer.
+  const deployer=await p.getSigner(0),beneficiary=Wallet.createRandom(),owner=Wallet.createRandom();
   const epArtifact=artifact("./node_modules/@account-abstraction/contracts/artifacts/EntryPoint.json");
   const local=artifact("../contracts/out/VerionAgentAccount.sol/VerionAgentAccountFactory.json");
   const accountArtifact=artifact("../contracts/out/VerionAgentAccount.sol/VerionAgentAccount.json");
@@ -37,7 +38,9 @@ test(forkMode?"Robinhood mainnet fork: canonical EntryPoint and self-funded sett
   await (await deployer.sendTransaction({to:sender,value:parseEther("1")})).wait();
   const account=new (await import("ethers")).Contract(sender,accountArtifact.abi,p);
   const recipient=Wallet.createRandom().address,value=parseEther("0.001");
-  const before=await p.getBalance(sender),beneficiaryBefore=await p.getBalance(await beneficiary.getAddress());
+  const priorBlock=await p.getBlockNumber();
+  const before=await p.getBalance(sender,priorBlock),beneficiaryBefore=BigInt(await p.send("eth_getBalance",[beneficiary.address,toQuantity(priorBlock)]));
+  assert.equal(beneficiaryBefore,0n,"fresh beneficiary must start empty");
   const op={sender,nonce:await ep.getNonce(sender,0),initCode:"0x",callData:account.interface.encodeFunctionData("execute",[recipient,value,"0x"]),accountGasLimits:pack(250000n,100000n),preVerificationGas:60000n,gasFees:pack(1000000000n,2000000000n),paymasterAndData:"0x",signature:"0x"};
   const digest=await ep.getUserOpHash(op);op.signature=owner.signingKey.sign(digest).serialized;
   const tx=await ep.handleOps([op],await beneficiary.getAddress(),{gasLimit:2000000});const receipt=await tx.wait();
@@ -45,7 +48,9 @@ test(forkMode?"Robinhood mainnet fork: canonical EntryPoint and self-funded sett
   assert.ok(event);assert.equal(event.success,true);assert.equal(event.sender.toLowerCase(),sender.toLowerCase());assert.equal(event.userOpHash,digest);assert.ok(event.actualGasCost>0n);
   assert.equal(await p.getBalance(recipient),value);
   const deposit=await ep.balanceOf(sender);assert.equal(before-(await p.getBalance(sender))-deposit,value+event.actualGasCost);
-  assert.equal((await p.getBalance(await beneficiary.getAddress()))-beneficiaryBefore,event.actualGasCost);
+  // Read at the mined receipt block, not an implicit latest fork state.
+  const beneficiaryAfter=BigInt(await p.send("eth_getBalance",[beneficiary.address,toQuantity(receipt.blockNumber)]));
+  assert.equal(beneficiaryAfter-beneficiaryBefore,event.actualGasCost,"beneficiary reimbursement mismatch");
   assert.equal(await ep.getNonce(sender,0),1n);
   await assert.rejects(ep.handleOps.staticCall([op],await beneficiary.getAddress()));
   // Actual vault and settlement router, no separate relayer bounty.
