@@ -167,11 +167,21 @@ export async function prepareLockedPrivyProductionConsent({pool,provider,env=pro
  await client.query("SELECT pg_advisory_xact_lock(4663,8135)");
  const binding=await readSettlementIdentity({client,agentId:c.payer});
  if(binding?.provider!=="privy"||binding.appId!==env.STANDARD_PRIVY_APP_ID||binding.walletId!==env.STANDARD_PRIVY_TEST_WALLET_ID||binding.policyId!==env.STANDARD_PRIVY_TEST_POLICY_ID||binding.policyDigest!==env.STANDARD_PRIVY_REVIEWED_POLICY_DIGEST||binding.walletDigest!==env.STANDARD_PRIVY_REVIEWED_WALLET_DIGEST||binding.signerId!==env.STANDARD_PRIVY_EXPECTED_RUNTIME_SIGNER_ID||binding.policyOwnerId!==env.STANDARD_PRIVY_EXPECTED_POLICY_OWNER_ID||binding.routerCodeHash!==env.ROUTER_CODE_HASH||addr(binding.router)!==addr(env.ROUTER_ADDRESS)||addr(binding.vault)!==addr(env.ROBINHOOD_VAULT_ADDRESS)||addr(binding.gasWallet)!==addr(env.STANDARD_PRIVY_TEST_WALLET_ADDRESS))throw Error("Reviewed provider configuration mismatch");
+ let priorConsent=null;
  if(prepare||persist){
  const cap=env.STANDARD_PRIVY_CONSENT_MAX_GAS_WEI;
  if(!num(cap)||!prepare&&BigInt(c.maxGasWei)>BigInt(cap))throw Error("Consent gas cap unavailable");
- const {rows:[existing]}=await client.query("SELECT EXISTS(SELECT 1 FROM nevo_robinhood.privy_production_consents WHERE job_id=$1) AS present",[c.jobId]);
- if(existing?.present!==false)throw Error("Consent already recorded or unavailable");
+ const {rows:[prior]}=await client.query("SELECT proof_digest,reviewed_at,reviewed_block,reviewed_block_hash,expires_at FROM nevo_robinhood.privy_production_consents WHERE job_id=$1 ORDER BY reviewed_at DESC LIMIT 1",[c.jobId]);
+ if(prior){
+ if(env.STANDARD_PRIVY_CONSENT_RENEWAL_ENABLED!=="true")throw Error("Consent already recorded or unavailable");
+ const {rows:[schema]}=await client.query("SELECT to_regclass('nevo_robinhood.privy_consent_generation_time_unique') IS NOT NULL AS present");
+ if(schema?.present!==true)throw Error("Consent generation schema unavailable");
+ const {rows:[reserved]}=await client.query("SELECT EXISTS(SELECT 1 FROM nevo_robinhood.privy_voucher_reservations WHERE job_id=$1) OR EXISTS(SELECT 1 FROM nevo_robinhood.privy_execution_attempts WHERE job_id=$1) AS blocked",[c.jobId]);
+ if(reserved?.blocked!==false)throw Error("Consent renewal blocked by reservation");
+ const latest=await provider.getBlock("latest"),previous=await provider.getBlock(Number(prior.reviewed_block));
+ if(!latest?.hash||!Number.isSafeInteger(latest.timestamp)||latest.timestamp<Number(prior.expires_at)||latest.number<=Number(prior.reviewed_block)||previous?.hash!==prior.reviewed_block_hash)throw Error("Consent already recorded or not safely expired");
+ priorConsent=prior;
+ }
  }
  const {rows:[activity]}=await client.query("SELECT EXISTS(SELECT 1 FROM nevo_robinhood.jobs WHERE status='approved') OR EXISTS(SELECT 1 FROM nevo_robinhood.router_intents WHERE status='reserved' OR job_id=$1) OR EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents WHERE status IN ('prepared','signed','submitted','uncertain')) OR EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts WHERE state IN ('prepared','submitted')) AS blocked",[c.jobId]);
  const {rows:[aa]}=await client.query("SELECT to_regclass('nevo_robinhood.agent_aa_attempts') IS NOT NULL AS present");
@@ -191,6 +201,7 @@ export async function prepareLockedPrivyProductionConsent({pool,provider,env=pro
  c={chainId:4663,owner:binding.owner,vault:binding.vault,router:binding.router,routerCodeHash:binding.routerCodeHash,gasWallet:binding.gasWallet,verifier:candidate.verifier,payer:m.payer,worker:m.worker,jobId:candidate.jobId,rewardWei:m.reward,maxGasWei:env.STANDARD_PRIVY_CONSENT_MAX_GAS_WEI,expiresAt:deadline};
  }
  const head=candidate.head,at={blockTag:head.number};
+ if(priorConsent&&(head.timestamp<Number(priorConsent.expires_at)||head.number<=Number(priorConsent.reviewed_block)||(await provider.getBlock(Number(priorConsent.reviewed_block)))?.hash!==priorConsent.reviewed_block_hash))throw Error("Consent renewal block changed");
  if(!prepare)verifyPrivyProductionConsent({binding,consent:c,epoch,evidenceDigest,signature,now:head.timestamp});
  const [pr,wr]=await Promise.all([probePrivyPolicy({provider,env:{...env,STANDARD_PRIVY_POLICY_PROBE_ENABLED:"true"}}),probePrivyWallet({provider,env:{...env,STANDARD_PRIVY_WALLET_PROBE_ENABLED:"true"}})]);
  if(pr.rulesMatch!==true||pr.ownerMatches!==true||pr.policyDigest!==binding.policyDigest||wr.identityMatches!==true||wr.ownerMatches!==true||wr.policyMatches!==true||wr.signerMatches!==true||wr.unexported!==true||wr.active!==true||wr.notImported!==true||wr.externalIdPresent!==false||wr.walletDigest!==binding.walletDigest)throw Error("Provider snapshot changed");
