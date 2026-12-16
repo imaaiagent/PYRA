@@ -2,6 +2,7 @@ import {Transaction,Interface,keccak256,getAddress} from "ethers";
 import {routerTypedData} from "./router-settlement.mjs";
 import {verifyProtocolFeeConsent} from "./protocol-fee-consent.mjs";
 import {inspectProtocolFeeReceipt} from "./protocol-fee-receipt.mjs";
+import {auditStandardMainnetFeeReceipt} from "./standard-mainnet-fee.mjs";
 import {feeRouteIdentity as d} from "./protocol-fee-release.mjs";
 const abi=new Interface(["function settleWithFee((bytes32 jobId,uint256 payer,uint256 worker,uint256 reward,bytes32 evidenceDigest,uint256 epoch,uint256 deadline),bytes) payable"]);
 const base={paymentAuthorized:false,broadcast:false,retryAllowed:false,accountingUpdated:false,collectionEnabled:false};
@@ -28,7 +29,22 @@ export async function reviewJournaledFeeReceipt({provider,binding,reservation:r,
  const [voucher,signature]=abi.decodeFunctionData("settleWithFee",tx.data);
  const typed=routerTypedData({routerAddress:d.router,job,epoch:String(r.epoch),deadline});
  if(typed.digest!==r.voucher_digest||voucher.deadline!==BigInt(deadline)||tx.data!==abi.encodeFunctionData("settleWithFee",[typed.message,signature]))throw deny();
+ const receipt=await provider.getTransactionReceipt(h.tx_hash);
+ if(!receipt)return {...base,status:"receipt_unresolved",jobId:job.id};
+ if(receipt.hash!==h.tx_hash||tx.blockNumber!==receipt.blockNumber||tx.blockHash!==receipt.blockHash||addr(receipt.from)!==addr(a.gas_wallet)||addr(receipt.to)!==addr(d.routeAddress)||!Number.isSafeInteger(receipt.blockNumber)||receipt.blockNumber<d.deploymentBlock||!/^0x[0-9a-f]{64}$/.test(receipt.blockHash||""))throw deny();
+ const block=await provider.getBlock(receipt.blockNumber),head=await provider.getBlock("latest");
+ if(block?.hash!==receipt.blockHash||!Number.isSafeInteger(block.timestamp)||block.timestamp<preparedAt||!head?.hash||!Number.isSafeInteger(head.number)||head.number<receipt.blockNumber)throw deny();
+ if(head.number-receipt.blockNumber+1<12)return {...base,status:"receipt_unconfirmed",jobId:job.id};
+ if(keccak256(await provider.getCode(d.routeAddress,receipt.blockNumber))!==d.routeCodeHash||keccak256(await provider.getCode(d.router,receipt.blockNumber))!==d.routerCodeHash)throw deny();
+ const fee=await auditStandardMainnetFeeReceipt({provider,txHash:h.tx_hash});
+ if(fee.block!==receipt.blockNumber||fee.signedFeeCapWei!==String(a.maximum_network_fee_wei)||BigInt(fee.actualFeeWei)>BigInt(r.max_gas_wei)||BigInt(fee.actualFeeWei)>BigInt(a.maximum_network_fee_wei))throw deny();
+ if(receipt.status===0){
+  if(!Array.isArray(receipt.logs)||receipt.logs.length!==0||(await provider.getBlock(receipt.blockNumber))?.hash!==block.hash||(await provider.getBlock(head.number))?.hash!==head.hash)throw deny();
+  return {...base,status:"fee_receipt_reverted",jobId:job.id,txHash:h.tx_hash,proofDigest:proof.proofDigest,blockNumber:receipt.blockNumber,blockHash:block.hash,actualNetworkFeeWei:fee.actualFeeWei,receiptVerified:true};
+ }
+ if(receipt.status!==1||block.timestamp>deadline)throw deny();
  const observed=await inspectProtocolFeeReceipt({provider,routeAddress:d.routeAddress,routeCodeHash:d.routeCodeHash,routerAddress:d.router,routerCodeHash:d.routerCodeHash,vaultAddress:d.vault,verifierAddress:r.consent.verifier,feePayerAddress:a.gas_wallet,job,epoch:String(r.epoch),deadline,signature,txHash:h.tx_hash});
- return {...observed,...base,jobId:job.id,proofDigest:proof.proofDigest};
+ if(observed.status!=="protocol_fee_receipt_observed"||observed.blockNumber!==receipt.blockNumber||observed.blockHash!==block.hash||(await provider.getBlock(head.number))?.hash!==head.hash)throw deny();
+ return {...observed,...base,jobId:job.id,proofDigest:proof.proofDigest,actualNetworkFeeWei:fee.actualFeeWei};
  }catch{return {...base,status:"fee_journal_recovery_blocked"};}
 }
