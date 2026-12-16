@@ -88,6 +88,9 @@ test("full paused consent challenge, owner signature and durable journal using P
  const v2Args={...migrationArgs,env:{...migrationEnv,STANDARD_PRIVY_EXECUTION_SCHEMA_ACK:"privy-execution-journal-v2"}};
  await assert.rejects(installPrivyExecutionSchema({...v2Args,env:{...v2Args.env,STANDARD_PRIVY_CONSENT_RENEWAL_ENABLED:"true"}}));
  const upgraded=await installPrivyExecutionSchema(v2Args);
+ const handoffSchemaArgs={...v2Args,env:{...v2Args.env,STANDARD_PRIVY_HANDOFF_SCHEMA_ENABLED:"true",STANDARD_PRIVY_HANDOFF_SCHEMA_ACK:"encrypted-voucher-schema-v1"}};
+ assert.equal((await installPrivyExecutionSchema(handoffSchemaArgs)).handoffSchemaInstalled,true);
+ assert.equal((await installPrivyExecutionSchema(handoffSchemaArgs)).ledgerPreserved,true);
  assert.equal(upgraded.status,"execution_schema_v2_applied");assert.equal(upgraded.consentsPreserved,true);assert.equal(upgraded.ledgerPreserved,true);assert.deepEqual(upgraded.counts,{attempts:0,hashes:0,receipts:0});
  assert.equal((await installPrivyExecutionSchema(v2Args)).status,"execution_schema_v2_already_applied");
  const {rows:[preservedProof]}=await pool.query("SELECT * FROM nevo_robinhood.privy_production_consents WHERE job_id=$1",[jobId]);assert.deepEqual(preservedProof,row);
@@ -217,8 +220,24 @@ test("full paused consent challenge, owner signature and durable journal using P
  await assert.rejects(reviewLockedPrivyMainnetEnvelope({...quoteArgs,env:{...quoteArgs.env,STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED:"true"}}),/disabled/);
  await assert.rejects(reviewLockedPrivyMainnetEnvelope({...quoteArgs,provider:{...feeProvider,getFeeData:async()=>({maxFeePerGas:10n,maxPriorityFeePerGas:1n})}}));
  drift=true;await assert.rejects(reviewLockedPrivyMainnetEnvelope(quoteArgs));drift=false;
- const stageArgs={...quoteArgs,env:{...quoteArgs.env,STANDARD_PRIVY_ATTEMPT_STAGE_ENABLED:"true",STANDARD_PRIVY_ATTEMPT_STAGE_ACK:"journal-only-v1"}};
- const stages=await Promise.allSettled([stageLockedPrivyMainnetAttempt(stageArgs),stageLockedPrivyMainnetAttempt(stageArgs)]);
+ const {publicKey,privateKey}=generateKeyPairSync("rsa",{modulusLength:3072,publicExponent:65537});
+ const pub=publicKey.export({format:"pem",type:"spki"}),priv=privateKey.export({format:"pem",type:"pkcs8"});
+ const keyDigest="0x"+createHash("sha256").update(publicKey.export({format:"der",type:"spki"})).digest("hex");
+ const handoffEnv={...quoteArgs.env,STANDARD_PRIVY_HANDOFF_ENABLED:"true",STANDARD_PRIVY_HANDOFF_ACK:"encrypted-voucher-only-v1",STANDARD_PRIVY_HANDOFF_KEY_DIGEST:keyDigest};
+ const handoffArgs={pool,provider:feeProvider,publicKey:pub,verifierSignature:voucherSignature,env:{...handoffEnv,STANDARD_PRIVY_HANDOFF_ROLE:"verifier"}};
+ assert.equal((await storePrivyHandoff({...handoffArgs,verifierSignature:await owner.signTypedData(newTyped.domain,newTyped.types,newTyped.message)})).status,"handoff_blocked");
+ assert.equal((await storePrivyHandoff({...handoffArgs,env:{...handoffArgs.env,STANDARD_PRIVY_RUNTIME_AUTH_KEY:"not allowed"}})).status,"disabled");
+ const handoffs=await Promise.all([storePrivyHandoff(handoffArgs),storePrivyHandoff(handoffArgs)]);
+ assert.deepEqual(handoffs.map(r=>r.status).sort(),["encrypted_handoff_recorded","handoff_blocked"]);
+ const {rows:[sealed]}=await pool.query("SELECT ciphertext FROM nevo_robinhood.privy_voucher_handoffs WHERE job_id=$1",[renewalJob]);
+ assert.equal(sealed.ciphertext.length,384);assert.equal(sealed.ciphertext.includes(Buffer.from(voucherSignature.slice(2),"hex")),false);
+ await assert.rejects(pool.query("DELETE FROM nevo_robinhood.privy_voucher_handoffs WHERE job_id=$1",[renewalJob]),/immutable/);
+ const paymentHandoff={pool,provider:feeProvider,privateKey:priv,env:{...handoffEnv,STANDARD_PRIVY_HANDOFF_ROLE:"payment"}};
+ await assert.rejects(readPrivyHandoff({...paymentHandoff,env:{...paymentHandoff.env,ROUTER_VERIFIER_PRIVATE_KEY:"not allowed"}}));
+ await assert.rejects(readPrivyHandoff({...paymentHandoff,privateKey:generateKeyPairSync("rsa",{modulusLength:2048}).privateKey.export({format:"pem",type:"pkcs8"})}));
+ assert.equal((await readPrivyHandoff(paymentHandoff)).verifierSignature,voucherSignature);
+ const stageArgs={...paymentHandoff,env:{...paymentHandoff.env,STANDARD_PRIVY_ATTEMPT_STAGE_ENABLED:"true",STANDARD_PRIVY_ATTEMPT_STAGE_ACK:"journal-only-v1"}};
+ const stages=await Promise.allSettled([stageFromPrivyHandoff(stageArgs),stageFromPrivyHandoff(stageArgs)]);
  assert.equal(stages.filter(r=>r.status==="fulfilled").length,1);
  const staged=stages.find(r=>r.status==="fulfilled").value;
  assert.equal(staged.status,"mainnet_attempt_staged_unsigned");assert.equal(staged.envelopeDigest,quote.envelopeDigest);
@@ -299,3 +318,6 @@ import {recordPinnedPrivyHash} from "./standard-privy-hash-reconciliation.mjs";
 import {runPrivySigningPipelineFixture} from "./standard-privy-signing-pipeline.mjs";
 
 import {reconcilePrivyAccounting} from "./standard-privy-accounting.mjs";
+
+import {generateKeyPairSync} from "node:crypto";
+import {storePrivyHandoff,readPrivyHandoff,stageFromPrivyHandoff} from "./standard-privy-handoff.mjs";
