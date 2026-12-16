@@ -1,3 +1,4 @@
+import {selectBudgetedFee} from "./standard-mainnet-fee.mjs";
 import {getAddress,Transaction,Interface,verifyTypedData,id,toQuantity,keccak256} from "ethers";
 import {ROUTER_ABI,routerTypedData} from "./router-settlement.mjs";
 import {reviewPrivyProductionCandidate,verifyPrivyProductionConsent,privyProductionConsentMessage} from "./standard-settlement-identity.mjs";
@@ -99,15 +100,17 @@ export async function quoteReviewedPrivySettlement({provider,binding,journal,can
  typeof price.maxPriorityFeePerGas!=="bigint"||price.maxPriorityFeePerGas<0n||price.maxPriorityFeePerGas>price.maxFeePerGas||
  balance!==BigInt(observation.gasWalletBalanceWei)||!Number.isSafeInteger(nonce)||nonce<0||nonce!==pending||
  (await provider.getBlock(head.number))?.hash!==head.hash)throw deny();
- const units=estimated>total?estimated:total,gasLimit=(units*120n+99n)/100n,cap=gasLimit*price.maxFeePerGas;
+ const units=estimated>total?estimated:total,gasLimit=(units*120n+99n)/100n;
+ const selected=env.STANDARD_PRIVY_ADAPTIVE_FEE_CAP_ENABLED==="true"?selectBudgetedFee({gasLimit,baseFee:typeof current.baseFeePerGas==="bigint"&&current.baseFeePerGas>baseFee?current.baseFeePerGas:baseFee,maxFeePerGas:price.maxFeePerGas,maxPriorityFeePerGas:price.maxPriorityFeePerGas,ownerCap:BigInt(c.maxGasWei)}):null;
+ const chosenFee=selected?.selectedMaxFeePerGas??price.maxFeePerGas,cap=gasLimit*chosenFee;
  const latest=await provider.getBlock("latest");
  if(!latest?.hash||latest.number<head.number||latest.timestamp<head.timestamp||latest.timestamp-head.timestamp>15||latest.timestamp>=Number(t.message.deadline)||
  (await provider.getBlock(head.number))?.hash!==head.hash||await provider.getTransactionCount(from,"pending")!==nonce)throw deny();
  return {status:"exact_settlement_fee_quoted",jobId:c.jobId,proofDigest:reviewed.proofDigest,block:head.number,blockHash:head.hash,
  estimateGasUnits:String(estimated),componentGasUnits:String(total),parentGasUnits:String(parent),executionGasUnits:String(total-parent),
  baseFeeWei:String(baseFee),parentBaseFeeEstimateWei:String(parentBaseFee),estimatedFeeWei:String(units*baseFee),
- suggestedGasLimit:String(gasLimit),suggestedMaxFeePerGasWei:String(price.maxFeePerGas),suggestedMaxPriorityFeePerGasWei:String(price.maxPriorityFeePerGas),nonce,suggestedFeeEnvelopeWei:String(cap),
- withinOwnerCap:cap<=BigInt(c.maxGasWei),walletCoversSuggestedEnvelope:balance>=cap,
+ suggestedGasLimit:String(gasLimit),suggestedMaxFeePerGasWei:String(chosenFee),suggestedMaxPriorityFeePerGasWei:String(price.maxPriorityFeePerGas),nonce,suggestedFeeEnvelopeWei:String(cap),
+ withinOwnerCap:cap<=BigInt(c.maxGasWei)&&(!selected||selected.covered),walletCoversSuggestedEnvelope:balance>=cap,
  paymentAuthorized:false,broadcast:false,executionReady:false,mainnetFeeBoundVerified:false};
 }
 
