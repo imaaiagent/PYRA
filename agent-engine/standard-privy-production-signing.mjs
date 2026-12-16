@@ -1,4 +1,4 @@
-import {getAddress,Transaction,Interface,verifyTypedData,id,toQuantity} from "ethers";
+import {getAddress,Transaction,Interface,verifyTypedData,id,toQuantity,keccak256} from "ethers";
 import {ROUTER_ABI} from "./router-settlement.mjs";
 import {reviewPrivyProductionCandidate,verifyPrivyProductionConsent,privyProductionConsentMessage} from "./standard-settlement-identity.mjs";
 import {assessStandardAgentGas} from "./standard-agent-settlement.mjs";
@@ -66,4 +66,44 @@ export async function rehearsePrivyProductionRequest({signing,fixtureSigner}){
  const raw=await fixtureSigner.signTransaction({type:p.type,chainId:p.chain_id,to:p.to,data:p.data,value:BigInt(p.value),nonce:Number(BigInt(p.nonce)),gasLimit:BigInt(p.gas_limit),maxFeePerGas:BigInt(p.max_fee_per_gas),maxPriorityFeePerGas:BigInt(p.max_priority_fee_per_gas),accessList:[]});
  const checked=reviewPrivySignedFixture(args,raw);
  return {...checked,status:"isolated_privy_request_roundtrip_verified",requestMethod:request.method,maximumGasWei:reviewed.maximumGasWei};
+}
+
+// Read-only quote for a previously reviewed exact voucher. Never obtains a
+// verifier signature, wallet signature, reservation or execution permission.
+// Both RPC estimates include Nitro parent gas at the observed block. Neither
+// is a future fee guarantee; a suggested envelope is not a release bound.
+const feeNode="0x00000000000000000000000000000000000000c8";
+const feeAbi=new Interface(["function gasEstimateComponents(address to,bool contractCreation,bytes data) returns(uint64 gasEstimate,uint64 gasEstimateForL1,uint256 baseFee,uint256 l1BaseFeeEstimate)"]);
+const feeQuantity=x=>{if(typeof x!=="string"||!/^0x(?:0|[1-9a-f][0-9a-f]*)$/.test(x)||x.length>66)throw deny();return BigInt(x);};
+export async function quoteReviewedPrivySettlement({provider,binding,journal,candidate,observation,verifierSignature,env={}}){
+ if(env.STANDARD_PRIVY_EXACT_FEE_QUOTE_ENABLED!=="true"||env.SETTLEMENT_PAUSED!=="true"||
+ env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||
+ ["PAYMENT_EXECUTION_ENABLED","SETTLEMENT_EXECUTION_ENABLED","STANDARD_AGENT_EXECUTION_ENABLED","ROUTER_RUNTIME_ENABLED","ROUTER_BROADCAST_PILOT_ENABLED","ROUTER_ISSUER_WORKER_ENABLED","ROUTER_RELAYER_WORKER_ENABLED","STANDARD_PRIVY_AUTH_TRANSPORT_ENABLED","STANDARD_PRIVY_SIGN_ONLY_PILOT_ENABLED","NATIVE_SETTLEMENT_EXECUTION_ENABLED","NATIVE_AUTONOMOUS_EXECUTION_ENABLED","ROBINHOOD_SETTLEMENT_RELEASE","LOCAL_SETTLEMENT_PILOT_ENABLED","SETTLEMENT_AUTO_APPROVAL_ENABLED","STANDARD_KMS_SIGNING_PILOT_ENABLED","STANDARD_PRIVY_ENFORCEMENT_PROBE_ENABLED"].some(k=>env[k]==="true"))throw deny();
+ const reviewed=reviewRecordedPrivyConsent({binding,journal,candidate,observation}),c=journal.consent,t=candidate.typed;
+ if(!/^0x[0-9a-f]{130}$/i.test(verifierSignature||"")||addr(verifyTypedData(t.domain,t.types,t.message,verifierSignature))!==addr(c.verifier))throw deny();
+ if((await provider.getNetwork()).chainId!==4663n)throw deny();
+ const head=await provider.getBlock("latest");
+ if(head?.number!==observation.block||head.hash!==observation.blockHash||head.timestamp!==observation.now||head.timestamp>=c.expiresAt||
+ keccak256(await provider.getCode(c.router,head.number))!==c.routerCodeHash||await provider.getCode(c.gasWallet,head.number)!=="0x")throw deny();
+ const tag=toQuantity(head.number),data=abi.encodeFunctionData("settle",[t.message,verifierSignature]),from=addr(c.gasWallet);
+ const tx={from,to:addr(c.router),value:"0x0",data};
+ const [estimate,components,price,balance,nonce,pending]=await Promise.all([
+ provider.send("eth_estimateGas",[tx,tag]),
+ provider.send("eth_call",[{from,to:feeNode,data:feeAbi.encodeFunctionData("gasEstimateComponents",[tx.to,false,data])},tag]),
+ provider.getFeeData(),provider.getBalance(from,head.number),provider.getTransactionCount(from,"latest"),provider.getTransactionCount(from,"pending")]);
+ const estimated=feeQuantity(estimate),[total,parent,baseFee,parentBaseFee]=feeAbi.decodeFunctionResult("gasEstimateComponents",components);
+ if(estimated<=0n||total<=0n||parent>total||baseFee<=0n||typeof price.maxFeePerGas!=="bigint"||price.maxFeePerGas<baseFee||
+ typeof price.maxPriorityFeePerGas!=="bigint"||price.maxPriorityFeePerGas<0n||price.maxPriorityFeePerGas>price.maxFeePerGas||
+ balance!==BigInt(observation.gasWalletBalanceWei)||!Number.isSafeInteger(nonce)||nonce<0||nonce!==pending||
+ (await provider.getBlock(head.number))?.hash!==head.hash)throw deny();
+ const units=estimated>total?estimated:total,gasLimit=(units*120n+99n)/100n,cap=gasLimit*price.maxFeePerGas;
+ const latest=await provider.getBlock("latest");
+ if(!latest?.hash||latest.number<head.number||latest.timestamp<head.timestamp||latest.timestamp-head.timestamp>15||latest.timestamp>=Number(t.message.deadline)||
+ (await provider.getBlock(head.number))?.hash!==head.hash||await provider.getTransactionCount(from,"pending")!==nonce)throw deny();
+ return {status:"exact_settlement_fee_quoted",jobId:c.jobId,proofDigest:reviewed.proofDigest,block:head.number,blockHash:head.hash,
+ estimateGasUnits:String(estimated),componentGasUnits:String(total),parentGasUnits:String(parent),executionGasUnits:String(total-parent),
+ baseFeeWei:String(baseFee),parentBaseFeeEstimateWei:String(parentBaseFee),estimatedFeeWei:String(units*baseFee),
+ suggestedGasLimit:String(gasLimit),suggestedMaxFeePerGasWei:String(price.maxFeePerGas),suggestedFeeEnvelopeWei:String(cap),
+ withinOwnerCap:cap<=BigInt(c.maxGasWei),walletCoversSuggestedEnvelope:balance>=cap,
+ paymentAuthorized:false,broadcast:false,executionReady:false,mainnetFeeBoundVerified:false};
 }
