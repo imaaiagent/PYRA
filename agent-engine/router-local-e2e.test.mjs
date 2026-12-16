@@ -14,6 +14,7 @@ import {standardGasProvisionMessage,requestStandardGasWallet,provisionStandardGa
 import {standardAgentConsentMessage} from "./standard-agent-signing.mjs";
 import {stageStandardAgentLocal} from "./standard-agent-stage.mjs";
 import {saveStandardJobConsent} from "./standard-job-consent.mjs";
+import {driveStandardAgentLocal} from "./standard-agent-driver.mjs";
 function der(sig){const int=v=>{let b=Buffer.from(toBeHex(BigInt(v)).slice(2),"hex");if(b[0]&128)b=Buffer.concat([Buffer.from([0]),b]);return Buffer.concat([Buffer.from([2,b.length]),b]);};const b=Buffer.concat([int(sig.r),int(sig.s)]);return Buffer.concat([Buffer.from([48,b.length]),b]);}
 const artifact=async name=>JSON.parse(await readFile(new URL("../contracts/out/"+name+".sol/"+name+".json",import.meta.url),"utf8"));
 test("real local EVM and PostgreSQL: two agents share a relayer, exact verified vouchers settle and account independently",{timeout:90000},async()=>{
@@ -156,12 +157,19 @@ test("real local EVM and PostgreSQL: two agents share a relayer, exact verified 
  assert.equal(proof.status,"staged_local");assert.equal(proof.broadcast,false);assert.equal(signCalls,1);
  await assert.rejects(stageStandardAgentLocal(staging),/reconciliation/);assert.equal(signCalls,1);
  const {rows:[journal]}=await pool.query("SELECT raw_tx,tx_hash FROM nevo_robinhood.router_relay_attempts WHERE job_id=$1",[standard.jobId]);
- const sent=await provider.broadcastTransaction(journal.raw_tx);assert.equal(sent.hash,journal.tx_hash);
- const receipt=await sent.wait();assert.equal(receipt.status,1);
- assert.equal((await reconcileRouterIntent({pool,provider,jobId:standard.jobId,txHash:proof.txHash})).status,"pending");
+ const driver={pool,provider,jobId:standard.jobId,env:localEnv,mode:"isolated-test"};
+ let sends=0;
+ await assert.rejects(driveStandardAgentLocal({...driver,mode:"disabled"}),/disabled/);
+ const lost=await driveStandardAgentLocal({...driver,send:async raw=>{sends++;assert.equal(raw,journal.raw_tx);const sent=await provider.broadcastTransaction(raw);assert.equal(sent.hash,journal.tx_hash);await sent.wait();throw Error("simulated lost RPC response");}});
+ assert.equal(lost.status,"broadcast_uncertain");
+ const receipt=await provider.getTransactionReceipt(proof.txHash);assert.equal(receipt.status,1);
+ const noSend=async()=>{sends++;throw Error("unexpected send");};
+ assert.equal((await driveStandardAgentLocal({...driver,send:noSend})).status,"pending");
  await provider.send("anvil_mine",["0xc"]);
- assert.equal((await recoverRouterByEvent({pool,provider,jobId:standard.jobId})).status,"confirmed");
- assert.equal((await reconcileRouterIntent({pool,provider,jobId:standard.jobId,txHash:proof.txHash})).status,"confirmed");
+ const confirmed=await driveStandardAgentLocal({...driver,send:noSend});assert.equal(confirmed.status,"confirmed");
+ assert.deepEqual(await driveStandardAgentLocal({...driver,send:noSend}),confirmed);assert.equal(sends,1);
+ assert.equal(confirmed.actualGasWei,String(receipt.gasUsed*receipt.gasPrice));
+ await assert.rejects(pool.query("UPDATE nevo_robinhood.standard_gas_receipts SET actual_gas_wei=0 WHERE job_id=$1",[standard.jobId]),/immutable/);
  await assert.rejects(router.connect(gas4).settle.staticCall(standard.typed.message,standard.signature));
  const paidGas=gasBefore-(await provider.getBalance(gas4Address,receipt.blockNumber));
  assert.equal(paidGas,receipt.gasUsed*receipt.gasPrice);assert.ok(paidGas>0n&&paidGas<=proof.maximumGasWei);

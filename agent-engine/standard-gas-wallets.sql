@@ -60,3 +60,27 @@ BEGIN
 END $guard$;
 DROP TRIGGER IF EXISTS guard_standard_router_consent ON nevo_robinhood.router_intents;
 CREATE TRIGGER guard_standard_router_consent BEFORE INSERT ON nevo_robinhood.router_intents FOR EACH ROW EXECUTE FUNCTION nevo_robinhood.guard_standard_router_consent();
+
+-- Local settlement receipt accounting; independent of the legacy fixed bounty.
+CREATE TABLE IF NOT EXISTS nevo_robinhood.standard_gas_receipts (
+ job_id uuid PRIMARY KEY REFERENCES nevo_robinhood.standard_job_consents(job_id),
+ tx_hash text NOT NULL UNIQUE CHECK(tx_hash ~ '^0x[0-9a-f]{64}$'),
+ gas_wallet text NOT NULL CHECK(gas_wallet ~ '^0x[0-9a-f]{40}$'),
+ block_number bigint NOT NULL CHECK(block_number>0),
+ block_hash text NOT NULL CHECK(block_hash ~ '^0x[0-9a-f]{64}$'),
+ outcome text NOT NULL CHECK(outcome IN ('confirmed','failed')),
+ gas_used numeric(78,0) NOT NULL CHECK(gas_used>0),
+ gas_price_wei numeric(78,0) NOT NULL CHECK(gas_price_wei>0),
+ actual_gas_wei numeric(78,0) NOT NULL CHECK(actual_gas_wei=gas_used*gas_price_wei),
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE OR REPLACE FUNCTION nevo_robinhood.guard_standard_gas_receipt() RETURNS trigger LANGUAGE plpgsql AS $guard$
+BEGIN
+ IF TG_OP<>'INSERT' THEN RAISE EXCEPTION 'standard gas receipt immutable'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM nevo_robinhood.router_relay_attempts a JOIN nevo_robinhood.router_intents r USING(job_id) JOIN nevo_robinhood.standard_job_consents c USING(job_id)
+ WHERE a.job_id=NEW.job_id AND a.tx_hash=NEW.tx_hash AND a.relayer=NEW.gas_wallet AND lower(c.consent->>'gasWallet')=NEW.gas_wallet AND NEW.actual_gas_wei<=(c.consent->>'maxGasWei')::numeric
+ AND ((NEW.outcome='confirmed' AND r.status='confirmed' AND r.tx_hash=NEW.tx_hash AND r.confirmed_block=NEW.block_number AND r.gas_bounty_wei=0) OR (NEW.outcome='failed' AND r.status='reserved'))) THEN RAISE EXCEPTION 'standard gas receipt binding mismatch'; END IF;
+ RETURN NEW;
+END $guard$;
+DROP TRIGGER IF EXISTS guard_standard_gas_receipt ON nevo_robinhood.standard_gas_receipts;
+CREATE TRIGGER guard_standard_gas_receipt BEFORE INSERT OR UPDATE OR DELETE ON nevo_robinhood.standard_gas_receipts FOR EACH ROW EXECUTE FUNCTION nevo_robinhood.guard_standard_gas_receipt();
