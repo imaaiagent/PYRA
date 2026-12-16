@@ -1,3 +1,4 @@
+import {reworkUnpayableChainSnapshot} from "./chain-snapshot-rework.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import pg from "pg";
@@ -388,6 +389,28 @@ test("full paused consent challenge, owner signature and durable journal using P
  await assert.rejects(prepareLockedPrivyProductionConsent(renewArgs),/blocked by reservation/);
  const {rows:[renewalCounts]}=await pool.query("SELECT (SELECT count(*)::int FROM nevo_robinhood.privy_production_consents WHERE job_id=$1) AS proofs,(SELECT count(*)::int FROM nevo_robinhood.privy_execution_attempts WHERE job_id=$1) AS attempts,(SELECT count(*)::int FROM nevo_robinhood.confirmed_job_payments WHERE job_id=$1) AS payments",[renewalJob]);
  assert.deepEqual(renewalCounts,{proofs:2,attempts:1,payments:0});
+ // Re-perform an unpaid snapshot whose canonical block predates its job.
+ {
+ const reworkJob="81000000-0000-4000-8000-000000000009",reworkListing="81000000-0000-4000-8000-000000000010";
+ await pool.query("INSERT INTO nevo_robinhood.jobs(id,payer_agent,worker_agent,reward_wei,task,result,created_at) VALUES($1,$2,$3,1000,$4,$5,$6)",[reworkJob,agentId,worker,task,result,new Date(950000)]);
+ const oldEvidence={state:"evidence_verified",taskType:"chain_snapshot",resultDigest:digest,paymentAuthorized:false};
+ await pool.query("INSERT INTO nevo_robinhood.native_job_evidence(job_id,task_type,result_digest,evidence,checked_at) VALUES($1,'chain_snapshot',$2,$3,$4)",[reworkJob,digest,oldEvidence,new Date(960000)]);
+ await pool.query("INSERT INTO nevo_robinhood.open_listings(id,payer_agent,reward_wei,task_type,status,expires_at,matched_job) VALUES($1,$2,1000,'chain_snapshot','matched',now()+interval '1 hour',$3)",[reworkListing,agentId,reworkJob]);
+ await pool.query("INSERT INTO nevo_robinhood.market_bids(listing_id,worker_agent,ask_wei) VALUES($1,$2,1000)",[reworkListing,worker]);
+ const repairEnv={...env,STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ENABLED:"false",STANDARD_SNAPSHOT_REWORK_ENABLED:"true",STANDARD_SNAPSHOT_REWORK_ACK:"unpaid-snapshot-rework-v1",STANDARD_SNAPSHOT_REWORK_JOB_ID:reworkJob,STANDARD_SNAPSHOT_REWORK_PAYER:agentId,STANDARD_SNAPSHOT_REWORK_WORKER:worker,STANDARD_SNAPSHOT_REWORK_REWARD_WEI:"1000"};
+ const repairArgs={pool,provider,env:repairEnv};
+ assert.equal((await reworkUnpayableChainSnapshot({...repairArgs,env:{...repairEnv,STANDARD_PRIVY_COORDINATED_PILOT_ENABLED:"true"}})).status,"disabled");
+ assert.equal((await reworkUnpayableChainSnapshot({...repairArgs,env:{...repairEnv,STANDARD_SNAPSHOT_REWORK_REWARD_WEI:"1001"}})).status,"snapshot_rework_blocked");
+ const repaired=await reworkUnpayableChainSnapshot(repairArgs);
+ assert.equal(repaired.status,"snapshot_reworked",JSON.stringify(repaired));assert.equal(repaired.oldDigest,digest);assert.equal(repaired.paymentAuthorized,false);assert.equal(repaired.newSnapshotTimestamp,1000);
+ const {rows:[history]}=await pool.query("SELECT * FROM nevo_robinhood.snapshot_rework_history WHERE job_id=$1",[reworkJob]);assert.deepEqual(history.old_result,result);assert.deepEqual(history.old_evidence,oldEvidence);assert.equal(history.new_digest,repaired.newDigest);
+ const {rows:[fresh]}=await pool.query("SELECT j.result,e.result_digest,j.reward_wei::text,j.status FROM nevo_robinhood.jobs j JOIN nevo_robinhood.native_job_evidence e ON e.job_id=j.id WHERE j.id=$1",[reworkJob]);assert.equal(fresh.result_digest,repaired.newDigest);assert.equal(fresh.result.digest,repaired.newDigest);assert.equal(fresh.reward_wei,"1000");assert.equal(fresh.status,"pending");
+ assert.equal((await reworkUnpayableChainSnapshot(repairArgs)).status,"already_in_window");
+ await assert.rejects(pool.query("DELETE FROM nevo_robinhood.snapshot_rework_history WHERE job_id=$1",[reworkJob]),/immutable/);
+ const {rows:[none]}=await pool.query("SELECT (SELECT count(*)::int FROM nevo_robinhood.privy_production_consents WHERE job_id=$1) AS consents,(SELECT count(*)::int FROM nevo_robinhood.confirmed_job_payments WHERE job_id=$1) AS payments",[reworkJob]);assert.deepEqual(none,{consents:0,payments:0});
+ console.log("PASS exact unpaid snapshot rework preserves original evidence, same job and reward, no payment or consent");
+ }
+
 
 
  }finally{await pool.end();}
