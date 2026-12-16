@@ -179,7 +179,20 @@ test("full paused consent challenge, owner signature and durable journal using P
  const oldTyped=routerTypedData({routerAddress:b.router,job:{id:renewalJob,payer_agent:agentId,worker_agent:worker,reward_wei:"1000",result_digest:digest},epoch:firstDraft.epoch,deadline:firstDraft.deadline});
  await assert.rejects(pool.query(reserve,[renewalJob,generations[0].proof_digest,oldTyped.digest,1000,firstDraft.deadline]),/consent mismatch/);
  const newTyped=routerTypedData({routerAddress:b.router,job:{id:renewalJob,payer_agent:agentId,worker_agent:worker,reward_wei:"1000",result_digest:digest},epoch:secondDraft.epoch,deadline:secondDraft.deadline});
- await pool.query(reserve,[renewalJob,generations[1].proof_digest,newTyped.digest,renewHead.timestamp,secondDraft.deadline]);
+ const reservationArgs={...renewArgs,env:{...renewArgs.env,STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ENABLED:"false",STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED:"true",STANDARD_PRIVY_VOUCHER_RESERVATION_ACK:"reserve-only-v1",STANDARD_PRIVY_RESERVATION_PROOF_DIGEST:generations[1].proof_digest,STANDARD_PRIVY_RESERVATION_ESCROW_ACK_WEI:"0"}};
+ await assert.rejects(reserveLockedPrivyProductionVoucher({...reservationArgs,env:{...reservationArgs.env,STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED:"false"}}),/disabled/);
+ await assert.rejects(reserveLockedPrivyProductionVoucher({...reservationArgs,env:{...reservationArgs.env,STANDARD_PRIVY_RESERVATION_PROOF_DIGEST:generations[0].proof_digest}}),/proof unavailable/);
+ await assert.rejects(reserveLockedPrivyProductionVoucher({...reservationArgs,env:{...reservationArgs.env,STANDARD_PRIVY_RESERVATION_ESCROW_ACK_WEI:"1"}}),/funding, escrow or deadline/);
+ drift=true;await assert.rejects(reserveLockedPrivyProductionVoucher(reservationArgs));drift=false;
+ const {rows:[beforeReserve]}=await pool.query("SELECT count(*)::int AS count FROM nevo_robinhood.privy_voucher_reservations WHERE job_id=$1",[renewalJob]);assert.equal(beforeReserve.count,0);
+ const reservedOutcomes=await Promise.allSettled([reserveLockedPrivyProductionVoucher(reservationArgs),reserveLockedPrivyProductionVoucher(reservationArgs)]);
+ assert.equal(reservedOutcomes.filter(r=>r.status==="fulfilled").length,1);
+ const unsignedReservation=reservedOutcomes.find(r=>r.status==="fulfilled").value;
+ assert.equal(unsignedReservation.status,"production_voucher_reserved_unsigned");assert.equal(unsignedReservation.voucherDigest,newTyped.digest);assert.equal(unsignedReservation.proofDigest,generations[1].proof_digest);
+ for(const field of ["paymentAuthorized","broadcast","executionReady","mainnetFeeBoundVerified","retryAllowed"])assert.equal(unsignedReservation[field],false);
+ assert.equal(unsignedReservation.signature,undefined);assert.equal(unsignedReservation.typed,undefined);
+ await assert.rejects(reserveLockedPrivyProductionVoucher(reservationArgs),/do not retry/);
+ const {rows:[durableReservation]}=await pool.query("SELECT * FROM nevo_robinhood.privy_voucher_reservations WHERE job_id=$1",[renewalJob]);assert.equal(durableReservation.voucher_digest,newTyped.digest);assert.equal(durableReservation.proof_digest,generations[1].proof_digest);
  renewHead={number:140,timestamp:secondDraft.consent.expiresAt+1,hash:id("post reservation head")};
  await assert.rejects(prepareLockedPrivyProductionConsent(renewArgs),/blocked by reservation/);
  const {rows:[renewalCounts]}=await pool.query("SELECT (SELECT count(*)::int FROM nevo_robinhood.privy_production_consents WHERE job_id=$1) AS proofs,(SELECT count(*)::int FROM nevo_robinhood.privy_execution_attempts WHERE job_id=$1) AS attempts,(SELECT count(*)::int FROM nevo_robinhood.confirmed_job_payments WHERE job_id=$1) AS payments",[renewalJob]);
@@ -209,3 +222,5 @@ test("pilot job discovery is read-only and excludes wrong epoch, recipient and r
 import {reviewJournaledPrivyReceipt} from "./standard-privy-journal-recovery.mjs";
 
 import {installPrivyExecutionSchema} from "./standard-privy-execution-schema.mjs";
+
+import {reserveLockedPrivyProductionVoucher} from "./standard-settlement-identity.mjs";
