@@ -1,5 +1,5 @@
 import {getAddress,Transaction,Interface,verifyTypedData,id,toQuantity,keccak256} from "ethers";
-import {ROUTER_ABI} from "./router-settlement.mjs";
+import {ROUTER_ABI,routerTypedData} from "./router-settlement.mjs";
 import {reviewPrivyProductionCandidate,verifyPrivyProductionConsent,privyProductionConsentMessage} from "./standard-settlement-identity.mjs";
 import {assessStandardAgentGas} from "./standard-agent-settlement.mjs";
 const addr=x=>getAddress(x).toLowerCase(),abi=new Interface(ROUTER_ABI);
@@ -121,6 +121,18 @@ export async function reviewReservedPrivyMainnetEnvelope({provider,binding,journ
  Number(reservation.reserved_at)>observation?.now||Number(reservation.deadline)-observation?.now<30||
  String(observation?.legacyEscrowRetainedWei)!==env.STANDARD_PRIVY_RESERVATION_ESCROW_ACK_WEI||
  !Number.isSafeInteger(observation?.nonce)||observation.nonce!==observation.pendingNonce)throw deny();
+ if(raw!==undefined){
+ // Preserve the exact signed envelope across fee changes. The caller has
+ // already selected the reserved proof; no fresh quote may replace it.
+ if(!attempt||env.SETTLEMENT_PAUSED!=="true"||env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||
+ env.STANDARD_PRIVY_EXACT_FEE_QUOTE_ENABLED!=="true"||
+ ["PAYMENT_EXECUTION_ENABLED","SETTLEMENT_EXECUTION_ENABLED","STANDARD_AGENT_EXECUTION_ENABLED","ROUTER_RUNTIME_ENABLED","ROUTER_BROADCAST_PILOT_ENABLED","ROUTER_ISSUER_WORKER_ENABLED","ROUTER_RELAYER_WORKER_ENABLED","STANDARD_PRIVY_AUTH_TRANSPORT_ENABLED","STANDARD_PRIVY_SIGN_ONLY_PILOT_ENABLED","NATIVE_SETTLEMENT_EXECUTION_ENABLED","NATIVE_AUTONOMOUS_EXECUTION_ENABLED","ROBINHOOD_SETTLEMENT_RELEASE","LOCAL_SETTLEMENT_PILOT_ENABLED","SETTLEMENT_AUTO_APPROVAL_ENABLED","STANDARD_KMS_SIGNING_PILOT_ENABLED","STANDARD_PRIVY_ENFORCEMENT_PROBE_ENABLED"].some(k=>env[k]==="true"))throw deny();
+ reviewRecordedPrivyConsent({binding,journal,candidate,observation});
+ if(addr(verifyTypedData(t.domain,t.types,t.message,verifierSignature))!==addr(c.verifier))throw deny();
+ const checked=reviewPinnedPrivySignedEnvelope({binding,journal,reservation,attempt,raw});
+ if(checked.nonce!==observation.nonce||Number(attempt.prepared_at)>observation.now)throw deny();
+ return {...checked,status:"mainnet_signed_envelope_reviewed"};
+ }
  const quote=await quoteReviewedPrivySettlement({provider,binding,journal,candidate,observation,verifierSignature,env});
  if(!quote.withinOwnerCap||!quote.walletCoversSuggestedEnvelope||quote.nonce!==observation.nonce)throw deny();
  const tx=Transaction.from({type:2,chainId:4663,to:addr(c.router),value:0n,nonce:quote.nonce,
@@ -130,15 +142,38 @@ export async function reviewReservedPrivyMainnetEnvelope({provider,binding,journ
  if(attempt&&(attempt.job_id!==c.jobId||attempt.proof_digest!==journal.proof_digest||addr(attempt.gas_wallet)!==addr(c.gasWallet)||
  String(attempt.nonce)!==String(tx.nonce)||attempt.envelope_digest!==envelopeDigest||String(attempt.maximum_fee_wei)!==maximumGasWei||
  Number(attempt.prepared_at)<Number(reservation.reserved_at)||Number(attempt.prepared_at)>observation.now||Number(attempt.prepared_at)>=Number(reservation.deadline)))throw deny();
- let txHash,signatureVerified=false;
- if(raw!==undefined){
- if(!attempt||typeof raw!=="string"||!/^0x02[0-9a-f]+$/.test(raw)||raw.length>4096)throw deny();
- const parsed=Transaction.from(raw);
- if(!parsed.isSigned()||parsed.type!==2||parsed.chainId!==4663n||parsed.unsignedSerialized!==tx.unsignedSerialized||
- addr(parsed.from)!==addr(c.gasWallet)||parsed.serialized!==raw||!parsed.hash)throw deny();
- txHash=parsed.hash;signatureVerified=true;
- }
- return {status:signatureVerified?"mainnet_signed_envelope_reviewed":"mainnet_unsigned_envelope_reviewed",jobId:c.jobId,
- proofDigest:journal.proof_digest,voucherDigest:t.digest,envelopeDigest,nonce:tx.nonce,maximumGasWei,signatureVerified,...(txHash?{txHash}:{}),
- paymentAuthorized:false,broadcast:false,executionReady:false,mainnetFeeBoundVerified:false};
+ return {status:"mainnet_unsigned_envelope_reviewed",jobId:c.jobId,proofDigest:journal.proof_digest,voucherDigest:t.digest,envelopeDigest,nonce:tx.nonce,maximumGasWei,signatureVerified:false,paymentAuthorized:false,broadcast:false,executionReady:false,mainnetFeeBoundVerified:false};
+}
+
+// Verify a response against the original immutable attempt, not a new
+// price quote. This is offline reconciliation only: a valid signature
+// is NOT permission to submit, and an expired voucher stays unusable.
+export function reviewPinnedPrivySignedEnvelope({binding,journal,reservation,attempt,raw}){
+ const c=journal?.consent;
+ if(!c||!reservation||!attempt||typeof raw!=="string"||!/^0x02[0-9a-f]+$/.test(raw)||raw.length>4096||
+ journal.job_id!==c.jobId||reservation.job_id!==c.jobId||attempt.job_id!==c.jobId||
+ reservation.proof_digest!==journal.proof_digest||attempt.proof_digest!==journal.proof_digest||
+ String(journal.payer_agent)!==c.payer||journal.policy_digest!==binding?.policyDigest||journal.wallet_digest!==binding?.walletDigest||
+ String(journal.expires_at)!==String(c.expiresAt)||String(reservation.maximum_fee_wei)!==c.maxGasWei||
+ !Number.isSafeInteger(Number(journal.reviewed_at))||!Number.isSafeInteger(Number(reservation.reserved_at))||
+ !Number.isSafeInteger(Number(attempt.prepared_at))||!Number.isSafeInteger(Number(reservation.deadline))||
+ Number(reservation.reserved_at)<Number(journal.reviewed_at)||Number(attempt.prepared_at)<Number(reservation.reserved_at)||
+ Number(attempt.prepared_at)>=Number(reservation.deadline)||Number(reservation.deadline)>c.expiresAt||
+ Number(reservation.deadline)-Number(reservation.reserved_at)>300)throw deny();
+ const proof=verifyPrivyProductionConsent({binding,consent:c,epoch:String(journal.epoch),evidenceDigest:journal.evidence_digest,signature:journal.signature,now:Number(journal.reviewed_at)});
+ if(proof.digest!==journal.proof_digest)throw deny();
+ const tx=Transaction.from(raw);
+ if(!tx.isSigned()||tx.type!==2||tx.chainId!==4663n||tx.serialized!==raw||!tx.hash||tx.value!==0n||
+ addr(tx.from)!==addr(c.gasWallet)||addr(attempt.gas_wallet)!==addr(c.gasWallet)||addr(tx.to)!==addr(c.router)||
+ tx.accessList?.length!==0||String(tx.nonce)!==String(attempt.nonce)||tx.unsignedHash!==attempt.envelope_digest||
+ tx.gasLimit<=0n||tx.maxFeePerGas<=0n||tx.maxPriorityFeePerGas<0n||tx.maxPriorityFeePerGas>tx.maxFeePerGas||
+ String(tx.gasLimit*tx.maxFeePerGas)!==String(attempt.maximum_fee_wei)||tx.gasLimit*tx.maxFeePerGas>BigInt(c.maxGasWei))throw deny();
+ const [voucher,signature]=abi.decodeFunctionData("settle",tx.data);
+ const expected=routerTypedData({routerAddress:c.router,job:{id:c.jobId,payer_agent:c.payer,worker_agent:c.worker,reward_wei:c.rewardWei,result_digest:journal.evidence_digest.slice(2)},epoch:String(journal.epoch),deadline:Number(reservation.deadline)});
+ if(String(voucher.deadline)!==String(reservation.deadline)||expected.digest!==reservation.voucher_digest||
+ addr(verifyTypedData(expected.domain,expected.types,expected.message,signature))!==addr(c.verifier)||
+ tx.data!==abi.encodeFunctionData("settle",[expected.message,signature]))throw deny();
+ return {status:"pinned_signature_verified",jobId:c.jobId,proofDigest:proof.digest,voucherDigest:expected.digest,
+ envelopeDigest:tx.unsignedHash,txHash:tx.hash,nonce:tx.nonce,maximumGasWei:String(attempt.maximum_fee_wei),signatureVerified:true,
+ paymentAuthorized:false,broadcast:false,executionReady:false,retryAllowed:false,mainnetFeeBoundVerified:false};
 }
