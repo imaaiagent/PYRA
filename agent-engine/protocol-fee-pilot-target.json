@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "jobId": "03cdefa7-c96b-47c7-aa89-5ec5915d4a4a",
+  "payerAgent": "2",
+  "workerAgent": "1",
+  "rewardWei": "10000000000000",
+  "feeWei": "20000000000",
+  "evidenceDigest": "0x96ef4f86c474e295ef6fd019c551a84a99dc4b11d93999ce34eecb40e95537bc",
+  "feeWalletAddress": "0x080cD82E2296D04496b8EF45A7014Df81244819f",
+  "paymentAuthorized": false,
+  "broadcast": false
+}
