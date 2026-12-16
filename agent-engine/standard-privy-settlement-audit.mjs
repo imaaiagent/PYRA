@@ -18,6 +18,25 @@ export function remainingPolicyCaps({agent,policy,timestamp}){
  const daily=min(remaining(t.dailyLimit,policy.day===today?policy.spentToday:0n),remaining(agent.dailyLimit,agent.day===today?agent.spent:0n),total,agent.balance);
  return {maxPaymentWei:String(min(t.maxPayment,agent.maxPayment,daily)),dailyRemainingWei:String(daily),totalRemainingWei:String(total),vaultBalanceWei:String(agent.balance)};
 }
+// A revoked or expired policy is a normal maintenance state, not a failed
+// identity audit. Never grant capacity from an inactive policy.
+export function inspectPrivyRouterPolicy({agent,policy,gasPolicy,escrow,balance,nonce,pending,timestamp,owner,expectedVerifier}){
+ const policyOwner=addr(policy.owner),verifier=addr(policy.terms.verifier);
+ if(policyOwner!==addr(owner)&&policyOwner!==ZeroAddress)throw Error("policy owner mismatch");
+ const revoked=policyOwner===ZeroAddress,expired=BigInt(timestamp)>=policy.terms.expiresAt,verifierMatches=verifier===addr(expectedVerifier);
+ const blockers=[];
+ if(revoked)blockers.push("router_policy_revoked");
+ if(expired)blockers.push("router_policy_expired");
+ if(!verifierMatches)blockers.push("router_verifier_mismatch");
+ const inactive=revoked||expired||!verifierMatches;
+ const caps=inactive?{maxPaymentWei:"0",dailyRemainingWei:"0",totalRemainingWei:"0",vaultBalanceWei:String(agent.balance)}:remainingPolicyCaps({agent,policy,timestamp});
+ if(gasPolicy.bounty!==0n||addr(gasPolicy.relayer)!==ZeroAddress)blockers.push("legacy_gas_relayer_enabled");
+ if(escrow>0n)blockers.push("unused_escrow_owner_review");
+ if(balance===0n)blockers.push("gas_wallet_unfunded");
+ if(nonce!==pending)blockers.push("pending_nonce");
+ if(caps.maxPaymentWei==="0")blockers.push("no_remaining_reward_capacity");
+ return {policyRevoked:revoked,policyExpired:expired,verifierMatches,caps,blockers};
+}
 export async function auditPrivySettlement({pool,provider,env=process.env,contractFactory=(a,abi)=>new Contract(a,abi,provider),policyProbe=probePrivyPolicy,walletProbe=probePrivyWallet}={}){
  let stage="gate";
  try{
@@ -45,12 +64,11 @@ export async function auditPrivySettlement({pool,provider,env=process.env,contra
  const head=await provider.getBlock("latest");if(!head?.hash||!Number.isSafeInteger(head.timestamp))throw Error("missing block");
  const at={blockTag:head.number},v=contractFactory(vault,vaultAbi),r=contractFactory(router,[...ROUTER_ABI,...gasAbi]);
  const [a,p,g,escrow,linked]=await Promise.all([v.agents(agentId,at),r.policy(agentId,at),r.gasPolicies(agentId,at),r.gasBalances(agentId,at),r.vault(at)]);
- if(addr(a.owner)!==owner||addr(a.operator)!==router||addr(linked)!==vault||addr(p.owner)!==owner||addr(p.terms.verifier)!==addr(env.ROUTER_VERIFIER_ADDRESS)||keccak256(await provider.getCode(router,head.number))!==routerCodeHash||await provider.getCode(gasWallet,head.number)!=="0x")throw Error("chain binding");
+ if(addr(a.owner)!==owner||addr(a.operator)!==router||addr(linked)!==vault||keccak256(await provider.getCode(router,head.number))!==routerCodeHash||await provider.getCode(gasWallet,head.number)!=="0x")throw Error("chain binding");
  const balance=await provider.getBalance(gasWallet,head.number),nonce=await provider.getTransactionCount(gasWallet,"latest"),pending=await provider.getTransactionCount(gasWallet,"pending");
  if((await provider.getBlock(head.number))?.hash!==head.hash)throw Error("chain changed");
- const caps=remainingPolicyCaps({agent:a,policy:p,timestamp:head.timestamp}),expired=BigInt(head.timestamp)>=p.terms.expiresAt;
- const blockers=["privy_settlement_path_not_integrated","exact_job_authorization_required","mainnet_full_fee_bound_not_verified"];
- if(expired)blockers.push("router_policy_expired");if(g.bounty!==0n||addr(g.relayer)!==ZeroAddress)blockers.push("legacy_gas_relayer_enabled");if(escrow>0n)blockers.push("unused_escrow_owner_review");if(balance===0n)blockers.push("gas_wallet_unfunded");if(nonce!==pending)blockers.push("pending_nonce");if(caps.maxPaymentWei==="0")blockers.push("no_remaining_reward_capacity");
- return {...base,status:"reviewed_binding_observed",agentId,ownerReviewVerified:true,providerSnapshotsMatch:true,providerPolicyEnforcementVerified:false,block:head.number,epoch:String(p.epoch),policyExpiresAt:String(p.terms.expiresAt),policyExpired:expired,gasWalletBalanceWei:String(balance),gasBountyWei:String(g.bounty),legacyGasEscrowWei:String(escrow),caps,blockers};
+ const policyState=inspectPrivyRouterPolicy({agent:a,policy:p,gasPolicy:g,escrow,balance,nonce,pending,timestamp:head.timestamp,owner,expectedVerifier:env.ROUTER_VERIFIER_ADDRESS});
+ const blockers=["privy_settlement_path_not_integrated","exact_job_authorization_required","mainnet_full_fee_bound_not_verified",...policyState.blockers];
+ return {...base,status:"reviewed_binding_observed",agentId,ownerReviewVerified:true,providerSnapshotsMatch:true,providerPolicyEnforcementVerified:false,block:head.number,epoch:String(p.epoch),policyExpiresAt:String(p.terms.expiresAt),policyRevoked:policyState.policyRevoked,policyExpired:policyState.policyExpired,verifierMatches:policyState.verifierMatches,gasWalletBalanceWei:String(balance),gasBountyWei:String(g.bounty),legacyGasEscrowWei:String(escrow),caps:policyState.caps,blockers};
  }catch{return {...base,status:"audit_unavailable",stage};}
 }
