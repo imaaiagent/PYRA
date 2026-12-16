@@ -54,7 +54,7 @@ jobs:
           node-version: 22
       - run: npm install --ignore-scripts --no-audit --no-fund
         working-directory: agent-engine
-      - run: node --test protocol-fee-accounting-postgres.test.mjs
+      - run: node --test --test-concurrency=1 protocol-fee-accounting-postgres.test.mjs protocol-fee-wallet-journal-postgres.test.mjs
         working-directory: agent-engine
         env:
           ROBINHOOD_DATABASE_URL: postgresql://verion:ci-only-password@127.0.0.1:5432/verion_fee_ci
