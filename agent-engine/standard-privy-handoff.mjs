@@ -1,6 +1,6 @@
 import {createPublicKey,createPrivateKey,publicEncrypt,privateDecrypt,createHash,constants} from "node:crypto";
-import {verifyTypedData,getAddress,Wallet} from "ethers";
-import {routerTypedData} from "./router-settlement.mjs";
+import {verifyTypedData,getAddress,Wallet,Interface,keccak256,toQuantity} from "ethers";
+import {routerTypedData,ROUTER_ABI} from "./router-settlement.mjs";
 import {verifyPrivyProductionConsent,readSettlementIdentity,stageLockedPrivyMainnetAttempt,reserveLockedPrivyProductionVoucher} from "./standard-settlement-identity.mjs";
 const addr=x=>getAddress(x).toLowerCase();
 const digest=x=>"0x"+createHash("sha256").update(x).digest("hex");
@@ -118,4 +118,52 @@ export async function issuePrivyWorkerHandoff({pool,provider,env=process.env}){
  return {...base,status:"worker_handoff_recorded",jobId:r.job_id};
  }catch{await client.query("ROLLBACK").catch(()=>{});throw deny();}finally{signature=undefined;client.release();}
  }catch{return {...base,status:"worker_handoff_blocked"};}
+}
+
+ 
+// Incident-only historical RPC diagnostics. No new voucher, signer request,
+// attempt, journal mutation or broadcast. No calldata/signature/error payloads logged.
+export async function diagnoseHistoricalPrivyHandoff({pool,provider,env=process.env}){
+ const report={...base,status:"historical_diagnostic_blocked",checks:{}};
+ if(env.STANDARD_PRIVY_HISTORICAL_DIAGNOSTIC_ENABLED!=="true"||env.STANDARD_PRIVY_HANDOFF_ROLE!=="payment"||env.SETTLEMENT_PAUSED!=="true"||env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||env.STANDARD_PRIVY_COORDINATED_PILOT_ENABLED==="true"||env.STANDARD_PRIVY_LIVE_PAYMENT_WORKER_ENABLED==="true"||env.STANDARD_PRIVY_LIVE_BROADCAST_ENABLED==="true"||env.STANDARD_PRIVY_HANDOFF_ENABLED==="true"||env.STANDARD_PRIVY_CONSENT_UI_ENABLED==="true"||flags.some(k=>env[k]==="true")||env.ROUTER_VERIFIER_PRIVATE_KEY)return report;
+ const jobId=env.STANDARD_PRIVY_TEST_JOB_ID,block=Number(env.STANDARD_PRIVY_HISTORICAL_DIAGNOSTIC_BLOCK);
+ if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(jobId||"")||!Number.isSafeInteger(block)||block<=0)return report;
+ let phase="journal",client;
+ const errorCode=e=>e?.code==="CALL_EXCEPTION"?"call_exception":e?.code==="BAD_DATA"?"bad_data":e?.code==="INVALID_ARGUMENT"?"invalid_argument":e?.code==="UNSUPPORTED_OPERATION"?"unsupported_operation":e?.code==="NETWORK_ERROR"?"network_error":e?.code==="TIMEOUT"?"timeout":e?.code==="SERVER_ERROR"?"server_error":e?.code==="UNKNOWN_ERROR"?"rpc_unknown_error":e?.code===-32602||e?.info?.error?.code===-32602?"rpc_invalid_params":e?.info?.error?.code===-32601?"rpc_method_not_found":"rejected";
+ async function check(label,fn){try{const value=await fn();report.checks[label]={ok:true,...value};}catch(e){report.checks[label]={ok:false,code:errorCode(e)};}}
+ try{
+ client=await pool.connect();await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");await client.query("SET LOCAL statement_timeout='5000ms'");
+ const {rows:[r]}=await client.query("SELECT * FROM nevo_robinhood.privy_voucher_reservations WHERE job_id=$1",[jobId]);
+ if(!r)throw deny();
+ const {rows:[j]}=await client.query("SELECT * FROM nevo_robinhood.privy_production_consents WHERE job_id=$1 AND proof_digest=$2",[jobId,r.proof_digest]);
+ const {rows:[h]}=await client.query("SELECT * FROM nevo_robinhood.privy_voucher_handoffs WHERE job_id=$1",[jobId]);
+ const {rows:[a]}=await client.query("SELECT EXISTS(SELECT 1 FROM nevo_robinhood.privy_execution_attempts WHERE job_id=$1) OR EXISTS(SELECT 1 FROM nevo_robinhood.privy_execution_hashes WHERE job_id=$1) OR EXISTS(SELECT 1 FROM nevo_robinhood.confirmed_job_payments WHERE job_id=$1) AS blocked",[jobId]);
+ const b=await readSettlementIdentity({client,agentId:env.STANDARD_PRIVY_TEST_AGENT_ID});
+ if(!j||!h||a?.blocked!==false||!b||String(j.payer_agent)!==env.STANDARD_PRIVY_TEST_AGENT_ID||b.policyDigest!==j.policy_digest||b.walletDigest!==j.wallet_digest||h.proof_digest!==r.proof_digest||h.voucher_digest!==r.voucher_digest||h.key_digest!==env.STANDARD_PRIVY_HANDOFF_KEY_DIGEST)throw deny();
+ await client.query("COMMIT");client.release();client=null;
+ report.jobId=jobId;
+ phase="historical_block";
+ const head=await provider.getBlock(block),latest=await provider.getBlock("latest"),old=await provider.getBlock(Number(j.reviewed_block));
+ const c=j.consent;
+ if((await provider.getNetwork()).chainId!==4663n||!head?.hash||!latest?.hash||latest.number<block+12||latest.timestamp<=Number(r.deadline)||head.timestamp<Number(r.reserved_at)||head.timestamp>=Number(r.deadline)||old?.hash!==j.reviewed_block_hash||old.timestamp!==Number(j.reviewed_at)||keccak256(await provider.getCode(c.router,block))!==c.routerCodeHash||await provider.getCode(c.gasWallet,block)!=="0x")throw deny();
+ const proof=verifyPrivyProductionConsent({binding:b,consent:c,epoch:String(j.epoch),evidenceDigest:j.evidence_digest,signature:j.signature,now:head.timestamp});
+ const typed=routerTypedData({routerAddress:c.router,job:{id:jobId,payer_agent:c.payer,worker_agent:c.worker,reward_wei:c.rewardWei,result_digest:j.evidence_digest.slice(2)},epoch:String(j.epoch),deadline:Number(r.deadline)});
+ if(proof.digest!==r.proof_digest||typed.digest!==r.voucher_digest)throw deny();
+ phase="decrypt";
+ const key=createPrivateKey(env.STANDARD_PRIVY_HANDOFF_PRIVATE_KEY);keyInfo(key,h.key_digest);
+ const raw=privateDecrypt(options(key,r,h.key_digest),h.ciphertext);
+ if(raw.length!==65){raw.fill(0);throw deny();}
+ const signature="0x"+raw.toString("hex");raw.fill(0);verifySignature(j,typed,signature);
+ const abi=new Interface(ROUTER_ABI),tag=toQuantity(block),tx={from:addr(c.gasWallet),to:addr(c.router),value:"0x0",data:abi.encodeFunctionData("settle",[typed.message,signature])};
+ phase="historical_rpc";
+ const feeAbi=new Interface(["function gasEstimateComponents(address,bool,bytes) returns(uint64,uint64,uint256,uint256)"]);
+ await check("voucher_check",async()=>{const data=await provider.send("eth_call",[{to:tx.to,from:tx.from,data:abi.encodeFunctionData("checkVoucher",[typed.message,signature])},tag]);return {matches:abi.decodeFunctionResult("checkVoucher",data)[0]===typed.digest};});
+ await check("settlement_eth_call",async()=>{await provider.send("eth_call",[tx,tag]);return {};});
+ await check("tagged_estimate",async()=>{const v=await provider.send("eth_estimateGas",[tx,tag]);return {units:String(BigInt(v))};});
+ await check("nitro_components",async()=>{const data=await provider.send("eth_call",[{from:tx.from,to:"0x00000000000000000000000000000000000000c8",data:feeAbi.encodeFunctionData("gasEstimateComponents",[tx.to,false,tx.data])},tag]);const [total,parent,baseFee]=feeAbi.decodeFunctionResult("gasEstimateComponents",data);return {total:String(total),parent:String(parent),baseFeeWei:String(baseFee)};});
+ await check("current_fee_data",async()=>{const p=await provider.getFeeData();return {maxFeeWei:p.maxFeePerGas?.toString()??null,priorityFeeWei:p.maxPriorityFeePerGas?.toString()??null};});
+ await check("historical_balance",async()=>({wei:String(await provider.getBalance(tx.from,block))}));
+ if((await provider.getBlock(block))?.hash!==head.hash)throw deny();
+ return {...report,status:"historical_diagnostic_observed",block,blockTimestamp:head.timestamp,deadline:Number(r.deadline)};
+ }catch(e){return {...report,phase,code:errorCode(e)};}finally{if(client){await client.query("ROLLBACK").catch(()=>{});client.release();}}
 }
