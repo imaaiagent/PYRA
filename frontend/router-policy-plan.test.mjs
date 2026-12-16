@@ -19,3 +19,16 @@ test("revoked existing router renewal is exactly one owner transaction and canno
  const p=buildExistingRouterRenewal(x);assert.equal(p.mode,"existing_router_renewal");assert.deepEqual(p.transactions,[plan.transactions[0]]);assert.equal(p.paymentAuthorized,false);
  for(const change of [{escrow:1n},{policy:{owner:args.owner,epoch:2n}},{agent:{...x.agent,maxPayment:1n}},{agent:{...x.agent,spent:1n}},{gasPolicy:{...x.gasPolicy,bounty:1n}},{plan:{...plan,total:"0.00002"}},{plan:{...plan,workers:["3"]}}])assert.throws(()=>buildExistingRouterRenewal({...x,...change}));
 });
+
+import {verifyRenewalReceiptEffect} from "./src/router-activation.js";
+test("intermediary renewal is read-only effect recovery, requiring exact owner, receipt and pinned router events",()=>{
+ const base=buildRouterPolicyPlan({...args,agentId:"2",recipients:["1"],max:"0.00001",daily:"0.00001",total:"0.00001"}),plan={...base,mode:"existing_router_renewal",transactions:[base.transactions[0]]};
+ const hash="0x"+"ab".repeat(32),blockHash="0x"+"cd".repeat(32),amount=parseEther(plan.max);
+ const iface=new Interface(["event PolicyConfigured(uint256 indexed payer,uint256 indexed epoch,address indexed verifier,uint256 maxPayment,uint256 dailyLimit,uint256 totalLimit,uint256 expiresAt)","event RecipientAllowed(uint256 indexed payer,uint256 indexed epoch,uint256 indexed worker)"]);
+ const log=(name,values)=>({address:plan.router,...iface.encodeEventLog(iface.getEvent(name),values)});
+ const logs=[log("RecipientAllowed",[2n,3n,1n]),log("PolicyConfigured",[2n,3n,plan.verifier,amount,amount,amount,BigInt(plan.expiresAt)])];
+ const actual={hash,blockHash,chainId:4663n,from:plan.owner,to:"0x"+"55".repeat(20),value:0n,data:"0x1234"},receipt={hash,blockHash,status:1,logs};
+ const input={plan,expectedEpoch:"2",hash,actual,receipt};
+ assert.deepEqual(verifyRenewalReceiptEffect(input),{status:"router_effect_observed",directTransactionMatches:false,paymentAuthorized:false});
+ for(const change of [{actual:{...actual,from:plan.verifier}},{actual:{...actual,value:1n}},{receipt:{...receipt,status:0}},{receipt:{...receipt,logs:[]}},{receipt:{...receipt,logs:logs.map(l=>({...l,address:actual.to}))}},{expectedEpoch:"3"},{plan:{...plan,workers:["3"]}},{plan:{...plan,transactions:base.transactions}}])assert.throws(()=>verifyRenewalReceiptEffect({...input,...change}));
+});
