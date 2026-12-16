@@ -76,12 +76,19 @@ BEGIN
 END $guard$;
 DROP TRIGGER IF EXISTS guard_router_job ON nevo_robinhood.jobs;
 CREATE TRIGGER guard_router_job BEFORE UPDATE ON nevo_robinhood.jobs FOR EACH ROW EXECUTE FUNCTION nevo_robinhood.guard_router_job();
-CREATE OR REPLACE VIEW nevo_robinhood.confirmed_job_payments AS
+-- Preserve an installed Privy ledger extension on subsequent base-schema
+-- initializations. The execution migration owns that extension.
+DO $payment_view$
+BEGIN
+ IF to_regclass('nevo_robinhood.privy_execution_receipts') IS NULL THEN
+ CREATE OR REPLACE VIEW nevo_robinhood.confirmed_job_payments AS
  SELECT job_id,tx_hash,created_at FROM nevo_robinhood.payment_intents WHERE status='confirmed'
  UNION ALL
  SELECT a.job_id,a.tx_hash,a.created_at FROM nevo_robinhood.local_settlement_attempts a WHERE a.state='confirmed' AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents p WHERE p.job_id=a.job_id OR p.tx_hash=a.tx_hash)
  UNION ALL
  SELECT r.job_id,r.tx_hash,r.created_at FROM nevo_robinhood.router_intents r WHERE r.status='confirmed' AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents p WHERE p.job_id=r.job_id OR p.tx_hash=r.tx_hash) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts a WHERE a.job_id=r.job_id OR a.tx_hash=r.tx_hash);
+ END IF;
+END $payment_view$;
 
 -- One immutable signed transaction per pilot job; never replace or retry with a new nonce.
 CREATE TABLE IF NOT EXISTS nevo_robinhood.router_relay_attempts (
