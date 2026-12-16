@@ -1,5 +1,5 @@
 import test from "node:test";import assert from "node:assert/strict";
-import {Wallet,Transaction,Interface,toBeHex} from "ethers";
+import {Wallet,Transaction,Interface,toBeHex,id} from "ethers";
 import {ROUTER_ABI,routerTypedData} from "./router-settlement.mjs";
 import {standardAgentConsentMessage,standardAgentSigningDigest,assembleStandardAgentSignature} from "./standard-agent-signing.mjs";
 const addr=n=>"0x"+String(n).repeat(40),abi=new Interface(ROUTER_ABI);
@@ -16,3 +16,18 @@ async function fixture(){
 test("owner-approved voucher only; DER signer produces exact EOA router transaction",async()=>{const f=await fixture(),d=standardAgentSigningDigest(f.args);assert.equal(d.maximumGasWei,500100n);const p=assembleStandardAgentSignature(f.args,der(f.wallet.signingKey.sign(d.digest)));assert.equal(p.raw,await f.wallet.signTransaction(f.tx));assert.equal(p.broadcast,false);});
 test("deny changes to job, destination, value, nonce, gas, access list or signer",async()=>{const f=await fixture();for(const change of [{to:addr(3)},{value:1n},{nonce:1},{chainId:1},{data:"0x"},{gasLimit:200000n},{accessList:[{address:addr(1),storageKeys:[]}]}])assert.throws(()=>standardAgentSigningDigest({...f.args,unsigned:Transaction.from({...f.tx,...change}).unsignedSerialized}));for(const change of [{worker:"3"},{rewardWei:"101"},{maxGasWei:"999999"},{gasWallet:Wallet.createRandom().address}])assert.throws(()=>standardAgentSigningDigest({...f.args,consent:{...f.args.consent,...change}}));assert.throws(()=>assembleStandardAgentSignature(f.args,der(Wallet.createRandom().signingKey.sign(Transaction.from(f.tx).unsignedHash))));});
 test("fail closed on expired, unsigned, unresolved, unbound, underfunded or reimbursed execution",async()=>{const f=await fixture();for(const change of [{now:1000},{jobReserved:false},{signerBindingVerified:false},{unresolvedOtherPayments:1},{gasBountyWei:1n},{gasWalletCode:"0x6000"},{vaultOperator:f.wallet.address},{pendingNonce:1},{gasWalletBalanceWei:1n},{additionalFeeUpperBoundWei:undefined}])assert.throws(()=>standardAgentSigningDigest({...f.args,observed:{...f.args.observed,...change}}));assert.throws(()=>standardAgentSigningDigest({...f.args,ownerSignature:f.args.verifierSignature}));assert.throws(()=>standardAgentSigningDigest({...f.args,verifierSignature:f.args.ownerSignature}));});
+
+import {buildStandardKmsRequest,verifyStandardKmsResponse} from "./standard-kms-envelope.mjs";
+import {crc32c} from "./gcp-signer-provider.mjs";
+test("dedicated standard KMS request and response bind exact key and settlement; reject legacy namespace and altered data",async()=>{
+ const f=await fixture(),c=f.args.consent,keyRing="projects/verion-test/locations/us-east1/keyRings/gas",requestId=id(["verion-standard-gas-v1","4663",c.vault.toLowerCase(),c.payer,c.owner.toLowerCase()].join(":")),keyRef="verion-"+Buffer.from(requestId.slice(2),"hex").toString("base64url"),name=keyRing+"/cryptoKeys/"+keyRef+"/cryptoKeyVersions/1";
+ const binding={state:"provisioned",chainId:4663,agentId:c.payer,owner:c.owner,vault:c.vault,router:c.router,routerCodeHash:c.routerCodeHash,gasWallet:c.gasWallet,keyRing,requestId,keyRef,keyVersionResource:name};
+ const args={binding,signing:f.args,pinnedKeyRing:keyRing},r=buildStandardKmsRequest(args),digest=Buffer.from(Transaction.from(f.args.unsigned).unsignedHash.slice(2),"hex");
+ assert.equal(r.name,name);assert.equal(r.body.digest.sha256,digest.toString("base64"));assert.equal(r.body.digestCrc32c,String(crc32c(digest)));
+ const mock=w=>{const bytes=der(w.signingKey.sign(Transaction.from(f.args.unsigned).unsignedHash));return {name,protectionLevel:"HSM",verifiedDigestCrc32c:true,signature:bytes.toString("base64"),signatureCrc32c:String(crc32c(bytes))};};
+ assert.equal(verifyStandardKmsResponse({...args,response:mock(f.wallet)}).raw,await f.wallet.signTransaction(f.tx));
+ for(const change of [{agentId:"3"},{gasWallet:Wallet.createRandom().address},{routerCodeHash:"0x"+"12".repeat(32)},{keyVersionResource:name+"/2"},{requestId:id(["verion-signer-v1","4663",c.vault.toLowerCase(),c.payer,c.owner.toLowerCase()].join(":"))}])assert.throws(()=>buildStandardKmsRequest({...args,binding:{...binding,...change}}));
+ for(const change of [{signatureCrc32c:"0"},{verifiedDigestCrc32c:false},{protectionLevel:"SOFTWARE"},{name:name+"/2"}])assert.throws(()=>verifyStandardKmsResponse({...args,response:{...mock(f.wallet),...change}}));
+ assert.throws(()=>verifyStandardKmsResponse({...args,response:mock(Wallet.createRandom())}));
+ assert.throws(()=>buildStandardKmsRequest({...args,signing:{...f.args,unsigned:Transaction.from({...f.tx,value:1n}).unsignedSerialized}}));
+});
