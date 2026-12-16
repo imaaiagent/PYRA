@@ -4,12 +4,19 @@ const base={paymentAuthorized:false,broadcast:false,executionReady:false,retryAl
 // The receipt is recovered from immutable journal and RPC, not user input.
 export async function rehearsePrivyAccounting({pool,provider,env={}}){
  if(env.STANDARD_PRIVY_ACCOUNTING_FIXTURE_ENABLED!=="true"||env.SETTLEMENT_PAUSED!=="true")return {...base,status:"disabled"};
- const url=new URL(env.ROBINHOOD_PRIVY_TEST_DATABASE_URL||"http://invalid");
- if(url.hostname!=="127.0.0.1"||url.pathname!=="/verion_privy_ci")return {...base,status:"disabled"};
+ // The GitHub runner connects through the published localhost port, but
+ // inet_server_addr() inside the PostgreSQL Docker container is not loopback.
+ // Pin the actual pg pool/client connection and CI database identity instead.
+ const connection=env.ROBINHOOD_PRIVY_TEST_DATABASE_URL;
+ if(process.env.GITHUB_ACTIONS!=="true"||!connection||connection!==process.env.ROBINHOOD_PRIVY_TEST_DATABASE_URL||pool?.options?.connectionString!==connection)return {...base,status:"disabled"};
+ const url=new URL(connection);
+ if(url.protocol!=="postgresql:"||url.hostname!=="127.0.0.1"||url.port!=="5432"||url.pathname!=="/verion_privy_ci"||url.username!=="verion"||url.search||url.hash)return {...base,status:"disabled"};
  const c=await pool.connect();
  try{
- const {rows:[db]}=await c.query("SELECT current_database() AS name, inet_server_addr()::text AS address");
- if(db.name!=="verion_privy_ci"||!["127.0.0.1/32","127.0.0.1","::1/128","::1"].includes(db.address))return {...base,status:"disabled"};
+ const p=c.connectionParameters;
+ if(p?.host!=="127.0.0.1"||Number(p.port)!==5432||p.database!=="verion_privy_ci"||p.user!=="verion")return {...base,status:"disabled"};
+ const {rows:[db]}=await c.query("SELECT current_database() AS name, current_user AS username, session_user AS session_username");
+ if(db.name!=="verion_privy_ci"||db.username!=="verion"||db.session_username!=="verion")return {...base,status:"disabled"};
  await c.query("BEGIN");
  await c.query("SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='15s'");
  await c.query("SELECT pg_advisory_xact_lock(4663,8135)");
