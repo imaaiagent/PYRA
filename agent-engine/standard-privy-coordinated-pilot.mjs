@@ -3,7 +3,7 @@ import {issuePrivyWorkerHandoff} from "./standard-privy-handoff.mjs";
 import {executePrivyPaymentOnce} from "./standard-privy-payment-execution.mjs";
 import {reconcilePrivyAccounting} from "./standard-privy-accounting.mjs";
 import {verifyPrivyProductionConsent,readSettlementIdentity} from "./standard-settlement-identity.mjs";
-import {auditStandardMainnetFeeReceipt,probeStandardMainnetFee,previewStandardMainnetBudget} from "./standard-mainnet-fee.mjs";
+import {auditStandardMainnetFeeReceipt,probeStandardMainnetFee,previewStandardMainnetBudget,reviewDynamicGasBudget} from "./standard-mainnet-fee.mjs";
 const base={paymentAuthorized:false,broadcast:false,retryAllowed:false};
 const addr=x=>getAddress(x).toLowerCase(),digest=x=>typeof x==="string"&&/^0x[0-9a-f]{64}$/.test(x);
 const uuid=x=>typeof x==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(x);
@@ -15,7 +15,8 @@ export async function reviewPrivyPilotBudget({provider,env=process.env}){
  try{
  const args={provider,txHash:env.STANDARD_PRIVY_FEE_REFERENCE_TX_HASH,proposedGasCapWei:env.STANDARD_PRIVY_CONSENT_MAX_GAS_WEI};
  const [reference,components]=await Promise.all([previewStandardMainnetBudget(args),probeStandardMainnetFee({provider,router:env.ROUTER_ADDRESS,vault:env.ROBINHOOD_VAULT_ADDRESS,routerCodeHash:env.ROUTER_CODE_HASH})]);
- return {...base,status:components.status==="fee_components_observed"&&reference.referenceWithinProposedCap?"reference_budget_passed":"reference_budget_blocked",reference,components};
+ const dynamic=env.STANDARD_PRIVY_OBSERVED_SETTLEMENT_GAS_UNITS?await reviewDynamicGasBudget({provider,gasWallet:env.STANDARD_PRIVY_TEST_WALLET_ADDRESS,observedSettlementGasUnits:env.STANDARD_PRIVY_OBSERVED_SETTLEMENT_GAS_UNITS,ownerGasCapWei:env.STANDARD_PRIVY_CONSENT_MAX_GAS_WEI}):null;
+ return {...base,status:dynamic?(components.status==="fee_components_observed"?dynamic.status:"fee_components_unavailable"):(components.status==="fee_components_observed"&&reference.referenceWithinProposedCap?"reference_budget_passed":"reference_budget_blocked"),reference,components,dynamic};
  }catch{return {...base,status:"reference_budget_unavailable"};}
 }
 export function coordinatedPilotGate(env,role){
@@ -24,7 +25,7 @@ export function coordinatedPilotGate(env,role){
  env.STANDARD_PRIVY_CREDENTIAL_SCOPE==="read_only"&&uuid(env.STANDARD_PRIVY_TEST_JOB_ID)&&env.STANDARD_PRIVY_LIVE_JOB_APPROVAL_ID===env.STANDARD_PRIVY_TEST_JOB_ID&&
  positive(env.STANDARD_PRIVY_TEST_AGENT_ID)&&positive(env.STANDARD_PRIVY_LIVE_WORKER_AGENT_ID)&&env.STANDARD_PRIVY_TEST_AGENT_ID!==env.STANDARD_PRIVY_LIVE_WORKER_AGENT_ID&&
  positive(env.STANDARD_PRIVY_LIVE_REWARD_WEI)&&positive(env.STANDARD_PRIVY_LIVE_MAX_GAS_WEI)&&env.STANDARD_PRIVY_LIVE_MAX_GAS_WEI===env.STANDARD_PRIVY_CONSENT_MAX_GAS_WEI&&
- positive(env.STANDARD_PRIVY_LIVE_POLICY_EPOCH)&&digest(env.STANDARD_PRIVY_LIVE_EVIDENCE_DIGEST)&&digest(env.STANDARD_PRIVY_FEE_REFERENCE_TX_HASH)&&
+ /^[1-9][0-9]{0,9}$/.test(env.STANDARD_PRIVY_OBSERVED_SETTLEMENT_GAS_UNITS||"")&&positive(env.STANDARD_PRIVY_LIVE_POLICY_EPOCH)&&digest(env.STANDARD_PRIVY_LIVE_EVIDENCE_DIGEST)&&digest(env.STANDARD_PRIVY_FEE_REFERENCE_TX_HASH)&&
  digest(env.STANDARD_PRIVY_HANDOFF_KEY_DIGEST)&&positive(env.STANDARD_PRIVY_LIVE_APPROVAL_EXPIRES_AT)&&
  /^(0|[1-9][0-9]{0,77})$/.test(env.STANDARD_PRIVY_RESERVATION_ESCROW_ACK_WEI||"")&&env.STANDARD_PRIVY_CONSENT_RETAINED_ESCROW_WEI===env.STANDARD_PRIVY_RESERVATION_ESCROW_ACK_WEI&&
  env.STANDARD_PRIVY_LIVE_REVERT_FEE_ACK==="true"&&env.STANDARD_PRIVY_LIVE_FEE_MODEL_ACK==="nitro-total-gas-v1"&&
@@ -78,6 +79,10 @@ export async function runCoordinatedPrivyPilot({pool,provider,env=process.env,ro
  if(role==="verifier"){
  const [receipt,model,balance]=await Promise.all([auditStandardMainnetFeeReceipt({provider,txHash:env.STANDARD_PRIVY_FEE_REFERENCE_TX_HASH}),probeStandardMainnetFee({provider,router:binding.router,vault:binding.vault,routerCodeHash:binding.routerCodeHash}),provider.getBalance(row.consent.gasWallet,"pending")]);
  if(!receipt.receiptWithinCap||model.status!=="fee_components_observed"||balance<BigInt(row.consent.maxGasWei))return {...base,status:"fee_model_or_funding_unavailable"};
+ const dynamic=await reviewDynamicGasBudget({provider,gasWallet:row.consent.gasWallet,observedSettlementGasUnits:env.STANDARD_PRIVY_OBSERVED_SETTLEMENT_GAS_UNITS,ownerGasCapWei:row.consent.maxGasWei});
+ if(dynamic.status!=="planning_budget_covered")return {...base,...dynamic,reservationCreated:false};
+ const fresh=await provider.getBlock("latest");
+ if(!fresh?.hash||fresh.timestamp>=Number(env.STANDARD_PRIVY_LIVE_APPROVAL_EXPIRES_AT)||row.consent.expiresAt-fresh.timestamp<100)return {...base,status:"consent_expired_or_stale"};
  return issuePrivyWorkerHandoff({pool,provider,env:{...selected,STANDARD_PRIVY_VERIFIER_HANDOFF_WORKER_ENABLED:"true",STANDARD_PRIVY_VERIFIER_HANDOFF_WORKER_ACK:"exact-job-verifier-v1",STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED:"true",STANDARD_PRIVY_VOUCHER_RESERVATION_ACK:"reserve-only-v1",STANDARD_PRIVY_ACCOUNTING_ENABLED:"false"}});
  }
  return executePrivyPaymentOnce({pool,provider,fetchImpl,env:{...selected,STANDARD_PRIVY_CREDENTIAL_SCOPE:"full_access",STANDARD_PRIVY_LIVE_PAYMENT_WORKER_ENABLED:"true",STANDARD_PRIVY_LIVE_PAYMENT_WORKER_ACK:"exact-job-sign-and-submit-v1",STANDARD_PRIVY_LIVE_BROADCAST_ENABLED:"true"}});
