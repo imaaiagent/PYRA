@@ -158,6 +158,18 @@ test("full paused consent challenge, owner signature and durable journal using P
  await pool.query(await readFile(new URL("./router-intents.sql",import.meta.url),"utf8"));
  const {rows:[afterRouterSchema]}=await pool.query("SELECT count(*)::int AS count FROM nevo_robinhood.confirmed_job_payments WHERE job_id=$1 AND tx_hash=$2",[jobId,txHash]);
  assert.equal(afterRouterSchema.count,1);
+ // Exercise the complete production startup, not just router-intents.sql.
+ // jobs.sql resets the base view, so the Privy branch must be restored.
+ const beforeStartup=await pool.query("SELECT * FROM nevo_robinhood.confirmed_job_payments ORDER BY job_id,tx_hash");
+ await initializeRobinhoodSchema(pool,{ROBINHOOD_DATABASE_URL:url,ROBINHOOD_SCHEMA_APPLY:"true"});
+ const afterStartup=await pool.query("SELECT * FROM nevo_robinhood.confirmed_job_payments ORDER BY job_id,tx_hash");
+ assert.deepEqual(afterStartup.rows,beforeStartup.rows);
+ const startupAccounting=await reconcilePrivyAccounting(productionAccountingArgs);
+ assert.equal(startupAccounting.status,"accounting_already_recorded");
+ assert.equal(startupAccounting.jobCompleted,true);
+ assert.equal(startupAccounting.broadcast,false);
+ console.log("PASS full worker schema restart preserves Privy ledger and idempotent receipt reconciliation");
+
  const repeatMigration=await installPrivyExecutionSchema(migrationArgs);assert.equal(repeatMigration.ledgerPreserved,true);assert.deepEqual(repeatMigration.counts,{attempts:1,hashes:1,receipts:1});
 
  const rechecked=await rehearsePrivyAccounting(accountingArgs);assert.equal(rechecked.status,"fixture_already_recorded");assert.equal(rechecked.accountingUpdated,false);
