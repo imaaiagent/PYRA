@@ -67,17 +67,29 @@ export async function previewStandardMainnetBudget({provider,txHash,proposedGasC
 }
 
 
+// Keep the signed worst-case fee at or below the owner's hard cap.
+// A lower maxFee is acceptable only with at least 25% base-fee headroom
+// plus the RPC-recommended priority fee. Never shrink the gas limit.
+export function selectBudgetedFee({gasLimit,baseFee,maxFeePerGas,maxPriorityFeePerGas,ownerCap}){
+ if([gasLimit,baseFee,maxFeePerGas,maxPriorityFeePerGas,ownerCap].some(x=>typeof x!=="bigint")||gasLimit<=0n||baseFee<=0n||maxFeePerGas<baseFee||maxPriorityFeePerGas<0n||maxPriorityFeePerGas>maxFeePerGas||ownerCap<=0n)throw Error("Invalid fee inputs");
+ const affordable=ownerCap/gasLimit;
+ const selected=affordable<maxFeePerGas?affordable:maxFeePerGas;
+ const minimum=(baseFee*125n+99n)/100n+maxPriorityFeePerGas;
+ return {covered:selected>=minimum,selectedMaxFeePerGas:selected,minimumMaxFeePerGas:minimum,maximumFeeWei:gasLimit*selected};
+}
+
 // Conservative pre-reservation planning, never a guarantee of exact gas.
 // The observed settlement floor must be configured from real settlement
 // evidence; a cheap router view or unrelated historical payment is not enough.
-export async function reviewDynamicGasBudget({provider,gasWallet,observedSettlementGasUnits,ownerGasCapWei}){
+export async function reviewDynamicGasBudget({provider,gasWallet,observedSettlementGasUnits,ownerGasCapWei,adaptiveFeeCap=false}){
  if(!/^[1-9][0-9]{0,9}$/.test(observedSettlementGasUnits||"")||! /^[1-9][0-9]{0,77}$/.test(ownerGasCapWei||"")||(await provider.getNetwork()).chainId!==4663n)throw Error("Invalid dynamic gas budget");
  const head=await provider.getBlock("latest");
  if(!head?.hash||!Number.isSafeInteger(head.timestamp)||typeof head.baseFeePerGas!=="bigint"||head.baseFeePerGas<=0n)throw Error("Missing fee sample");
  const [price,balance]=await Promise.all([provider.getFeeData(),provider.getBalance(gasWallet,head.number)]);
  if(typeof price.maxFeePerGas!=="bigint"||price.maxFeePerGas<head.baseFeePerGas||typeof price.maxPriorityFeePerGas!=="bigint"||price.maxPriorityFeePerGas<0n||price.maxPriorityFeePerGas>price.maxFeePerGas||typeof balance!=="bigint"||balance<0n)throw Error("Invalid fee sample");
  const units=BigInt(observedSettlementGasUnits),gasLimit=(units*120n+99n)/100n,cap=BigInt(ownerGasCapWei),envelope=gasLimit*price.maxFeePerGas;
+ const selected=adaptiveFeeCap?selectBudgetedFee({gasLimit,baseFee:head.baseFeePerGas,maxFeePerGas:price.maxFeePerGas,maxPriorityFeePerGas:price.maxPriorityFeePerGas,ownerCap:cap}):null;
  const latest=await provider.getBlock("latest");
  if(!latest?.hash||latest.number<head.number||latest.timestamp<head.timestamp||latest.timestamp-head.timestamp>15||(await provider.getBlock(head.number))?.hash!==head.hash)throw Error("Stale fee sample");
- return {status:envelope>cap?"waiting_for_gas_budget":balance<cap?"waiting_for_gas_funding":"planning_budget_covered",observedSettlementGasUnits,planningGasLimit:String(gasLimit),currentMaxFeePerGasWei:String(price.maxFeePerGas),planningEnvelopeWei:String(envelope),ownerGasCapWei,gasWalletBalanceWei:String(balance),block:head.number,exactSettlementQuote:false,paymentAuthorized:false,broadcast:false};
+ return {status:(selected?!selected.covered:envelope>cap)?"waiting_for_gas_budget":balance<cap?"waiting_for_gas_funding":"planning_budget_covered",observedSettlementGasUnits,planningGasLimit:String(gasLimit),currentMaxFeePerGasWei:String(price.maxFeePerGas),planningEnvelopeWei:String(selected?.maximumFeeWei??envelope),recommendedEnvelopeWei:String(envelope),selectedMaxFeePerGasWei:String(selected?.selectedMaxFeePerGas??price.maxFeePerGas),minimumMaxFeePerGasWei:selected?String(selected.minimumMaxFeePerGas):null,adaptiveFeeCap,ownerGasCapWei,gasWalletBalanceWei:String(balance),block:head.number,exactSettlementQuote:false,paymentAuthorized:false,broadcast:false};
 }
