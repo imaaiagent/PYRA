@@ -18,7 +18,8 @@ test("full paused consent challenge, owner signature and durable journal using P
  assert.equal(db.hostname,"127.0.0.1");assert.equal(db.pathname,"/verion_privy_ci");
  const pool=new pg.Pool({connectionString:url,max:4});
  const owner=Wallet.createRandom(),verifier=Wallet.createRandom(),a=n=>"0x"+String(n).repeat(40),code="0x6000",agentId="8001",worker="8002",jobId="81000000-0000-4000-8000-000000000001",listing="81000000-0000-4000-8000-000000000002";
- const b={agentId,owner:owner.address.toLowerCase(),vault:a(1),router:a(2),gasWallet:a(3),routerCodeHash:keccak256(code),appId:"fixture_app",walletId:"fixture_wallet",policyId:"fixture_policy",signerId:"fixture_runtime",policyOwnerId:"fixture_admin"};
+ const gasSigner=Wallet.createRandom();
+ const b={agentId,owner:owner.address.toLowerCase(),vault:a(1),router:a(2),gasWallet:gasSigner.address.toLowerCase(),routerCodeHash:keccak256(code),appId:"fixture_app",walletId:"fixture_wallet",policyId:"fixture_policy",signerId:"fixture_runtime",policyOwnerId:"fixture_admin"};
  const condition=(field,value)=>({field_source:"ethereum_transaction",field,operator:"eq",value});
  const policy={id:b.policyId,version:"1.0",chain_type:"ethereum",owner_id:b.policyOwnerId,rules:[{method:"eth_signTransaction",action:"ALLOW",conditions:[condition("to",b.router),condition("chain_id","4663"),condition("value","0"),{field_source:"ethereum_calldata",field:"function_name",operator:"eq",value:"settle",abi:[{type:"function",name:"settle",inputs:[{name:"v",type:"tuple",components:[{name:"jobId",type:"bytes32"},{name:"payer",type:"uint256"},{name:"worker",type:"uint256"},{name:"reward",type:"uint256"},{name:"evidenceDigest",type:"bytes32"},{name:"epoch",type:"uint256"},{name:"deadline",type:"uint256"}]},{name:"signature",type:"bytes"}],outputs:[],stateMutability:"nonpayable"}]}]}]};
  const wallet={id:b.walletId,chain_type:"ethereum",address:b.gasWallet,owner_id:b.policyOwnerId,policy_ids:[b.policyId],additional_signers:[{signer_id:b.signerId,override_policy_ids:[b.policyId]}],external_id:null,exported_at:null,archived_at:null,imported_at:null};
@@ -196,11 +197,11 @@ test("full paused consent challenge, owner signature and durable journal using P
  // Exact fee review must reconstruct its inputs from persisted proof and
  // reservation. The signed voucher below is created by an ephemeral CI key.
  const feeAbi=new Interface(["function gasEstimateComponents(address,bool,bytes) returns(uint64,uint64,uint256,uint256)"]);
- const feeProvider={...renewProvider,getFeeData:async()=>({maxFeePerGas:2n,maxPriorityFeePerGas:1n}),send:async method=>{if(method==="eth_estimateGas")return "0x64";assert.equal(method,"eth_call");return feeAbi.encodeFunctionResult("gasEstimateComponents",[90,10,1,1]);}};
+ const feeProvider={...renewProvider,getTransactionCount:async()=>1,getFeeData:async()=>({maxFeePerGas:2n,maxPriorityFeePerGas:1n}),send:async method=>{if(method==="eth_estimateGas")return "0x64";assert.equal(method,"eth_call");return feeAbi.encodeFunctionResult("gasEstimateComponents",[90,10,1,1]);}};
  const voucherSignature=await verifier.signTypedData(newTyped.domain,newTyped.types,newTyped.message);
  const quoteArgs={...reservationArgs,provider:feeProvider,verifierSignature:voucherSignature,env:{...reservationArgs.env,STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED:"false",STANDARD_PRIVY_MAINNET_ENVELOPE_REVIEW_ENABLED:"true",STANDARD_PRIVY_EXACT_FEE_QUOTE_ENABLED:"true"}};
  const quote=await reviewLockedPrivyMainnetEnvelope(quoteArgs);assert.equal(quote.status,"locked_mainnet_envelope_reviewed");
- assert.equal(quote.proofDigest,generations[1].proof_digest);assert.equal(quote.voucherDigest,newTyped.digest);assert.equal(quote.maximumGasWei,"240");assert.equal(quote.nonce,0);
+ assert.equal(quote.proofDigest,generations[1].proof_digest);assert.equal(quote.voucherDigest,newTyped.digest);assert.equal(quote.maximumGasWei,"240");assert.equal(quote.nonce,1);
  for(const field of ["paymentAuthorized","broadcast","executionReady","mainnetFeeBoundVerified","retryAllowed","signatureVerified"])assert.equal(quote[field],false);
  assert.equal(quote.raw,undefined);assert.equal(quote.signature,undefined);
  await assert.rejects(reviewLockedPrivyMainnetEnvelope({...quoteArgs,verifierSignature:await owner.signTypedData(newTyped.domain,newTyped.types,newTyped.message)}));
@@ -208,10 +209,23 @@ test("full paused consent challenge, owner signature and durable journal using P
  await assert.rejects(reviewLockedPrivyMainnetEnvelope({...quoteArgs,env:{...quoteArgs.env,STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED:"true"}}),/disabled/);
  await assert.rejects(reviewLockedPrivyMainnetEnvelope({...quoteArgs,provider:{...feeProvider,getFeeData:async()=>({maxFeePerGas:10n,maxPriorityFeePerGas:1n})}}));
  drift=true;await assert.rejects(reviewLockedPrivyMainnetEnvelope(quoteArgs));drift=false;
+ const stageArgs={...quoteArgs,env:{...quoteArgs.env,STANDARD_PRIVY_ATTEMPT_STAGE_ENABLED:"true",STANDARD_PRIVY_ATTEMPT_STAGE_ACK:"journal-only-v1"}};
+ const stages=await Promise.allSettled([stageLockedPrivyMainnetAttempt(stageArgs),stageLockedPrivyMainnetAttempt(stageArgs)]);
+ assert.equal(stages.filter(r=>r.status==="fulfilled").length,1);
+ const staged=stages.find(r=>r.status==="fulfilled").value;
+ assert.equal(staged.status,"mainnet_attempt_staged_unsigned");assert.equal(staged.envelopeDigest,quote.envelopeDigest);
+ assert.equal(staged.executionReady,false);
+ const raw=await gasSigner.signTransaction({type:2,chainId:4663,to:b.router,value:0n,nonce:1,gasLimit:120n,maxFeePerGas:2n,maxPriorityFeePerGas:1n,data:abi.encodeFunctionData("settle",[newTyped.message,voucherSignature]),accessList:[]});
+ const hashArgs={pool,provider:feeProvider,raw,env:{...quoteArgs.env,STANDARD_PRIVY_HASH_RECONCILIATION_ENABLED:"true",STANDARD_PRIVY_HASH_RECONCILIATION_ACK:"hash-only-v1"}};
+ assert.equal((await recordPinnedPrivyHash({...hashArgs,raw:"0x02"})).status,"hash_reconciliation_blocked");
+ const recordedHashes=await Promise.all([recordPinnedPrivyHash(hashArgs),recordPinnedPrivyHash(hashArgs)]);
+ assert.deepEqual(recordedHashes.map(r=>r.status).sort(),["pinned_hash_already_recorded","pinned_hash_recorded"]);
+ for(const r of recordedHashes){assert.equal(r.txHash,Transaction.from(raw).hash);assert.equal(r.broadcast,false);assert.equal(r.raw,undefined);}
+ const {rows:[persistedHash]}=await pool.query("SELECT tx_hash FROM nevo_robinhood.privy_execution_hashes WHERE job_id=$1",[renewalJob]);assert.equal(persistedHash.tx_hash,Transaction.from(raw).hash);
  renewHead={number:140,timestamp:secondDraft.consent.expiresAt+1,hash:id("post reservation head")};
  await assert.rejects(prepareLockedPrivyProductionConsent(renewArgs),/blocked by reservation/);
  const {rows:[renewalCounts]}=await pool.query("SELECT (SELECT count(*)::int FROM nevo_robinhood.privy_production_consents WHERE job_id=$1) AS proofs,(SELECT count(*)::int FROM nevo_robinhood.privy_execution_attempts WHERE job_id=$1) AS attempts,(SELECT count(*)::int FROM nevo_robinhood.confirmed_job_payments WHERE job_id=$1) AS payments",[renewalJob]);
- assert.deepEqual(renewalCounts,{proofs:2,attempts:0,payments:0});
+ assert.deepEqual(renewalCounts,{proofs:2,attempts:1,payments:0});
 
 
  }finally{await pool.end();}
@@ -241,3 +255,6 @@ import {installPrivyExecutionSchema} from "./standard-privy-execution-schema.mjs
 import {reserveLockedPrivyProductionVoucher} from "./standard-settlement-identity.mjs";
 
 import {reviewLockedPrivyMainnetEnvelope} from "./standard-settlement-identity.mjs";
+
+import {stageLockedPrivyMainnetAttempt} from "./standard-settlement-identity.mjs";
+import {recordPinnedPrivyHash} from "./standard-privy-hash-reconciliation.mjs";
