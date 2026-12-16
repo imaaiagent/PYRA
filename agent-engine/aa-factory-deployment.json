@@ -1,0 +1,11 @@
+{
+  "chainId": 4663,
+  "contract": "VerionAgentAccountFactory",
+  "address": "0x3c8e047d24e3a60e11d2ac718731f5f8e18974d8",
+  "transactionHash": "0x20e7101af5e4ec03c21302a5f678c0b6872053b874065a197113143bf5f46929",
+  "deploymentBlock": 139142522,
+  "entryPoint": "0x4337084d9e255ff0702461cf8895ce9e3b5ff108",
+  "entryPointCodeHash": "0xa4b1c865a4a45b99ebaaf4bd06e0036ad489eb521786f59765e4e6a3c0524b03",
+  "sourceCommit": "7ca13543364a4f239bc447e25363f8fd1e1d7876",
+  "verification": "owner wallet receipt; independent on-chain verification required"
+}
