@@ -11,17 +11,18 @@
   "routeAddress": "0xdab8ed2a468e6e6317e63151eb5e84c41a6592c6",
   "routeCodeHash": "0xbf17198278fd2a068ec1edca1d524926bdbb0bf4c915da446995b4f18aba7ae1",
   "treasury": "0x5eBC4D1fb9dF0018174AcdA8Ce61fB5102227644",
-  "source": "Owner-provided job details screenshot (evidence verified; payment not confirmed).",
-  "evidenceDigest": null,
+  "source": "Owner-provided job details screenshot and full evidence digest; provider identifiers supplied by owner. Not independent backend evidence.",
+  "evidenceDigest": "0x96ef4f86c474e295ef6fd019c551a84a99dc4b11d93999ce34eecb40e95537bc",
   "backendJournalVerified": false,
   "providerEnforcementVerified": false,
   "productionActivated": false,
   "paymentAuthorized": false,
   "broadcast": false,
   "blockers": [
-    "Full evidence digest and canonical backend job/attempt verification",
-    "Separate Privy policy/wallet/signer configuration and enforcement",
+    "Canonical backend job, evidence and attempt verification",
+    "Read-only Privy policy/wallet snapshot and owner/signer enforcement verification",
     "Trusted production worker integration and full gas quote",
     "Fresh exact-job owner payment authorization"
-  ]
+  ],
+  "feeWalletAddress": "0x080cD82E2296D04496b8EF45A7014Df81244819f"
 }
