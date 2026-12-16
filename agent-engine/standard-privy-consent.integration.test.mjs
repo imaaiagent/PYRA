@@ -193,6 +193,21 @@ test("full paused consent challenge, owner signature and durable journal using P
  assert.equal(unsignedReservation.signature,undefined);assert.equal(unsignedReservation.typed,undefined);
  await assert.rejects(reserveLockedPrivyProductionVoucher(reservationArgs),/do not retry/);
  const {rows:[durableReservation]}=await pool.query("SELECT * FROM nevo_robinhood.privy_voucher_reservations WHERE job_id=$1",[renewalJob]);assert.equal(durableReservation.voucher_digest,newTyped.digest);assert.equal(durableReservation.proof_digest,generations[1].proof_digest);
+ // Exact fee review must reconstruct its inputs from persisted proof and
+ // reservation. The signed voucher below is created by an ephemeral CI key.
+ const feeAbi=new Interface(["function gasEstimateComponents(address,bool,bytes) returns(uint64,uint64,uint256,uint256)"]);
+ const feeProvider={...renewProvider,getFeeData:async()=>({maxFeePerGas:2n,maxPriorityFeePerGas:1n}),send:async method=>{if(method==="eth_estimateGas")return "0x64";assert.equal(method,"eth_call");return feeAbi.encodeFunctionResult("gasEstimateComponents",[90,10,1,1]);}};
+ const voucherSignature=await verifier.signTypedData(newTyped.domain,newTyped.types,newTyped.message);
+ const quoteArgs={...reservationArgs,provider:feeProvider,verifierSignature:voucherSignature,env:{...reservationArgs.env,STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED:"false",STANDARD_PRIVY_MAINNET_ENVELOPE_REVIEW_ENABLED:"true",STANDARD_PRIVY_EXACT_FEE_QUOTE_ENABLED:"true"}};
+ const quote=await reviewLockedPrivyMainnetEnvelope(quoteArgs);assert.equal(quote.status,"locked_mainnet_envelope_reviewed");
+ assert.equal(quote.proofDigest,generations[1].proof_digest);assert.equal(quote.voucherDigest,newTyped.digest);assert.equal(quote.maximumGasWei,"240");assert.equal(quote.nonce,0);
+ for(const field of ["paymentAuthorized","broadcast","executionReady","mainnetFeeBoundVerified","retryAllowed","signatureVerified"])assert.equal(quote[field],false);
+ assert.equal(quote.raw,undefined);assert.equal(quote.signature,undefined);
+ await assert.rejects(reviewLockedPrivyMainnetEnvelope({...quoteArgs,verifierSignature:await owner.signTypedData(newTyped.domain,newTyped.types,newTyped.message)}));
+ await assert.rejects(reviewLockedPrivyMainnetEnvelope({...quoteArgs,env:{...quoteArgs.env,STANDARD_PRIVY_RESERVATION_PROOF_DIGEST:generations[0].proof_digest}}),/proof unavailable/);
+ await assert.rejects(reviewLockedPrivyMainnetEnvelope({...quoteArgs,env:{...quoteArgs.env,STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED:"true"}}),/disabled/);
+ await assert.rejects(reviewLockedPrivyMainnetEnvelope({...quoteArgs,provider:{...feeProvider,getFeeData:async()=>({maxFeePerGas:10n,maxPriorityFeePerGas:1n})}}));
+ drift=true;await assert.rejects(reviewLockedPrivyMainnetEnvelope(quoteArgs));drift=false;
  renewHead={number:140,timestamp:secondDraft.consent.expiresAt+1,hash:id("post reservation head")};
  await assert.rejects(prepareLockedPrivyProductionConsent(renewArgs),/blocked by reservation/);
  const {rows:[renewalCounts]}=await pool.query("SELECT (SELECT count(*)::int FROM nevo_robinhood.privy_production_consents WHERE job_id=$1) AS proofs,(SELECT count(*)::int FROM nevo_robinhood.privy_execution_attempts WHERE job_id=$1) AS attempts,(SELECT count(*)::int FROM nevo_robinhood.confirmed_job_payments WHERE job_id=$1) AS payments",[renewalJob]);
@@ -224,3 +239,5 @@ import {reviewJournaledPrivyReceipt} from "./standard-privy-journal-recovery.mjs
 import {installPrivyExecutionSchema} from "./standard-privy-execution-schema.mjs";
 
 import {reserveLockedPrivyProductionVoucher} from "./standard-settlement-identity.mjs";
+
+import {reviewLockedPrivyMainnetEnvelope} from "./standard-settlement-identity.mjs";
