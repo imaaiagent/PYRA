@@ -137,13 +137,16 @@ test("real PostgreSQL Privy review separates provider identity, verifies owner s
  }finally{await pool.end();}
 });
 
-import {readManualPrivyReview,saveManualPrivyReview} from "./standard-privy-manual-review.mjs";
+import {readManualPrivyReview,saveManualPrivyReview,installManualPrivyReviewSchema} from "./standard-privy-manual-review.mjs";
 test("manual wallet review pins provider snapshots and requires current owner signature",async()=>{
  const url=process.env.ROBINHOOD_DATABASE_URL,pool=new pg.Pool({connectionString:url,max:2}),owner=Wallet.createRandom(),gas=Wallet.createRandom(),a=n=>"0x"+String(n).repeat(40),code="0x6000",agentId="987654410",vaultAddress=a(2),router=a(3);
  const env={STANDARD_PRIVY_MANUAL_REVIEW_ENABLED:"true",SETTLEMENT_PAUSED:"true",EXTERNAL_AGENT_ACCESS_MODE:"pilot",EXTERNAL_AGENT_PILOT_OWNERS:owner.address,ROUTER_TEST_OWNER:owner.address,STANDARD_PRIVY_TEST_AGENT_ID:agentId,ROBINHOOD_VAULT_ADDRESS:vaultAddress,ROUTER_ADDRESS:router,ROUTER_CODE_HASH:keccak256(code),STANDARD_PRIVY_TEST_WALLET_ADDRESS:gas.address,STANDARD_PRIVY_APP_ID:"manual-app",STANDARD_PRIVY_TEST_WALLET_ID:"manual-wallet",STANDARD_PRIVY_TEST_POLICY_ID:"manual-policy",STANDARD_PRIVY_REVIEWED_POLICY_DIGEST:"0x"+"ab".repeat(32),STANDARD_PRIVY_REVIEWED_WALLET_DIGEST:"0x"+"cd".repeat(32),STANDARD_PRIVY_EXPECTED_RUNTIME_SIGNER_ID:"runtime",STANDARD_PRIVY_EXPECTED_POLICY_OWNER_ID:"admin"};
  const provider={getNetwork:async()=>({chainId:4663n}),getBlock:async()=>({number:12,hash:"canonical"}),getCode:async x=>x===router?code:"0x"};
  const args={pool,provider,vault:{getAddress:async()=>vaultAddress,agents:async()=>({owner:owner.address,operator:router})},routerContract:{getAddress:async()=>router,vault:async()=>vaultAddress},agentId,sessionOwner:owner.address,env,now:100};
- try{await initializeRobinhoodSchema(pool,{ROBINHOOD_SCHEMA_APPLY:"true",ROBINHOOD_DATABASE_URL:url});await pool.query(await readFile(new URL("./standard-privy-wallet-reviews.sql",import.meta.url),"utf8"));
+ try{await initializeRobinhoodSchema(pool,{ROBINHOOD_SCHEMA_APPLY:"true",ROBINHOOD_DATABASE_URL:url});
+ const migration={pool,provider,env:{STANDARD_PRIVY_REVIEW_SCHEMA_ENABLED:"true",STANDARD_PRIVY_REVIEW_SCHEMA_ACK:"privy-review-v1",SETTLEMENT_PAUSED:"true"}};
+ await assert.rejects(installManualPrivyReviewSchema({...migration,env:{...migration.env,STANDARD_AGENT_EXECUTION_ENABLED:"true"}}),e=>e.reviewDiagnostic?.reason==="execution_gate");
+ assert.deepEqual(await installManualPrivyReviewSchema(migration),{status:"review_schema_applied",paymentAuthorized:false,broadcast:false});
  const preview=await readManualPrivyReview(args);assert.equal(preview.status,"review_available");assert.match(preview.message,/Provider external ID: absent/);
  const input={expiresAt:preview.expiresAt,signature:await owner.signMessage(preview.message)};
  await assert.rejects(saveManualPrivyReview({...args,input,clock:()=>500}));

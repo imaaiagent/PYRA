@@ -48,7 +48,7 @@ function authorized(value){const token=process.env.ENGINE_API_TOKEN;if(!token||t
 import {JsonRpcProvider,Contract,Wallet,parseEther,formatEther,ZeroAddress} from "ethers";
 const rpc=new JsonRpcProvider(robinhoodRpcUrl());
 const vault=new Contract(robinhoodVaultAddress(),["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)","function pay(uint256,uint256,uint256)","function count() view returns(uint256)"],rpc);
-if(process.env.STANDARD_PRIVY_REVIEW_SCHEMA_ENABLED==="true"){try{console.log("VERION Privy review schema",JSON.stringify(await installManualPrivyReviewSchema({pool,provider:rpc})));}catch{console.error("VERION Privy review schema blocked");}}
+if(process.env.STANDARD_PRIVY_REVIEW_SCHEMA_ENABLED==="true"){try{console.log("VERION Privy review schema",JSON.stringify(await installManualPrivyReviewSchema({pool,provider:rpc})));}catch(e){console.error("VERION Privy review schema blocked",JSON.stringify(e.reviewDiagnostic??{reason:"startup_check_failed"}));}}
 const operator=process.env.OPERATOR_ADDRESS;
 async function preflight(from,to,amount){
  if(!operator)throw Error("Operator not configured");

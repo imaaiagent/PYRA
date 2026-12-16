@@ -43,12 +43,24 @@ export async function saveManualPrivyReview({pool,provider,vault,routerContract,
 }
 // Explicit standalone schema installation; no auto-initialization or payment release.
 export async function installManualPrivyReviewSchema({pool,provider,env=process.env}){
- paused(env);
- if(env.STANDARD_PRIVY_REVIEW_SCHEMA_ENABLED!=="true"||env.STANDARD_PRIVY_REVIEW_SCHEMA_ACK!=="privy-review-v1"||(await provider.getNetwork()).chainId!==4663n)throw deny();
+ const blocked=(reason,details={})=>Object.assign(Error("Privy review schema blocked"),{reviewDiagnostic:{reason,...details}});
+ const activeFlags=flags.filter(k=>env[k]==="true");
+ if(env.SETTLEMENT_PAUSED!=="true"||env.STANDARD_AGENT_LOCAL_TEST==="true"||activeFlags.length)throw blocked("execution_gate",{activeFlags,paused:env.SETTLEMENT_PAUSED==="true",localTest:env.STANDARD_AGENT_LOCAL_TEST==="true"});
+ if(env.STANDARD_PRIVY_REVIEW_SCHEMA_ENABLED!=="true"||env.STANDARD_PRIVY_REVIEW_SCHEMA_ACK!=="privy-review-v1")throw blocked("explicit_migration_ack_required");
+ if((await provider.getNetwork()).chainId!==4663n)throw blocked("wrong_chain");
  const sql=await readFile(new URL("./standard-privy-wallet-reviews.sql",import.meta.url),"utf8"),c=await pool.connect();
+ let stage="begin";
  try{await c.query("BEGIN");await c.query("SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='25s'");await c.query("SELECT pg_advisory_xact_lock(4663,8135)");await c.query("SELECT pg_advisory_xact_lock(hashtext($1))",["verion-robinhood-schema"]);
+ stage="lock_tables";
  await c.query("LOCK TABLE nevo_robinhood.jobs,nevo_robinhood.payment_intents,nevo_robinhood.local_settlement_attempts,nevo_robinhood.router_intents,nevo_robinhood.standard_gas_wallets,nevo_robinhood.signer_provision_requests IN SHARE ROW EXCLUSIVE MODE");
- const {rows:[r]}=await c.query("SELECT EXISTS(SELECT 1 FROM nevo_robinhood.jobs WHERE status='approved') OR EXISTS(SELECT 1 FROM nevo_robinhood.router_intents WHERE status='reserved') OR EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents WHERE status IN ('prepared','signed','submitted','uncertain')) OR EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts WHERE state IN ('prepared','submitted')) AS blocked");if(r?.blocked!==false)throw deny();
- await c.query(sql);await c.query("COMMIT");return {status:"review_schema_applied",paymentAuthorized:false,broadcast:false};
- }catch(e){await c.query("ROLLBACK").catch(()=>{});throw e;}finally{c.release();}
+ stage="check_unresolved";
+ const {rows:[r]}=await c.query("SELECT EXISTS(SELECT 1 FROM nevo_robinhood.jobs WHERE status='approved') AS approved, EXISTS(SELECT 1 FROM nevo_robinhood.router_intents WHERE status='reserved') AS router, EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents WHERE status IN ('prepared','signed','submitted','uncertain')) AS legacy, EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts WHERE state IN ('prepared','submitted')) AS local");
+ if(!r||["approved","router","legacy","local"].some(k=>r[k]!==false))throw blocked("unresolved_settlement",{checks:Object.fromEntries(["approved","router","legacy","local"].map(k=>[k,r?.[k]!==false]))});
+ stage="apply_ddl";await c.query(sql);
+ stage="verify_guards";
+ const {rows}=await c.query("SELECT r.relname AS table_name,t.tgname AS trigger_name,t.tgenabled AS enabled FROM pg_trigger t JOIN pg_class r ON r.oid=t.tgrelid JOIN pg_namespace n ON n.oid=r.relnamespace WHERE n.nspname='nevo_robinhood' AND NOT t.tgisinternal");
+ const guards=[["standard_privy_wallet_reviews","guard_privy_wallet_review"],["standard_gas_wallets","guard_privy_review_other_identity"],["signer_provision_requests","guard_privy_review_other_identity"],["router_intents","guard_privy_review_voucher"]];
+ if(guards.some(([table,trigger])=>!rows.some(r=>r.table_name===table&&r.trigger_name===trigger&&["O","A"].includes(r.enabled))))throw blocked("guard_verification_failed");
+ stage="commit";await c.query("COMMIT");return {status:"review_schema_applied",paymentAuthorized:false,broadcast:false};
+ }catch(e){await c.query("ROLLBACK").catch(()=>{});if(e.reviewDiagnostic)throw e;throw blocked("database_error",{stage,sqlstate:typeof e.code==="string"&&/^[0-9A-Z]{5}$/.test(e.code)?e.code:"unknown"});}finally{c.release();}
 }
