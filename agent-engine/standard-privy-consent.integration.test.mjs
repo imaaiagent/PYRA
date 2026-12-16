@@ -240,6 +240,13 @@ test("full paused consent challenge, owner signature and durable journal using P
  await assert.rejects(reviewLockedPrivyMainnetEnvelope({...quoteArgs,env:{...quoteArgs.env,STANDARD_PRIVY_RESERVATION_PROOF_DIGEST:generations[0].proof_digest}}),/proof unavailable/);
  await assert.rejects(reviewLockedPrivyMainnetEnvelope({...quoteArgs,env:{...quoteArgs.env,STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED:"true"}}),/disabled/);
  await assert.rejects(reviewLockedPrivyMainnetEnvelope({...quoteArgs,provider:{...feeProvider,getFeeData:async()=>({maxFeePerGas:10n,maxPriorityFeePerGas:1n})}}));
+ const cappedQuote=await reviewLockedPrivyMainnetEnvelope({...quoteArgs,env:{...quoteArgs.env,STANDARD_PRIVY_ADAPTIVE_FEE_CAP_ENABLED:"true"},provider:{...feeProvider,getFeeData:async()=>({maxFeePerGas:10n,maxPriorityFeePerGas:1n})}});
+ assert.equal(cappedQuote.maximumGasWei,"480");
+ assert.equal(cappedQuote.gasLimit,"120");
+ assert.equal(cappedQuote.maxFeePerGasWei,"4");
+ assert.equal(cappedQuote.paymentAuthorized,false);
+ console.log("PASS adaptive exact voucher quote retains gas units and respects owner cap");
+
  drift=true;await assert.rejects(reviewLockedPrivyMainnetEnvelope(quoteArgs));drift=false;
  const {publicKey,privateKey}=generateKeyPairSync("rsa",{modulusLength:3072,publicExponent:65537});
  const pub=publicKey.export({format:"pem",type:"spki"}),priv=privateKey.export({format:"pem",type:"pkcs8"});
