@@ -24,8 +24,19 @@ function rpc(url){
  const req=new FetchRequest(url);req.timeout=15000;
  return new JsonRpcProvider(req,4663,{staticNetwork:false,batchMaxCount:1,cacheTimeout:-1});
 }
+// Prefer an explicitly configured bundler, otherwise probe the existing RPC.
+ // Neither URLs nor raw provider exceptions are emitted.
+export async function probeConfiguredBundler(env=process.env,{makeRpc=rpc,probe=probeBundler}={}){
+ let p,b;
+ const source=env.ROBINHOOD_BUNDLER_URL?"dedicated_bundler":env.ROBINHOOD_RPC_URL?"configured_rpc":"public_rpc";
+ try{
+  p=makeRpc(env.ROBINHOOD_RPC_URL||ROBINHOOD.rpcUrl);
+  b=makeRpc(env.ROBINHOOD_BUNDLER_URL||env.ROBINHOOD_RPC_URL||ROBINHOOD.rpcUrl);
+  const result=await probe({provider:p,bundler:b});
+  return {...result,source,paymentAuthorized:false,broadcast:false};
+ }catch{return {status:"rpc_probe_unavailable",source,paymentAuthorized:false,broadcast:false};}
+ finally{p?.destroy();b?.destroy();}
+}
 if(process.argv.includes("--probe")){
- const p=rpc(process.env.ROBINHOOD_RPC_URL||ROBINHOOD.rpcUrl);
- const b=rpc(process.env.ROBINHOOD_BUNDLER_URL||process.env.ROBINHOOD_RPC_URL||ROBINHOOD.rpcUrl);
- try{console.log("VERION AA capability",JSON.stringify(await probeBundler({provider:p,bundler:b})));}catch{console.log("VERION AA capability",JSON.stringify({status:"rpc_probe_unavailable",broadcast:false}));}finally{p.destroy();b.destroy();}
+ console.log("VERION AA capability",JSON.stringify(await probeConfiguredBundler()));
 }

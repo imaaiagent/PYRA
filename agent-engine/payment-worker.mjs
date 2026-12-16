@@ -1,3 +1,4 @@
+import {probeConfiguredBundler} from "./agent-aa-capability.mjs";
 import {auditRouterPilot} from "./router-pilot-readiness.mjs";
 import {assertRouterServiceRole} from "./router-queue-config.mjs";
 import {runRouterRuntimeTick} from "./router-runtime-pilot.mjs";
@@ -55,6 +56,11 @@ async function runDryRun(){
 for(const s of ["SIGINT","SIGTERM"])process.on(s,()=>{stop=true;});
 try{
  if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
+ // Opt-in observational check using existing Railway credentials. No AA
+ // signer, job reservation, UserOperation submission or migration is started.
+ if(process.env.AA_CAPABILITY_PROBE_ENABLED==="true"){
+  console.log("VERION AA capability",JSON.stringify(await probeConfiguredBundler()));
+ }
  if(process.env.ROUTER_READINESS_AUDIT_ENABLED==="true")await auditRouterPilot({pool,provider:provider,role:"relayer"});
  if(routerMode){
   console.log("Restricted router payment worker; legacy paths disabled");
