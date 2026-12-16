@@ -1,11 +1,12 @@
 import {readFileSync} from "node:fs";
+import {pathToFileURL} from "node:url";
 import {JsonRpcProvider,getAddress} from "ethers";
 import pg from "pg";
 import {feeRouteIdentity as d,verifyFeeRouteRelease} from "./protocol-fee-release.mjs";
 import {prepareRouterCandidate} from "./router-settlement.mjs";
 import {readSettlementIdentity} from "./standard-settlement-identity.mjs";
 import {privySnapshotDigest} from "./standard-privy-readonly.mjs";
-import {inspectFeeProviderSnapshots,probeFeeWalletIdentity,feeWalletReviewMessage} from "./protocol-fee-wallet-binding.mjs";
+import {inspectFeeProviderSnapshots,probeFeeWalletIdentity} from "./protocol-fee-wallet-binding.mjs";
 const target=JSON.parse(readFileSync(new URL("../docs/protocol-fee-pilot-candidate.json",import.meta.url)));
 const closed={paymentAuthorized:false,broadcast:false,collectionEnabled:false,productionActivated:false,providerEnforcementVerified:false};
 const valid=x=>typeof x==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
@@ -46,4 +47,17 @@ export async function preflightFeePilot({pool,provider,env=process.env,fetchImpl
  // Evidence is a point-in-time read, not a reservation; recheck at execution.
  return {...closed,status:"pilot_preflight_observed",jobId:target.jobId,policyDigest:binding.policyDigest,walletDigest:binding.walletDigest,verifiedBlock:observed.block,rewardWei:target.rewardWei,feeWei:target.feeWei,remaining:["durable owner identity review","provider enforcement","trusted worker integration","exact network fee quote","fresh job-specific payment authorization"]};
  }catch{if(c)await c.query("ROLLBACK").catch(()=>{});return {...closed,status:"pilot_preflight_blocked",stage};}finally{if(c)c.release();}
+}
+
+// Explicit CLI only; importing this module never makes network calls.
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
+ let provider,pool;
+ try{
+ const env=process.env;
+ if(!env.ROBINHOOD_DATABASE_URL||env.VERION_PROTOCOL_FEE_PREFLIGHT_ENABLED!=="true")throw deny();
+ const rpc=env.ROBINHOOD_RPC_URL||"https://rpc.mainnet.chain.robinhood.com";
+ if(new URL(rpc).protocol!=="https:")throw deny();
+ provider=new JsonRpcProvider(rpc);pool=new pg.Pool({connectionString:env.ROBINHOOD_DATABASE_URL,max:1,connectionTimeoutMillis:5000});
+ const result=await preflightFeePilot({pool,provider,env});console.log(JSON.stringify(result));if(result.status!=="pilot_preflight_observed")process.exitCode=1;
+ }catch{console.log(JSON.stringify({...closed,status:"pilot_preflight_blocked",stage:"cli_configuration"}));process.exitCode=1;}finally{provider?.destroy();if(pool)await pool.end();}
 }
