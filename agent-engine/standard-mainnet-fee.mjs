@@ -65,3 +65,19 @@ export async function previewStandardMainnetBudget({provider,txHash,proposedGasC
  if(!latest?.hash||latest.number<head.number||latest.timestamp<head.timestamp||latest.timestamp-head.timestamp>15||(await provider.getBlock(head.number))?.hash!==head.hash)throw Error("Stale fee sample");
  return {status:"historical_reference_budget_observed",historicalTxHash:txHash,historicalActualFeeWei:previous.actualFeeWei,historicalGasLimit:previous.gasLimit,referenceGasLimit:String(referenceGasLimit),currentMaxFeePerGasWei:String(fees.maxFeePerGas),referenceEnvelopeWei:String(referenceEnvelope),proposedGasCapWei,referenceWithinProposedCap:referenceEnvelope<=cap,block:head.number,blockHash:head.hash,exactSettlementQuote:false,mainnetFeeBoundVerified:false,paymentAuthorized:false,broadcast:false,executionReady:false};
 }
+
+
+// Conservative pre-reservation planning, never a guarantee of exact gas.
+// The observed settlement floor must be configured from real settlement
+// evidence; a cheap router view or unrelated historical payment is not enough.
+export async function reviewDynamicGasBudget({provider,gasWallet,observedSettlementGasUnits,ownerGasCapWei}){
+ if(!/^[1-9][0-9]{0,9}$/.test(observedSettlementGasUnits||"")||! /^[1-9][0-9]{0,77}$/.test(ownerGasCapWei||"")||(await provider.getNetwork()).chainId!==4663n)throw Error("Invalid dynamic gas budget");
+ const head=await provider.getBlock("latest");
+ if(!head?.hash||!Number.isSafeInteger(head.timestamp)||typeof head.baseFeePerGas!=="bigint"||head.baseFeePerGas<=0n)throw Error("Missing fee sample");
+ const [price,balance]=await Promise.all([provider.getFeeData(),provider.getBalance(gasWallet,head.number)]);
+ if(typeof price.maxFeePerGas!=="bigint"||price.maxFeePerGas<head.baseFeePerGas||typeof price.maxPriorityFeePerGas!=="bigint"||price.maxPriorityFeePerGas<0n||price.maxPriorityFeePerGas>price.maxFeePerGas||typeof balance!=="bigint"||balance<0n)throw Error("Invalid fee sample");
+ const units=BigInt(observedSettlementGasUnits),gasLimit=(units*120n+99n)/100n,cap=BigInt(ownerGasCapWei),envelope=gasLimit*price.maxFeePerGas;
+ const latest=await provider.getBlock("latest");
+ if(!latest?.hash||latest.number<head.number||latest.timestamp<head.timestamp||latest.timestamp-head.timestamp>15||(await provider.getBlock(head.number))?.hash!==head.hash)throw Error("Stale fee sample");
+ return {status:envelope>cap?"waiting_for_gas_budget":balance<cap?"waiting_for_gas_funding":"planning_budget_covered",observedSettlementGasUnits,planningGasLimit:String(gasLimit),currentMaxFeePerGasWei:String(price.maxFeePerGas),planningEnvelopeWei:String(envelope),ownerGasCapWei,gasWalletBalanceWei:String(balance),block:head.number,exactSettlementQuote:false,paymentAuthorized:false,broadcast:false};
+}
