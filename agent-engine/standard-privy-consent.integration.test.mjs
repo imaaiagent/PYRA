@@ -83,8 +83,15 @@ test("full paused consent challenge, owner signature and durable journal using P
  await assert.rejects(pool.query("UPDATE nevo_robinhood.privy_execution_attempts SET nonce=1 WHERE job_id=$1",[jobId]),/immutable/);
  await assert.rejects(pool.query("DELETE FROM nevo_robinhood.privy_execution_attempts WHERE job_id=$1",[jobId]),/immutable/);
  await assert.rejects(pool.query("UPDATE nevo_robinhood.jobs SET status='approved' WHERE id=$1",[jobId]),/immutable/);
+ const recoveryEnv={...env,STANDARD_PRIVY_JOURNAL_RECOVERY_ENABLED:"true",STANDARD_PRIVY_RECEIPT_REVIEW_ENABLED:"true"};
+ const recoveryArgs={pool,provider,env:recoveryEnv};
+ const unresolved=await reviewJournaledPrivyReceipt(recoveryArgs);assert.equal(unresolved.status,"hash_unresolved");assert.equal(unresolved.retryAllowed,false);assert.equal(unresolved.accountingUpdated,false);
+ assert.equal((await reviewJournaledPrivyReceipt({...recoveryArgs,env:{...recoveryEnv,STANDARD_AGENT_EXECUTION_ENABLED:"true"}})).status,"disabled");
  const txHash=id("synthetic receipt hash");
  await pool.query("INSERT INTO nevo_robinhood.privy_execution_hashes(job_id,tx_hash) VALUES($1,$2)",[jobId,txHash]);
+ const absent=await reviewJournaledPrivyReceipt({...recoveryArgs,provider:{...provider,getTransaction:async()=>null}});assert.equal(absent.status,"receipt_unresolved");assert.equal(absent.txHash,txHash);assert.equal(absent.retryAllowed,false);
+ const mismatched=await reviewJournaledPrivyReceipt({...recoveryArgs,provider:{...provider,getTransaction:async()=>({hash:txHash,from:b.owner,chainId:4663n,type:2,nonce:0,value:0n,to:b.router,accessList:[]})}});assert.equal(mismatched.status,"journal_recovery_blocked");assert.equal(mismatched.accountingUpdated,false);
+
  await assert.rejects(pool.query("UPDATE nevo_robinhood.privy_execution_hashes SET tx_hash=$2 WHERE job_id=$1",[jobId,id("replacement")]),/immutable/);
  const receiptSql="INSERT INTO nevo_robinhood.privy_execution_receipts(job_id,tx_hash,status,block_number,block_hash,actual_fee_wei) VALUES($1,$2,$3,$4,$5,$6)";
  const receipt=[jobId,txHash,"reverted_receipt_observed",110,id("receipt block"),20];
@@ -113,3 +120,5 @@ test("pilot job discovery is read-only and excludes wrong epoch, recipient and r
  const prior=queries.length;assert.equal((await discoverPrivyPilotJobs({...args,env:{...env,STANDARD_PRIVY_JOB_DISCOVERY_ENABLED:"false"}})).status,"disabled");
  assert.equal((await discoverPrivyPilotJobs({...args,audit:async()=>({...await audit(),policyExpired:true})})).status,"policy_not_ready");assert.equal(queries.length,prior);
 });
+
+import {reviewJournaledPrivyReceipt} from "./standard-privy-journal-recovery.mjs";
