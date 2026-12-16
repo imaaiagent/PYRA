@@ -14,6 +14,8 @@ export async function installPrivyExecutionSchema({pool,provider,env=process.env
  if(env.STANDARD_PRIVY_EXECUTION_SCHEMA_ENABLED!=="true"||!["privy-execution-journal-v1","privy-execution-journal-v2"].includes(env.STANDARD_PRIVY_EXECUTION_SCHEMA_ACK)||env.SETTLEMENT_PAUSED!=="true"||env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||env.STANDARD_PRIVY_CONSENT_RENEWAL_ENABLED==="true"||flags.some(k=>env[k]==="true")||!env.ROBINHOOD_DATABASE_URL||pool?.options?.connectionString!==env.ROBINHOOD_DATABASE_URL)throw Error("Execution schema disabled");
  if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong migration chain");
  const v2=env.STANDARD_PRIVY_EXECUTION_SCHEMA_ACK==="privy-execution-journal-v2";
+ const handoff=env.STANDARD_PRIVY_HANDOFF_SCHEMA_ENABLED==="true";
+ if(handoff&&(!v2||env.STANDARD_PRIVY_HANDOFF_SCHEMA_ACK!=="encrypted-voucher-schema-v1"||["STANDARD_PRIVY_HANDOFF_ENABLED","STANDARD_PRIVY_ATTEMPT_STAGE_ENABLED","STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED","STANDARD_PRIVY_HASH_RECONCILIATION_ENABLED","STANDARD_PRIVY_ACCOUNTING_ENABLED"].some(k=>env[k]==="true")))throw Error("Handoff schema disabled");
  const sql=await readFile(new URL("./privy-execution-journal.sql",import.meta.url),"utf8"),c=await pool.connect();
  try{
  await c.query("BEGIN");
@@ -49,6 +51,13 @@ export async function installPrivyExecutionSchema({pool,provider,env=process.env
  await verify(c,[...prerequisites,...installed,...v2Guards]);
  const {rows:[constraints]}=await c.query("SELECT count(*)::int AS count FROM pg_constraint WHERE connamespace='nevo_robinhood'::regnamespace AND ((conrelid='nevo_robinhood.privy_execution_attempts'::regclass AND conname='privy_attempt_consent_generation_fk' AND contype='f' AND convalidated) OR (conrelid='nevo_robinhood.privy_voucher_reservations'::regclass AND conname='privy_voucher_consent_generation_fk' AND contype='f' AND convalidated))");
  if(constraints?.count!==2)throw Error("Consent generation constraints missing");
+ if(handoff){
+ const {rows:[h]}=await c.query("SELECT to_regclass('nevo_robinhood.privy_voucher_handoffs') IS NOT NULL AS present");
+ if(h?.present===false)await c.query(await readFile(new URL("./privy-voucher-handoffs.sql",import.meta.url),"utf8"));
+ else if(h?.present===true)await c.query("LOCK TABLE nevo_robinhood.privy_voucher_handoffs IN SHARE ROW EXCLUSIVE MODE");
+ else throw Error("Handoff schema unknown");
+ await verify(c,[["privy_voucher_handoffs","guard_privy_voucher_handoff"]]);
+ }
  const {rows:[proofs]}=await c.query("SELECT EXISTS((SELECT * FROM privy_consents_before EXCEPT ALL SELECT * FROM nevo_robinhood.privy_production_consents) UNION ALL (SELECT * FROM nevo_robinhood.privy_production_consents EXCEPT ALL SELECT * FROM privy_consents_before)) AS changed");
  if(proofs?.changed!==false)throw Error("Existing consent evidence changed");
  }
@@ -58,6 +67,6 @@ export async function installPrivyExecutionSchema({pool,provider,env=process.env
  const {rows:[counts]}=await c.query("SELECT (SELECT count(*)::int FROM nevo_robinhood.privy_execution_attempts) AS attempts,(SELECT count(*)::int FROM nevo_robinhood.privy_execution_hashes) AS hashes,(SELECT count(*)::int FROM nevo_robinhood.privy_execution_receipts) AS receipts");
  if(!state.attempts&&Object.values(counts).some(x=>x!==0))throw Error("Unexpected execution rows");
  await c.query("COMMIT");
- return {status:v2?(upgraded?"execution_schema_v2_applied":"execution_schema_v2_already_applied"):(state.attempts?"already_applied":"execution_schema_applied"),ledgerPreserved:true,...(v2?{consentsPreserved:true}:{}),counts,paymentAuthorized:false,broadcast:false,executionReady:false};
+ return {status:v2?(upgraded?"execution_schema_v2_applied":"execution_schema_v2_already_applied"):(state.attempts?"already_applied":"execution_schema_applied"),ledgerPreserved:true,...(v2?{consentsPreserved:true}:{}),...(handoff?{handoffSchemaInstalled:true}:{}),counts,paymentAuthorized:false,broadcast:false,executionReady:false};
  }catch(e){await c.query("ROLLBACK").catch(()=>{});throw e;}finally{c.release();}
 }
