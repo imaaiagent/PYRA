@@ -19,10 +19,63 @@
   "paymentAuthorized": false,
   "broadcast": false,
   "blockers": [
-    "Canonical backend job, evidence and attempt verification",
-    "Read-only Privy policy/wallet snapshot and owner/signer enforcement verification",
-    "Trusted production worker integration and full gas quote",
-    "Fresh exact-job owner payment authorization"
+    "Vault daily remaining budget is zero; respect daily rollover and recheck",
+    "Router total budget exhausted; owner-approved new policy epoch required",
+    "Production migration and trusted worker integration not deployed",
+    "Provider enforcement and canonical full preflight still unverified",
+    "Full network fee quote and separate fresh job-specific payment authorization"
   ],
-  "feeWalletAddress": "0xb455986ce4644C7d29292CCdbfF22778e99aB321"
+  "feeWalletAddress": "0xb455986ce4644C7d29292CCdbfF22778e99aB321",
+  "operatorObserved": {
+    "source": "Owner-provided screenshots of read-only diagnostics run over production SSH; point-in-time observations, not independently attested release proofs.",
+    "database": {
+      "jobFound": true,
+      "status": "pending",
+      "payerMatches": true,
+      "workerMatches": true,
+      "rewardMatches": true,
+      "evidenceMatches": true,
+      "alreadyApproved": false,
+      "checkedConflictTables": [
+        "payment_intents",
+        "router_intents",
+        "local_settlement_attempts",
+        "native_settlement_reservations",
+        "settlement_reservations",
+        "external_job_proposals",
+        "privy_production_consents",
+        "privy_voucher_reservations",
+        "privy_execution_attempts"
+      ],
+      "observedConflictCount": 0,
+      "missingObservedTable": "protocol_fee_attempts"
+    },
+    "provider": {
+      "walletHTTP": 200,
+      "policyHTTP": 200,
+      "ownerMatches": true,
+      "policyMatches": true,
+      "signerMatches": true,
+      "overrideMatches": true,
+      "policyOwnerMatches": true,
+      "reportedAddress": "0xb455986ce4644C7d29292CCdbfF22778e99aB321"
+    },
+    "chain": {
+      "chainId": 4663,
+      "priorObservedBlock": 139580067,
+      "alreadySettled": false,
+      "routerCodeMatches": true,
+      "routeCodeMatches": true,
+      "routerTotalWei": "10000000000000",
+      "routerSpentTotalWei": "10000000000000",
+      "vaultBalanceWei": "70000000000000",
+      "vaultDailyRemainingWei": "0",
+      "vaultMaxPaymentWei": "10000000000000",
+      "legacyEscrowWei": "5000000000000",
+      "legacyBountyWei": "0",
+      "currentEpoch": "3",
+      "feeWalletBalanceWei": "0",
+      "resetSimulationRun": false
+    }
+  }
 }
