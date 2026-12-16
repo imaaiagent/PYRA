@@ -74,3 +74,33 @@ test("unsigned consent challenge cannot bypass the paused journal and owner pilo
  await assert.rejects(prepareLockedPrivyProductionConsent({...args,sessionOwner:"0x"+"2".repeat(40)}));
  assert.equal(calls,0);
 });
+
+import {Interface,Transaction,keccak256} from "ethers";
+import {ROUTER_ABI} from "./router-settlement.mjs";
+import {reviewReservedPrivyMainnetEnvelope} from "./standard-privy-production-signing.mjs";
+test("production-shaped exact fee and signed envelope review rejects reservation, gas, nonce and signer mismatch",async()=>{
+ const owner=Wallet.createRandom(),gasWallet=Wallet.createRandom(),verifier=Wallet.createRandom(),a=n=>"0x"+String(n).repeat(40),code="0x6000";
+ const binding={provider:"privy",state:"identity_reviewed",agentId:"2",owner:owner.address.toLowerCase(),vault:a(1),router:a(2),gasWallet:gasWallet.address.toLowerCase(),routerCodeHash:keccak256(code),appId:"app",walletId:"wallet",policyId:"policy",policyDigest:id("policy"),walletDigest:id("wallet"),signerId:"runtime",policyOwnerId:"admin"};
+ binding.internalReference=standardPrivyExternalId(binding);
+ const consent={chainId:4663,owner:binding.owner,vault:binding.vault,router:binding.router,gasWallet:binding.gasWallet,routerCodeHash:binding.routerCodeHash,verifier:verifier.address,payer:"2",worker:"1",jobId:"12345678-1234-4234-8234-123456789abc",rewardWei:"1000",maxGasWei:"500",expiresAt:440};
+ const epoch="3",evidenceDigest=id("result"),proofArgs={binding,consent,epoch,evidenceDigest},message=privyProductionConsentMessage(proofArgs),signature=await owner.signMessage(message),head={number:100,hash:id("head"),timestamp:200};
+ const journal={job_id:consent.jobId,payer_agent:"2",epoch,evidence_digest:evidenceDigest,consent,signature,proof_digest:id(message),policy_digest:binding.policyDigest,wallet_digest:binding.walletDigest,reviewed_block:100,reviewed_block_hash:head.hash,reviewed_at:200,expires_at:440};
+ const typed=routerTypedData({routerAddress:consent.router,job:{id:consent.jobId,payer_agent:"2",worker_agent:"1",reward_wei:"1000",result_digest:evidenceDigest.slice(2)},epoch,deadline:400});
+ const candidate={jobId:consent.jobId,owner:binding.owner,verifier:verifier.address,head,typed};
+ const verifierSignature=await verifier.signTypedData(typed.domain,typed.types,typed.message);
+ const observation={now:200,chainId:4663,block:100,blockHash:head.hash,canonical:true,evidenceRechecked:true,noConflictingPayments:true,providerSnapshotsMatch:true,policyDigest:binding.policyDigest,walletDigest:binding.walletDigest,routerCodeHash:binding.routerCodeHash,epoch,policyExpiresAt:600,recipientAllowed:true,legacyGasDisabled:true,legacyEscrowRetainedWei:"0",owner:binding.owner,vaultOperator:binding.router,gasWallet:binding.gasWallet,verifier:verifier.address,remainingRewardWei:"1000",gasWalletBalanceWei:"500",estimatedGasWei:null,nonce:0,pendingNonce:0,journalBlockCanonical:true,journalBlockHash:head.hash};
+ const reservation={job_id:consent.jobId,proof_digest:journal.proof_digest,voucher_digest:typed.digest,reserved_at:200,deadline:400,maximum_fee_wei:"500"};
+ const feeAbi=new Interface(["function gasEstimateComponents(address,bool,bytes) returns(uint64,uint64,uint256,uint256)"]);
+ const provider={getNetwork:async()=>({chainId:4663n}),getBlock:async()=>head,getCode:async addr=>addr.toLowerCase()===binding.gasWallet?"0x":code,getFeeData:async()=>({maxFeePerGas:2n,maxPriorityFeePerGas:1n}),getBalance:async()=>500n,getTransactionCount:async()=>0,send:async method=>{if(method==="eth_estimateGas")return "0x64";assert.equal(method,"eth_call");return feeAbi.encodeFunctionResult("gasEstimateComponents",[90,10,1,1]);}};
+ const env={STANDARD_PRIVY_MAINNET_ENVELOPE_REVIEW_ENABLED:"true",STANDARD_PRIVY_EXACT_FEE_QUOTE_ENABLED:"true",SETTLEMENT_PAUSED:"true",STANDARD_PRIVY_CREDENTIAL_SCOPE:"read_only",STANDARD_PRIVY_RESERVATION_ESCROW_ACK_WEI:"0"};
+ const args={provider,binding,journal,candidate,observation,verifierSignature,reservation,env};
+ const preview=await reviewReservedPrivyMainnetEnvelope(args);
+ assert.equal(preview.status,"mainnet_unsigned_envelope_reviewed");assert.equal(preview.maximumGasWei,"240");
+ const attempt={job_id:consent.jobId,proof_digest:journal.proof_digest,gas_wallet:binding.gasWallet,nonce:0,envelope_digest:preview.envelopeDigest,maximum_fee_wei:"240",prepared_at:200};
+ const tx={type:2,chainId:4663,to:binding.router,value:0n,nonce:0,gasLimit:120n,maxFeePerGas:2n,maxPriorityFeePerGas:1n,data:new Interface(ROUTER_ABI).encodeFunctionData("settle",[typed.message,verifierSignature]),accessList:[]};
+ const raw=await gasWallet.signTransaction(tx),checked=await reviewReservedPrivyMainnetEnvelope({...args,attempt,raw});
+ assert.equal(checked.status,"mainnet_signed_envelope_reviewed");assert.equal(checked.txHash,Transaction.from(raw).hash);
+ assert.equal(checked.signatureVerified,true);assert.equal(checked.raw,undefined);
+ for(const k of ["paymentAuthorized","broadcast","executionReady","mainnetFeeBoundVerified"])assert.equal(checked[k],false);
+ for(const change of [{raw},{reservation:{...reservation,voucher_digest:id("wrong")}},{observation:{...observation,pendingNonce:1}},{attempt:{...attempt,maximum_fee_wei:"241"},raw},{attempt,raw:await owner.signTransaction(tx)},{attempt,raw:await gasWallet.signTransaction({...tx,gasLimit:121n})},{provider:{...provider,getFeeData:async()=>({maxFeePerGas:10n,maxPriorityFeePerGas:1n})}},{env:{...env,STANDARD_PRIVY_RESERVATION_ESCROW_ACK_WEI:"1"}},{env:{...env,PAYMENT_EXECUTION_ENABLED:"true"}}])await assert.rejects(reviewReservedPrivyMainnetEnvelope({...args,...change}));
+});
