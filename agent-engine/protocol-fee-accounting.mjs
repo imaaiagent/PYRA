@@ -1,4 +1,5 @@
 import {getAddress} from "ethers";
+import {readJournaledFeeIdentity} from "./protocol-fee-wallet-journal.mjs";
 import {reviewJournaledFeeReceipt} from "./protocol-fee-journal-recovery.mjs";
 import {feeRouteIdentity as d} from "./protocol-fee-release.mjs";
 const base={paymentAuthorized:false,broadcast:false,retryAllowed:false,collectionEnabled:false,accountingUpdated:false};
@@ -38,12 +39,12 @@ export async function persistReviewedFeeOutcome(c,{observed:o,reservation:r,atte
  }else if(state?.status!=="pending"||payments.length||links.length||revenues.length)throw Error("Reverted fee outcome cannot produce payment or revenue");
  return {...base,status:old?"fee_accounting_already_recorded":"fee_accounting_recorded",accountingUpdated:!old,jobId:job.id,txHash:o.txHash,jobCompleted:success,feeWei:fee,actualNetworkFeeWei:o.actualNetworkFeeWei};
 }
-// Internal candidate, not called at startup or from any API. The binding must
-// originate from a future separately reviewed, durable fee-wallet identity;
-// do not reuse the old zero-value Privy policy or pass browser input here.
-export async function reconcileJournaledFeeAccounting({pool,provider,binding,env=process.env}={}){
+// Internal candidate, not called at startup or from any API. Reload the
+// historical signed fee-wallet identity from locked durable storage.
+// No browser-supplied binding or legacy wallet is accepted.
+export async function reconcileJournaledFeeAccounting({pool,provider,env=process.env}={}){
  const jobId=env.VERION_PROTOCOL_FEE_ACCOUNTING_JOB_ID;
- if(env.VERION_PROTOCOL_FEE_ACCOUNTING_ENABLED!=="true"||env.VERION_PROTOCOL_FEE_ACCOUNTING_ACK!=="canonical-paid-route-receipt-v1"||env.SETTLEMENT_PAUSED!=="true"||env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||flags.some(k=>env[k]==="true")||!uuid(jobId)||!hash(env.VERION_PROTOCOL_FEE_ACCOUNTING_PROOF_DIGEST)||!env.ROBINHOOD_DATABASE_URL||pool?.options?.connectionString!==env.ROBINHOOD_DATABASE_URL||!binding?.policyId||binding.policyId!==env.VERION_PROTOCOL_FEE_POLICY_ID||!env.STANDARD_PRIVY_TEST_POLICY_ID||binding.policyId===env.STANDARD_PRIVY_TEST_POLICY_ID)return {...base,status:"disabled"};
+ if(env.VERION_PROTOCOL_FEE_ACCOUNTING_ENABLED!=="true"||env.VERION_PROTOCOL_FEE_ACCOUNTING_ACK!=="canonical-paid-route-receipt-v1"||env.SETTLEMENT_PAUSED!=="true"||env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||flags.some(k=>env[k]==="true")||!uuid(jobId)||!hash(env.VERION_PROTOCOL_FEE_ACCOUNTING_PROOF_DIGEST)||!env.ROBINHOOD_DATABASE_URL||pool?.options?.connectionString!==env.ROBINHOOD_DATABASE_URL||!env.VERION_PROTOCOL_FEE_POLICY_ID||!env.STANDARD_PRIVY_TEST_POLICY_ID||env.VERION_PROTOCOL_FEE_POLICY_ID===env.STANDARD_PRIVY_TEST_POLICY_ID||env.VERION_PROTOCOL_FEE_BROADCAST_ENABLED==="true")return {...base,status:"disabled"};
  const c=await pool.connect();
  try{
  await c.query("BEGIN");await c.query("SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='15s'; SET LOCAL idle_in_transaction_session_timeout='45s'");
@@ -53,6 +54,9 @@ export async function reconcileJournaledFeeAccounting({pool,provider,binding,env
  const {rows:[attempt]}=await c.query("SELECT * FROM nevo_robinhood.protocol_fee_attempts WHERE job_id=$1",[jobId]);
  const {rows:[hashRecord]}=await c.query("SELECT * FROM nevo_robinhood.protocol_fee_hashes WHERE job_id=$1",[jobId]);
  if(!job||!reservation||reservation.proof_digest!==env.VERION_PROTOCOL_FEE_ACCOUNTING_PROOF_DIGEST||!attempt)throw Error("Missing exact fee accounting journal");
+ const identity=await readJournaledFeeIdentity({client:c,jobId});
+ if(!identity||identity.binding.policyId!==env.VERION_PROTOCOL_FEE_POLICY_ID||identity.legacy.policyId!==env.STANDARD_PRIVY_TEST_POLICY_ID||identity.binding.agentId!==job.payer_agent||identity.binding.rewardWei!==job.reward_wei||identity.binding.feeWei!==String(reservation.fee_wei)||identity.reviewedAt>Number(reservation.reserved_at)||identity.expiresAt<=Number(reservation.reserved_at))throw Error("Fee wallet journal mismatch");
+ const binding=identity.binding;
  const observed=await reviewJournaledFeeReceipt({provider,binding,reservation,attempt,hashRecord,job});
  if(!["protocol_fee_receipt_observed","fee_receipt_reverted"].includes(observed.status)){await c.query("ROLLBACK");return {...base,status:observed.status};}
  const result=await persistReviewedFeeOutcome(c,{observed,reservation,attempt,job});
