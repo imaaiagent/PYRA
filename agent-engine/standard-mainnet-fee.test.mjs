@@ -1,3 +1,4 @@
+import {quoteProtocolFee} from "./protocol-fee-quote.mjs";
 import test from "node:test";import assert from "node:assert/strict";import {Interface,keccak256} from "ethers";
 import {probeStandardMainnetFee,auditStandardMainnetFeeReceipt,previewStandardMainnetBudget,reviewDynamicGasBudget,selectBudgetedFee} from "./standard-mainnet-fee.mjs";
 const router="0x"+"11".repeat(20),vault="0x"+"22".repeat(20),code="0x6000",view=new Interface(["function vault() view returns(address)"]),node=new Interface(["function gasEstimateComponents(address,bool,bytes) returns(uint64,uint64,uint256,uint256)"]);
@@ -73,4 +74,18 @@ test("adaptive fee cap preserves gas limit and signed owner maximum with base fe
  assert.equal(result.planningEnvelopeWei,String(fit.maximumFeeWei));
  assert.equal(result.exactSettlementQuote,false);
  assert.equal(result.paymentAuthorized,false);
+});
+
+
+test("protocol revenue quote is explicit, adds fee without reducing worker reward, and cannot authorize collection",()=>{
+ const args={rewardWei:"10000000000000",maxNetworkFeeWei:"10000000000000",feeBps:100,treasuryAddress:router,maxTotalWei:"20100000000000"};
+ const quote=quoteProtocolFee(args);
+ assert.equal(quote.rewardWei,args.rewardWei);
+ assert.equal(quote.platformFeeWei,"100000000000");
+ assert.equal(quote.maximumTotalWei,"20100000000000");
+ assert.equal(quote.withinOwnerCap,true);
+ for(const field of ["collectionEnabled","paymentAuthorized","broadcast"])assert.equal(quote[field],false);
+ assert.equal(quoteProtocolFee({...args,maxTotalWei:"20000000000000"}).withinOwnerCap,false);
+ assert.equal(quoteProtocolFee({...args,feeBps:0}).platformFeeWei,"0");
+ for(const change of [{feeBps:undefined},{feeBps:-1},{feeBps:10001},{feeBps:0.5},{treasuryAddress:"0x"+"0".repeat(40)},{treasuryAddress:undefined},{rewardWei:"0"},{maxTotalWei:"-1"},{maxNetworkFeeWei:"1.5"}])assert.throws(()=>quoteProtocolFee({...args,...change}));
 });
