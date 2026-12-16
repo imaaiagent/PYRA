@@ -1,4 +1,4 @@
-import {quoteProtocolFee} from "./protocol-fee-quote.mjs";
+import {quoteProtocolFee,quoteVerionProtocolFee,VERION_PROTOCOL_FEE_BPS} from "./protocol-fee-quote.mjs";
 import test from "node:test";import assert from "node:assert/strict";import {Interface,keccak256} from "ethers";
 import {probeStandardMainnetFee,auditStandardMainnetFeeReceipt,previewStandardMainnetBudget,reviewDynamicGasBudget,selectBudgetedFee} from "./standard-mainnet-fee.mjs";
 const router="0x"+"11".repeat(20),vault="0x"+"22".repeat(20),code="0x6000",view=new Interface(["function vault() view returns(address)"]),node=new Interface(["function gasEstimateComponents(address,bool,bytes) returns(uint64,uint64,uint256,uint256)"]);
@@ -88,4 +88,20 @@ test("protocol revenue quote is explicit, adds fee without reducing worker rewar
  assert.equal(quoteProtocolFee({...args,maxTotalWei:"20000000000000"}).withinOwnerCap,false);
  assert.equal(quoteProtocolFee({...args,feeBps:0}).platformFeeWei,"0");
  for(const change of [{feeBps:undefined},{feeBps:-1},{feeBps:10001},{feeBps:0.5},{treasuryAddress:"0x"+"0".repeat(40)},{treasuryAddress:undefined},{rewardWei:"0"},{maxTotalWei:"-1"},{maxNetworkFeeWei:"1.5"}])assert.throws(()=>quoteProtocolFee({...args,...change}));
+});
+
+test("VERION quote uses fixed 0.2 percent and requires explicit total cap and treasury",()=>{
+ const args={rewardWei:"10000000000000",maxNetworkFeeWei:"10000000000000",treasuryAddress:router,maxTotalWei:"20020000000000"};
+ const quote=quoteVerionProtocolFee({...args,feeBps:10000});
+ assert.equal(VERION_PROTOCOL_FEE_BPS,20);
+ assert.equal(quote.feeBps,20);
+ assert.equal(quote.platformFeeWei,"20000000000");
+ assert.equal(quote.rewardWei,args.rewardWei);
+ assert.equal(quote.maximumTotalWei,"20020000000000");
+ assert.equal(quote.withinOwnerCap,true);
+ assert.equal(quoteVerionProtocolFee({...args,maxTotalWei:"20000000000000"}).withinOwnerCap,false);
+ assert.equal(quote.collectionEnabled,false);
+ assert.equal(quote.paymentAuthorized,false);
+ assert.equal(quote.broadcast,false);
+ assert.throws(()=>quoteVerionProtocolFee({...args,treasuryAddress:undefined}));
 });
