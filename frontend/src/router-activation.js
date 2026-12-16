@@ -1,4 +1,5 @@
 import {Contract,Interface,getAddress,keccak256,parseEther,ZeroAddress} from "ethers";
+import {buildExistingRouterRenewal} from "./router-policy-plan.js";
 import {VAULT_ABI} from "./elysium-mainnet.js";
 const routerAbi=["function vault() view returns(address)","function policy(uint256) view returns(tuple(address owner,tuple(address verifier,uint256 maxPayment,uint256 dailyLimit,uint256 totalLimit,uint256 expiresAt) terms,uint256 epoch,uint256 spentTotal,uint256 spentToday,uint256 day))","function recipientAllowed(uint256,uint256,uint256) view returns(bool)","function gasPolicies(uint256) view returns(address relayer,uint256 bounty,uint256 totalLimit,uint256 spent)","function gasBalances(uint256) view returns(uint256)"];
 const addr=x=>getAddress(x);
@@ -13,7 +14,10 @@ export async function checkActivation({provider,plan,codeHash,step,expectedEpoch
  const p=await r.policy(plan.agentId,at);
  if(step===0){
   if(String(p.epoch)!==String(expectedEpoch))throw Error("Policy changed; review again");
-  if(addr(agent.operator)===addr(plan.router))throw Error("Revoke existing router authorization before configuring a new policy");
+  if(plan.mode==="existing_router_renewal"){
+   const checked=buildExistingRouterRenewal({plan,agent,policy:p,gasPolicy:await r.gasPolicies(plan.agentId,at),escrow:await r.gasBalances(plan.agentId,at),timestamp:head.timestamp});
+   if(checked.expectedEpoch!==String(expectedEpoch)||plan.transactions.length!==1||JSON.stringify(checked.transactions)!==JSON.stringify(plan.transactions))throw Error("Renewal review changed");
+  }else if(addr(agent.operator)===addr(plan.router))throw Error("Revoke existing router authorization before configuring a new policy");
  }else{
   const t=p.terms;
   if(BigInt(p.epoch)!==BigInt(expectedEpoch)+1n||addr(p.owner)!==addr(plan.owner)||addr(t.verifier)!==addr(plan.verifier)||t.maxPayment!==parseEther(plan.max)||t.dailyLimit!==parseEther(plan.daily)||t.totalLimit!==parseEther(plan.total)||t.expiresAt!==BigInt(plan.expiresAt)||p.spentTotal!==0n)throw Error("Configured policy differs from review");
@@ -63,10 +67,20 @@ export async function confirmedActivationReceipt(provider,hash){
 export async function verifySubmittedActivation({provider,plan,step,expectedEpoch,hash,codeHash}){
  const receipt=await confirmedActivationReceipt(provider,hash);
  const actual=await provider.getTransaction(hash);
- if(!actual||actual.chainId!==4663n||addr(actual.from)!==addr(plan.owner))throw Error("Owner transaction mismatch");
+ const expected=plan.transactions[step];
+ if(!actual||!expected||actual.hash!==hash||receipt.hash!==hash||actual.blockHash!==receipt.blockHash||actual.chainId!==4663n||addr(actual.from)!==addr(plan.owner)||addr(actual.to)!==addr(expected.to)||actual.data!==expected.data||actual.value!==BigInt(expected.value))throw Error("Owner transaction mismatch");
  if(keccak256(await provider.getCode(plan.router,receipt.blockNumber))!==codeHash.toLowerCase())throw Error("Receipt router identity mismatch");
  verifyActivationEvents({receipt,plan,step,expectedEpoch});
- if(step+1<plan.transactions.length)await checkActivation({provider,plan,codeHash,step:step+1,expectedEpoch});
+ if(plan.mode==="existing_router_renewal"){
+  const head=await provider.getBlock("latest"),at={blockTag:head.number},v=new Contract(plan.vault,VAULT_ABI,provider),r=new Contract(plan.router,routerAbi,provider);
+  const [a,p,g,escrow]=await Promise.all([v.agents(plan.agentId,at),r.policy(plan.agentId,at),r.gasPolicies(plan.agentId,at),r.gasBalances(plan.agentId,at)]);
+  const t=p.terms,amount=parseEther(plan.max);
+  if(addr(a.owner)!==addr(plan.owner)||addr(a.operator)!==addr(plan.router)||a.maxPayment<amount||a.dailyLimit<amount||
+   p.epoch!==BigInt(expectedEpoch)+1n||addr(p.owner)!==addr(plan.owner)||addr(t.verifier)!==addr(plan.verifier)||
+   t.maxPayment!==amount||t.dailyLimit!==parseEther(plan.daily)||t.totalLimit!==parseEther(plan.total)||t.expiresAt!==BigInt(plan.expiresAt)||
+   p.spentTotal!==0n||addr(g.relayer)!==ZeroAddress||g.bounty!==0n||g.totalLimit!==0n||g.spent!==0n||escrow!==BigInt(plan.gasBalanceWei)||
+   !await r.recipientAllowed(plan.agentId,p.epoch,"1",at)||(await provider.getBlock(head.number))?.hash!==head.hash)throw Error("Renewal state differs from review");
+ }else if(step+1<plan.transactions.length)await checkActivation({provider,plan,codeHash,step:step+1,expectedEpoch});
  else{
   const v=new Contract(plan.vault,VAULT_ABI,provider),agent=await v.agents(plan.agentId);
   if(addr(agent.owner)!==addr(plan.owner)||addr(agent.operator)!==addr(plan.router)||agent.dailyLimit!==parseEther(plan.daily)||agent.maxPayment!==parseEther(plan.max))throw Error("Vault authorization state mismatch");
