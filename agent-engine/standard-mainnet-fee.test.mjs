@@ -1,5 +1,5 @@
 import test from "node:test";import assert from "node:assert/strict";import {Interface,keccak256} from "ethers";
-import {probeStandardMainnetFee,auditStandardMainnetFeeReceipt} from "./standard-mainnet-fee.mjs";
+import {probeStandardMainnetFee,auditStandardMainnetFeeReceipt,previewStandardMainnetBudget} from "./standard-mainnet-fee.mjs";
 const router="0x"+"11".repeat(20),vault="0x"+"22".repeat(20),code="0x6000",view=new Interface(["function vault() view returns(address)"]),node=new Interface(["function gasEstimateComponents(address,bool,bytes) returns(uint64,uint64,uint256,uint256)"]);
 function fixture(){const state={total:50000n,l1:10000n,base:10n,parent:20n,fail:false,chain:4663n,reads:0,reorg:false};return {state,args:{router,vault,routerCodeHash:keccak256(code),provider:{getNetwork:async()=>({chainId:state.chain}),getBlock:async()=>({number:10,hash:state.reorg&&++state.reads>1?"changed":"canonical"}),getCode:async()=>code,send:async(method,[tx,tag])=>{assert.equal(method,"eth_call");assert.equal(tag,"0xa");if(tx.to===router)return view.encodeFunctionResult("vault",[vault]);if(state.fail)throw Error("Unsupported");return node.encodeFunctionResult("gasEstimateComponents",[state.total,state.l1,state.base,state.parent]);}}}};}
 test("readonly fee capability reports L1 included in total estimate, never payment authorization",async()=>{const f=fixture(),r=await probeStandardMainnetFee(f.args);assert.equal(r.status,"fee_components_observed");assert.equal(r.executionGasEstimate,"40000");assert.equal(r.estimatedFeeWei,"500000");assert.equal(r.mainnetFeeBoundVerified,false);assert.equal(r.broadcast,false);});
@@ -13,4 +13,18 @@ test("historical Nitro receipt includes parent gas and is bounded by signed gas 
  const r=await run();assert.equal(r.actualFeeWei,"400000");assert.equal(r.signedFeeCapWei,"1000000");assert.equal(r.executionGasUsed,"30000");assert.equal(r.parentGasUsed,"10000");assert.equal(r.receiptWithinCap,true);assert.equal(r.mainnetFeeBoundVerified,false);
  for(const changed of [{gasUsed:"0xc351"},{effectiveGasPrice:"0x15"},{gasUsedForL1:"0x9c41"},{gasUsedForL1:undefined},{blockHash:headHash},{type:"0x0"},{status:"0x2"}])await assert.rejects(run(tx,{...receipt,...changed}));
  await assert.rejects(run({...tx,chainId:"0x1"}));await assert.rejects(run(tx,receipt,{getBlock:async()=>({number:10,hash:blockHash})}));
+});
+
+test("pre-consent budget uses historical reference and current fee, never an exact quote or authorization",async()=>{
+ const txHash="0x"+"12".repeat(32),blockHash="0x"+"34".repeat(32),headHash="0x"+"56".repeat(32);
+ const tx={hash:txHash,blockHash,blockNumber:"0xa",type:"0x2",chainId:"0x1237",gas:"0xc350",maxFeePerGas:"0x14",maxPriorityFeePerGas:"0x1"};
+ const receipt={transactionHash:txHash,blockHash,blockNumber:"0xa",type:"0x2",gasUsed:"0x9c40",effectiveGasPrice:"0xa",gasUsedForL1:"0x2710",status:"0x1"};
+ const provider={getNetwork:async()=>({chainId:4663n}),getBlock:async n=>n==="latest"||n===30?{number:30,hash:headHash,timestamp:100,baseFeePerGas:10n}:{number:10,hash:blockHash},send:async method=>method==="eth_getTransactionByHash"?tx:receipt,getFeeData:async()=>({maxFeePerGas:20n,maxPriorityFeePerGas:1n})};
+ const args={provider,txHash,proposedGasCapWei:"1200000"};
+ const result=await previewStandardMainnetBudget(args);
+ assert.equal(result.referenceGasLimit,"60000");assert.equal(result.referenceEnvelopeWei,"1200000");assert.equal(result.referenceWithinProposedCap,true);
+ assert.equal((await previewStandardMainnetBudget({...args,proposedGasCapWei:"1199999"})).referenceWithinProposedCap,false);
+ for(const k of ["exactSettlementQuote","mainnetFeeBoundVerified","paymentAuthorized","broadcast","executionReady"])assert.equal(result[k],false);
+ await assert.rejects(previewStandardMainnetBudget({...args,provider:{...provider,getFeeData:async()=>({maxFeePerGas:1n,maxPriorityFeePerGas:0n})}}));
+ await assert.rejects(previewStandardMainnetBudget({...args,proposedGasCapWei:"0"}));
 });
