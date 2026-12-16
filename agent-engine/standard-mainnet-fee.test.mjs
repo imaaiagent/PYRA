@@ -1,5 +1,5 @@
 import test from "node:test";import assert from "node:assert/strict";import {Interface,keccak256} from "ethers";
-import {probeStandardMainnetFee,auditStandardMainnetFeeReceipt,previewStandardMainnetBudget,reviewDynamicGasBudget} from "./standard-mainnet-fee.mjs";
+import {probeStandardMainnetFee,auditStandardMainnetFeeReceipt,previewStandardMainnetBudget,reviewDynamicGasBudget,selectBudgetedFee} from "./standard-mainnet-fee.mjs";
 const router="0x"+"11".repeat(20),vault="0x"+"22".repeat(20),code="0x6000",view=new Interface(["function vault() view returns(address)"]),node=new Interface(["function gasEstimateComponents(address,bool,bytes) returns(uint64,uint64,uint256,uint256)"]);
 function fixture(){const state={total:50000n,l1:10000n,base:10n,parent:20n,fail:false,chain:4663n,reads:0,reorg:false};return {state,args:{router,vault,routerCodeHash:keccak256(code),provider:{getNetwork:async()=>({chainId:state.chain}),getBlock:async()=>({number:10,hash:state.reorg&&++state.reads>1?"changed":"canonical"}),getCode:async()=>code,send:async(method,[tx,tag])=>{assert.equal(method,"eth_call");assert.equal(tag,"0xa");if(tx.to===router)return view.encodeFunctionResult("vault",[vault]);if(state.fail)throw Error("Unsupported");return node.encodeFunctionResult("gasEstimateComponents",[state.total,state.l1,state.base,state.parent]);}}}};}
 test("readonly fee capability reports L1 included in total estimate, never payment authorization",async()=>{const f=fixture(),r=await probeStandardMainnetFee(f.args);assert.equal(r.status,"fee_components_observed");assert.equal(r.executionGasEstimate,"40000");assert.equal(r.estimatedFeeWei,"500000");assert.equal(r.mainnetFeeBoundVerified,false);assert.equal(r.broadcast,false);});
@@ -51,4 +51,26 @@ test("dynamic settlement planning waits at high gas prices and resumes within th
  await assert.rejects(reviewDynamicGasBudget({...args,observedSettlementGasUnits:""}));
  price=100n;
  await assert.rejects(reviewDynamicGasBudget(args));
+});
+
+
+test("adaptive fee cap preserves gas limit and signed owner maximum with base fee headroom",async()=>{
+ const gasLimit=266742n,ownerCap=10000000000000n;
+ const args={gasLimit,ownerCap,baseFee:20000000n,maxFeePerGas:40112000n,maxPriorityFeePerGas:0n};
+ const fit=selectBudgetedFee(args);
+ assert.equal(fit.covered,true);
+ assert.equal(fit.selectedMaxFeePerGas,ownerCap/gasLimit);
+ assert.ok(fit.maximumFeeWei<=ownerCap);
+ assert.equal(fit.minimumMaxFeePerGas,25000000n);
+ assert.equal(selectBudgetedFee({...args,baseFee:35000000n}).covered,false);
+ assert.equal(selectBudgetedFee({...args,maxPriorityFeePerGas:15000000n}).covered,false);
+ const head={number:120,hash:"0x"+"ab".repeat(32),timestamp:1000,baseFeePerGas:20000000n};
+ const provider={getNetwork:async()=>({chainId:4663n}),getBlock:async()=>head,getFeeData:async()=>({maxFeePerGas:40112000n,maxPriorityFeePerGas:0n}),getBalance:async()=>20000000000000n};
+ const result=await reviewDynamicGasBudget({provider,gasWallet:router,observedSettlementGasUnits:"222285",ownerGasCapWei:String(ownerCap),adaptiveFeeCap:true});
+ assert.equal(result.status,"planning_budget_covered");
+ assert.equal(result.planningGasLimit,String(gasLimit));
+ assert.equal(result.selectedMaxFeePerGasWei,String(fit.selectedMaxFeePerGas));
+ assert.equal(result.planningEnvelopeWei,String(fit.maximumFeeWei));
+ assert.equal(result.exactSettlementQuote,false);
+ assert.equal(result.paymentAuthorized,false);
 });
