@@ -66,7 +66,7 @@ async function runOne(type="chain_snapshot"){
  const client=await pool.connect();
  try{
   await client.query("BEGIN");
-  const {rows}=await client.query("SELECT j.id,j.task,j.payer_agent,j.worker_agent FROM nevo_robinhood.jobs j WHERE j.status='pending' AND j.result IS NULL AND j.task->>'type'=$1 AND NOT EXISTS (SELECT 1 FROM nevo_robinhood.external_agent_connections c WHERE c.agent_id=j.worker_agent) AND NOT EXISTS (SELECT 1 FROM nevo_robinhood.external_job_proposals p WHERE p.job_id=j.id) ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED",[type]);
+  const {rows}=await client.query("SELECT j.id,j.task,j.payer_agent,j.worker_agent,j.created_at FROM nevo_robinhood.jobs j WHERE j.status='pending' AND j.result IS NULL AND j.task->>'type'=$1 AND NOT EXISTS (SELECT 1 FROM nevo_robinhood.external_agent_connections c WHERE c.agent_id=j.worker_agent) AND NOT EXISTS (SELECT 1 FROM nevo_robinhood.external_job_proposals p WHERE p.job_id=j.id) ORDER BY j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED",[type]);
   if(!rows.length){await client.query("COMMIT");return false;}
   const job=rows[0];
   if(type==="wallet_balance_report"){const [payer,worker]=await Promise.all([vault.agents(job.payer_agent),vault.agents(job.worker_agent)]);assertPilotParticipants(payer,worker,process.env);}
