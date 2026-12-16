@@ -3,13 +3,16 @@ import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
 import {readFile} from "node:fs/promises";
 import {randomUUID} from "node:crypto";
-import {JsonRpcProvider,ContractFactory,Wallet,keccak256,parseEther} from "ethers";
+import {JsonRpcProvider,ContractFactory,Wallet,keccak256,parseEther,Transaction,toBeHex,id,ZeroAddress} from "ethers";
 import pg from "pg";
 import {initializeRobinhoodSchema} from "./robinhood-schema.mjs";
 import {executeRegisteredTask,verifyRegisteredTask} from "./capability-registry.mjs";
 import {routerTypedData,previewRouterSettlement} from "./router-settlement.mjs";
 import {issueRouterIntent,reconcileRouterIntent,recoverRouterByEvent} from "./router-intent.mjs";
 import {runRouterRuntimeTick,runRouterRelayOnce} from "./router-runtime-pilot.mjs";
+import {standardGasProvisionMessage,requestStandardGasWallet,provisionStandardGasWallet,readStandardGasWallet} from "./standard-gas-wallet.mjs";
+import {standardAgentConsentMessage,standardAgentSigningDigest,assembleStandardAgentSignature} from "./standard-agent-signing.mjs";
+function der(sig){const int=v=>{let b=Buffer.from(toBeHex(BigInt(v)).slice(2),"hex");if(b[0]&128)b=Buffer.concat([Buffer.from([0]),b]);return Buffer.concat([Buffer.from([2,b.length]),b]);};const b=Buffer.concat([int(sig.r),int(sig.s)]);return Buffer.concat([Buffer.from([48,b.length]),b]);}
 const artifact=async name=>JSON.parse(await readFile(new URL("../contracts/out/"+name+".sol/"+name+".json",import.meta.url),"utf8"));
 test("real local EVM and PostgreSQL: two agents share a relayer, exact verified vouchers settle and account independently",{timeout:90000},async()=>{
  // Never use a configured public RPC or a production signing key.
@@ -95,5 +98,73 @@ test("real local EVM and PostgreSQL: two agents share a relayer, exact verified 
  assert.equal((await router.policy(1)).terms.verifier,"0x0000000000000000000000000000000000000000");
  // The other agent's authorization is unaffected.
  assert.equal((await router.policy(3)).terms.verifier,verifier.address);
+ // Standard agent: no smart account or factory; only shared vault/router.
+ // All keys below are ephemeral LOCAL TEST keys, not a production provider.
+ const owner4=Wallet.createRandom().connect(provider),gas4=Wallet.createRandom().connect(provider);
+ const owner4Address=owner4.address.toLowerCase(),gas4Address=gas4.address.toLowerCase();
+ await mined(alice.sendTransaction({to:owner4.address,value:parseEther("1")}));
+ await mined(vault.connect(owner4).register());
+ assert.equal((await vault.agents(4)).owner.toLowerCase(),owner4Address);
+ assert.equal((await vault.agents(4)).operator,ZeroAddress);
+ const keyRing="projects/verion-local/locations/test/keyRings/gas";
+ const gasEnv={STANDARD_GAS_WALLET_PROVISIONING_ENABLED:"true",STANDARD_GAS_TEST_AGENT_ID:"4",STANDARD_GAS_KEY_RING:keyRing,EXTERNAL_AGENT_ACCESS_MODE:"pilot",EXTERNAL_AGENT_PILOT_OWNERS:owner4Address,SETTLEMENT_PAUSED:"true",ROBINHOOD_VAULT_ADDRESS:vaultAddress,ROUTER_ADDRESS:routerAddress,ROUTER_CODE_HASH:routerCodeHash};
+ const provisionExpiry=(await provider.getBlock("latest")).timestamp+240;
+ const provisionInput={agentId:"4",expiresAt:provisionExpiry};
+ provisionInput.signature=await owner4.signMessage(standardGasProvisionMessage({agentId:"4",owner:owner4Address,vault:vaultAddress,router:routerAddress,routerCodeHash,keyRing,expiresAt:provisionExpiry}));
+ const gasArgs={pool,provider,vault,routerContract:router,env:gasEnv,agentId:"4",sessionOwner:owner4Address};
+ const clock=async()=>(await provider.getBlock("latest")).timestamp;
+ const initialTime=await clock();
+ assert.equal((await requestStandardGasWallet({...gasArgs,input:provisionInput,now:initialTime})).status,"requested");
+ let provisions=0;
+ const adapter={createOrGet:async input=>{provisions++;assert.equal(input.requestId,id(["verion-standard-gas-v1","4663",vaultAddress.toLowerCase(),"4",owner4Address].join(":")));const keyRef="verion-"+Buffer.from(input.requestId.slice(2),"hex").toString("base64url");return {address:gas4Address,keyRef,keyVersionResource:keyRing+"/cryptoKeys/"+keyRef+"/cryptoKeyVersions/1"};}};
+ assert.equal((await provisionStandardGasWallet({...gasArgs,adapter,clock:()=>initialTime})).gasWallet,gas4Address);
+ assert.equal((await provisionStandardGasWallet({...gasArgs,adapter,clock:()=>initialTime})).status,"unchanged");
+ assert.equal(provisions,1);
+ assert.equal((await readStandardGasWallet(gasArgs)).vaultOperator,ZeroAddress);
+ // Only the owner funds and configures the shared vault; no gas bounty.
+ await mined(vault.connect(owner4).deposit(4,{value:deposit}));
+ await mined(router.connect(owner4).configure(4,[verifier.address,reward,reward*3n,reward*5n,(await clock())+3600],[2]));
+ await mined(vault.connect(owner4).setPolicy(4,routerAddress,reward*3n,reward));
+ await mined(owner4.sendTransaction({to:gas4Address,value:parseEther("0.01")}));
+ assert.equal(await provider.getCode(gas4Address),"0x");
+ assert.equal((await readStandardGasWallet(gasArgs)).vaultOperator,routerAddress.toLowerCase());
+ await assert.rejects(vault.connect(gas4).pay.staticCall(4,2,reward));
+ const standard=await prepare(owner4,"4");
+ const head=await provider.getBlock("latest"),policy=await router.policy(4),vaultAgent=await vault.agents(4),gasPolicy=await router.gasPolicies(4);
+ const c={chainId:4663,owner:owner4Address,vault:vaultAddress,router:routerAddress,routerCodeHash,verifier:verifier.address,gasWallet:gas4Address,jobId:standard.jobId,payer:"4",worker:"2",rewardWei:String(reward),maxGasWei:String(parseEther("0.005")),expiresAt:head.timestamp+300};
+ const consent=await owner4.signMessage(standardAgentConsentMessage(c));
+ const data=router.interface.encodeFunctionData("settle",[standard.typed.message,standard.signature]);
+ const gas=await provider.estimateGas({from:gas4Address,to:routerAddress,data,value:0n}),fee=await provider.getFeeData();
+ const nonce=await provider.getTransactionCount(gas4Address,"latest");
+ const req={type:2,chainId:4663,to:routerAddress,value:0n,data,nonce,gasLimit:(gas*120n+99n)/100n,maxFeePerGas:fee.maxFeePerGas,maxPriorityFeePerGas:fee.maxPriorityFeePerGas,accessList:[]};
+ const gasBefore=await provider.getBalance(gas4Address,head.number),ownerBefore=await provider.getBalance(owner4Address,head.number),platformRelayerBefore=await provider.getBalance(relayerAddress,head.number);
+ // Local Anvil has no separate rollup L1 data fee. This zero bound is NOT
+ // a mainnet fee assumption. Production observation loading is not exercised.
+ const args={unsigned:Transaction.from(req).unsignedSerialized,consent:c,ownerSignature:consent,typed:standard.typed,verifierSignature:standard.signature,observed:{chainId:4663,now:head.timestamp,reviewedCode:true,signerBindingVerified:true,gasWalletCode:await provider.getCode(gas4Address),unresolvedOtherPayments:0,jobReserved:true,legacyBroadcastDisabled:true,owner:vaultAgent.owner,router:routerAddress,vault:await router.vault(),vaultOperator:vaultAgent.operator,verifier:policy.terms.verifier,gasWallet:gas4Address,routerCodeHash,gasBountyWei:gasPolicy.bounty,epoch:policy.epoch,voucherDigest:await router.checkVoucher(standard.typed.message,standard.signature),nonce,pendingNonce:await provider.getTransactionCount(gas4Address,"pending"),additionalFeeUpperBoundWei:0n,gasWalletBalanceWei:gasBefore}};
+ const digest=standardAgentSigningDigest(args).digest;
+ const proof=assembleStandardAgentSignature(args,der(gas4.signingKey.sign(digest)));
+ assert.equal(proof.raw,await gas4.signTransaction(req));
+ // Fixture persists exact signed bytes in the existing immutable journal
+ // before local send. This is not a production staging worker.
+ await pool.query("INSERT INTO nevo_robinhood.router_relay_attempts(job_id,relayer,nonce,tx_hash,raw_tx) VALUES($1,$2,$3,$4,$5)",[standard.jobId,gas4Address,nonce,proof.hash,proof.raw.toLowerCase()]);
+ const {rows:[journal]}=await pool.query("SELECT raw_tx,tx_hash FROM nevo_robinhood.router_relay_attempts WHERE job_id=$1",[standard.jobId]);
+ const sent=await provider.broadcastTransaction(journal.raw_tx);assert.equal(sent.hash,journal.tx_hash);
+ const receipt=await sent.wait();assert.equal(receipt.status,1);
+ assert.equal((await reconcileRouterIntent({pool,provider,jobId:standard.jobId,txHash:proof.hash})).status,"pending");
+ await provider.send("anvil_mine",["0xc"]);
+ assert.equal((await recoverRouterByEvent({pool,provider,jobId:standard.jobId})).status,"confirmed");
+ assert.equal((await reconcileRouterIntent({pool,provider,jobId:standard.jobId,txHash:proof.hash})).status,"confirmed");
+ await assert.rejects(router.connect(gas4).settle.staticCall(standard.typed.message,standard.signature));
+ const paidGas=gasBefore-(await provider.getBalance(gas4Address,receipt.blockNumber));
+ assert.equal(paidGas,receipt.gasUsed*receipt.gasPrice);assert.ok(paidGas>0n&&paidGas<=proof.maximumGasWei);
+ assert.equal(await provider.getBalance(owner4Address,receipt.blockNumber),ownerBefore);
+ assert.equal(await provider.getBalance(relayerAddress,receipt.blockNumber),platformRelayerBefore);
+ assert.equal((await vault.agents(4)).balance,deposit-reward);
+ assert.equal((await vault.agents(2)).balance,3n*reward);
+ assert.equal(await router.gasBalances(4),0n);assert.equal(await router.gasCredits(gas4Address),0n);
+ const {rows:[standardPaid]}=await pool.query("SELECT j.status,r.gas_bounty_wei::text AS bounty,(SELECT count(*)::int FROM nevo_robinhood.confirmed_job_payments WHERE job_id=j.id) AS payments FROM nevo_robinhood.jobs j JOIN nevo_robinhood.router_intents r ON r.job_id=j.id WHERE j.id=$1",[standard.jobId]);
+ assert.deepEqual(standardPaid,{status:"completed",bounty:"0",payments:1});
+ console.log("PASS standard EOA local settlement: dedicated gas wallet paid network fee; owner and platform relayer balances unchanged; one confirmed reward, zero bounty");
+
  }finally{provider.destroy();child.kill();await pool.end();}
 });
