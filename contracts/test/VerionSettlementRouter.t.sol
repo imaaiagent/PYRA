@@ -2,6 +2,7 @@
 pragma solidity 0.8.28;
 import "../src/VerionAgentVault.sol";
 import "../src/VerionSettlementRouter.sol";
+import "../src/VerionProtocolFeeRoute.sol";
 interface RouterVm {
  function deal(address,uint256) external; function prank(address) external; function expectRevert(bytes calldata) external; function warp(uint256) external;
  function addr(uint256) external returns(address); function sign(uint256,bytes32) external returns(uint8,bytes32,bytes32);
@@ -127,5 +128,40 @@ contract VerionSettlementRouterTest {
   VerionSettlementRouter.Voucher memory v=voucher(1,1,0.1 ether);bytes memory sig=sign(v,VERIFIER_KEY);
   config(1,ALICE,0.3 ether,0.5 ether,0.7 ether);
   vm.expectRevert(bytes("inactive policy"));vm.prank(RELAYER);router.settle(v,sig);
+ }
+
+ function testAtomicProtocolFeeRoutePreservesRewardAndRejectsReplay() public {
+  VerionProtocolFeeRoute route=new VerionProtocolFeeRoute(address(router),address(router).codehash);
+  VerionSettlementRouter.Voucher memory v=voucher(100,1,0.1 ether);bytes memory sig=sign(v,VERIFIER_KEY);
+  uint256 fee=route.feeFor(v.reward);require(fee==0.0002 ether&&route.FEE_BPS()==20);
+  uint256 before=route.TREASURY().balance;vm.deal(RELAYER,1 ether);
+  vm.prank(RELAYER);route.settleWithFee{value:fee}(v,sig);
+  require(balance(1)==1.9 ether&&balance(2)==0.1 ether);
+  require(route.TREASURY().balance==before+fee&&address(route).balance==0&&router.settled(v.jobId));
+  require(router.gasLiability()==0&&vault.totalLiability()==3 ether);
+  vm.expectRevert(bytes("job already settled"));vm.prank(RELAYER);route.settleWithFee{value:fee}(v,sig);
+  require(route.TREASURY().balance==before+fee);
+ }
+ function testProtocolFeeRouteRejectsWrongFeeInvalidVoucherAndGasBounty() public {
+  VerionProtocolFeeRoute route=new VerionProtocolFeeRoute(address(router),address(router).codehash);
+  VerionSettlementRouter.Voucher memory v=voucher(101,1,0.1 ether);
+  bytes memory sig=sign(v,VERIFIER_KEY);uint256 fee=route.feeFor(v.reward);
+  uint256 before=route.TREASURY().balance;vm.deal(RELAYER,1 ether);
+  vm.expectRevert(bytes("incorrect protocol fee"));vm.prank(RELAYER);route.settleWithFee{value:fee-1}(v,sig);
+  vm.expectRevert(bytes("incorrect protocol fee"));vm.prank(RELAYER);route.settleWithFee{value:fee+1}(v,sig);
+  bytes memory wrong=sign(v,123);
+  vm.expectRevert(bytes("invalid verifier signature"));vm.prank(RELAYER);route.settleWithFee{value:fee}(v,wrong);
+  require(!router.settled(v.jobId)&&balance(1)==2 ether&&balance(2)==0&&route.TREASURY().balance==before);
+  gasConfig(1,ALICE,0.01 ether,0.02 ether);v=voucher(101,1,0.1 ether);sig=sign(v,VERIFIER_KEY);
+  vm.expectRevert(bytes("gas bounty unsupported"));vm.prank(RELAYER);route.settleWithFee{value:fee}(v,sig);
+  require(!router.settled(v.jobId)&&route.TREASURY().balance==before);
+ }
+ function testProtocolFeeRouteRequiresPinnedRouterAndRejectsZeroFee() public {
+  vm.expectRevert(bytes("router code mismatch"));new VerionProtocolFeeRoute(address(router),bytes32(0));
+  VerionProtocolFeeRoute route=new VerionProtocolFeeRoute(address(router),address(router).codehash);
+  VerionSettlementRouter.Voucher memory v=voucher(102,1,499);bytes memory sig=sign(v,VERIFIER_KEY);
+  require(route.feeFor(499)==0&&route.feeFor(500)==1&&route.feeFor(type(uint256).max)==type(uint256).max/500);
+  vm.expectRevert(bytes("incorrect protocol fee"));route.settleWithFee(v,sig);
+  require(!router.settled(v.jobId));
  }
 }
