@@ -1,6 +1,7 @@
 import {probeConfiguredBundler} from "./agent-aa-capability.mjs";
 import {probePrivyConnection} from "./standard-privy-connection.mjs";
 import {probePrivyPolicy} from "./standard-privy-policy-probe.mjs";
+import {probePrivyWallet} from "./standard-privy-wallet-probe.mjs";
 import {auditStandardProduction} from "./standard-production-audit.mjs";
 import {applyStandardSchema} from "./standard-schema-migration.mjs";
 import {auditRouterPilot} from "./router-pilot-readiness.mjs";
@@ -71,6 +72,7 @@ try{
  }
  if(process.env.STANDARD_PRIVY_CONNECTION_PROBE_ENABLED==="true")console.log("VERION Privy connection",JSON.stringify(await probePrivyConnection({provider})));
  if(process.env.STANDARD_PRIVY_POLICY_PROBE_ENABLED==="true")console.log("VERION Privy policy",JSON.stringify(await probePrivyPolicy({provider})));
+ if(process.env.STANDARD_PRIVY_WALLET_PROBE_ENABLED==="true")console.log("VERION Privy wallet",JSON.stringify(await probePrivyWallet({provider})));
  if(process.env.STANDARD_PRODUCTION_AUDIT_ENABLED==="true"){
   console.log("VERION standard production audit",JSON.stringify(await auditStandardProduction({pool,provider})));
  }
