@@ -111,6 +111,9 @@ test("full paused consent challenge, owner signature and durable journal using P
  send:async method=>method==="eth_getTransactionByHash"?{hash:txHash,blockHash,blockNumber:"0x6e",type:"0x2",chainId:"0x1237",gas:"0x1f4",maxFeePerGas:"0x1",maxPriorityFeePerGas:"0x0"}:{transactionHash:txHash,blockHash,blockNumber:"0x6e",type:"0x2",gasUsed:"0x190",effectiveGasPrice:"0x1",gasUsedForL1:"0x10",status:"0x1"}};
  const observed=await reviewJournaledPrivyReceipt({...recoveryArgs,provider:chain});assert.equal(observed.status,"settlement_receipt_observed");
  const accountingArgs={...recoveryArgs,provider:chain,env:{...recoveryEnv,STANDARD_PRIVY_ACCOUNTING_FIXTURE_ENABLED:"true",ROBINHOOD_PRIVY_TEST_DATABASE_URL:url}};
+ const blocked=await rehearsePrivyAccounting({...accountingArgs,env:{...accountingArgs.env,ROBINHOOD_PRIVY_TEST_DATABASE_URL:"postgresql://verion:fixture@127.0.0.1:5432/production"}});assert.equal(blocked.status,"disabled");
+ const wrongPool=await rehearsePrivyAccounting({...accountingArgs,pool:{options:{connectionString:"postgresql://verion:fixture@127.0.0.1:5432/production"},connect:async()=>{throw Error("Unexpected connection");}}});assert.equal(wrongPool.status,"disabled");
+ const {rows:[stillPending]}=await pool.query("SELECT status FROM nevo_robinhood.jobs WHERE id=$1",[jobId]);assert.equal(stillPending.status,"pending");
  const accounting=await rehearsePrivyAccounting(accountingArgs);assert.equal(accounting.status,"fixture_accounting_recorded");assert.equal(accounting.jobCompleted,true);assert.equal(accounting.broadcast,false);
  const repeat=await rehearsePrivyAccounting(accountingArgs);assert.equal(repeat.status,"fixture_already_recorded");assert.equal(repeat.accountingUpdated,false);
  await assert.rejects(pool.query(receiptSql,receipt));
