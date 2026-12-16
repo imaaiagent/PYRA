@@ -1,7 +1,7 @@
 import {createPublicKey,createPrivateKey,publicEncrypt,privateDecrypt,createHash,constants} from "node:crypto";
 import {verifyTypedData,getAddress} from "ethers";
 import {routerTypedData} from "./router-settlement.mjs";
-import {verifyPrivyProductionConsent,readSettlementIdentity} from "./standard-settlement-identity.mjs";
+import {verifyPrivyProductionConsent,readSettlementIdentity,stageLockedPrivyMainnetAttempt} from "./standard-settlement-identity.mjs";
 const addr=x=>getAddress(x).toLowerCase();
 const digest=x=>"0x"+createHash("sha256").update(x).digest("hex");
 const deny=()=>Error("Privy encrypted handoff rejected");
@@ -72,4 +72,12 @@ export async function readPrivyHandoff({pool,provider,env={},privateKey}){
  verifySignature(j,typed,verifierSignature);
  await c.query("COMMIT");return {jobId:r.job_id,proofDigest:r.proof_digest,verifierSignature};
  }catch{await c.query("ROLLBACK").catch(()=>{});throw deny();}finally{c.release();}
+}
+
+// Payment worker receives only encrypted handoff and its decryption key.
+// The existing locked stage revalidates all chain/provider facts and
+// consumes the job's one immutable execution attempt; no signing here.
+export async function stageFromPrivyHandoff({pool,provider,env={},privateKey}){
+ const received=await readPrivyHandoff({pool,provider,env,privateKey});
+ return stageLockedPrivyMainnetAttempt({pool,provider,env,sessionOwner:env.ROUTER_TEST_OWNER,agentId:env.STANDARD_PRIVY_TEST_AGENT_ID,verifierSignature:received.verifierSignature});
 }
