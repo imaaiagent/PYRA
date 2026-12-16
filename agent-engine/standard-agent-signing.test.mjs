@@ -151,4 +151,29 @@ test("production journal and exact voucher bind isolated Privy signing review wi
  assert.throws(()=>reviewPrivySigningEnvelope({...args,verifierSignature:f.args.ownerSignature}));
  const wrongWallet=await Wallet.createRandom().signTransaction(f.tx),altered=await f.wallet.signTransaction({...f.tx,value:1n});
  for(const bad of [wrongWallet,altered,args.unsigned])assert.throws(()=>reviewPrivySignedFixture(args,bad));
+ const signed=Transaction.from(raw),txHash=signed.hash,receiptHash=id("receipt block"),latestHash=id("latest block");
+ const attempt={jobId:c.jobId,proofDigest:journal.proof_digest,preparedAt:100,deadline:500,voucherDigest:candidate.typed.digest,verifierSignature:f.args.verifierSignature,unsigned:args.unsigned,txHash};
+ const actual={...f.tx,hash:txHash,blockHash:receiptHash,blockNumber:101,from:c.gasWallet,chainId:4663n};
+ const paymentAbi=new Interface(["event NevoPayment(uint256 indexed from,uint256 indexed to,uint256 amount)"]);
+ const log=(a,iface,name,values)=>({address:a,...iface.encodeEventLog(iface.getEvent(name),values)});
+ const m=candidate.typed.message,logs=[log(c.router,abi,"JobSettled",[m.jobId,BigInt(m.payer),BigInt(m.worker),BigInt(m.reward),m.evidenceDigest,BigInt(m.epoch),candidate.typed.digest]),log(c.vault,paymentAbi,"NevoPayment",[BigInt(m.payer),BigInt(m.worker),BigInt(m.reward)])];
+ let status=1,visible=true,latest=130,wrongFrom=false;
+ const receipt=()=>({hash:txHash,blockHash:receiptHash,blockNumber:101,from:c.gasWallet,to:c.router,status,logs:status===1?logs:[],confirmations:async()=>latest-100});
+ const receiptProvider={getNetwork:async()=>({chainId:4663n}),getTransaction:async()=>visible?{...actual,from:wrongFrom?c.owner:c.gasWallet}:null,getTransactionReceipt:async()=>visible?receipt():null,
+ getBlock:async n=>n===90?{number:90,hash:journal.reviewed_block_hash,timestamp:90}:n===101?{number:101,hash:receiptHash,timestamp:101}:{number:latest,hash:latestHash,timestamp:latest},
+ getCode:async()=>"0x6000",
+ send:async method=>method==="eth_getTransactionByHash"?{hash:txHash,blockHash:receiptHash,blockNumber:"0x65",type:"0x2",chainId:"0x1237",gas:"0xc350",maxFeePerGas:"0xa",maxPriorityFeePerGas:"0x1"}:{transactionHash:txHash,blockHash:receiptHash,blockNumber:"0x65",type:"0x2",gasUsed:"0x9c40",effectiveGasPrice:"0x5",gasUsedForL1:"0x2710",status:"0x"+status}};
+ const receiptArgs={provider:receiptProvider,binding,journal,attempt,env:{STANDARD_PRIVY_RECEIPT_REVIEW_ENABLED:"true",SETTLEMENT_PAUSED:"true"}};
+ const confirmed=await inspectPrivySettlementReceipt(receiptArgs);assert.equal(confirmed.status,"settlement_receipt_observed");assert.equal(confirmed.paymentConfirmed,true);assert.equal(confirmed.actualFeeWei,"200000");
+ for(const key of ["paymentAuthorized","broadcast","executionReady","accountingUpdated","retryAllowed","mainnetFeeBoundVerified"])assert.equal(confirmed[key],false);
+ visible=false;assert.equal((await inspectPrivySettlementReceipt(receiptArgs)).status,"receipt_unresolved");visible=true;
+ latest=110;assert.equal((await inspectPrivySettlementReceipt(receiptArgs)).status,"receipt_unconfirmed");latest=130;
+ status=0;const failed=await inspectPrivySettlementReceipt(receiptArgs);assert.equal(failed.status,"reverted_receipt_observed");assert.equal(failed.paymentConfirmed,false);assert.equal(failed.retryAllowed,false);status=1;
+ wrongFrom=true;await assert.rejects(inspectPrivySettlementReceipt(receiptArgs));wrongFrom=false;
+ await assert.rejects(inspectPrivySettlementReceipt({...receiptArgs,attempt:{...attempt,proofDigest:id("wrong")}}));
+ await assert.rejects(inspectPrivySettlementReceipt({...receiptArgs,env:{...receiptArgs.env,PAYMENT_EXECUTION_ENABLED:"true"}}));
+ await assert.rejects(inspectPrivySettlementReceipt({...receiptArgs,provider:{...receiptProvider,getCode:async()=>"0x6001"}}));
+
 });
+
+import {inspectPrivySettlementReceipt} from "./standard-privy-receipt-review.mjs";
