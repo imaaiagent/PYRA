@@ -15,6 +15,7 @@ import {capabilityDirectory,getCapability} from "./capability-registry.mjs";
 import {tokenResearchPilotEnabled} from "./token-research-pilot.mjs";
 import {walletReportPilotEnabled,walletReportPaymentEnabled} from "./wallet-report-pilot.mjs";
 import {ownedAgent,ownerDirectory,ownerDetail} from "./owner-dashboard.mjs";
+import {readManualPrivyReview,saveManualPrivyReview,installManualPrivyReviewSchema} from "./standard-privy-manual-review.mjs";
 import {updateExistingQuotas} from "./delegation-quotas.mjs";
 import {configureSettlement,settlementConsentError} from "./settlement-config.mjs";
 import {configureMatching,matchExternalJob} from "./external-matching.mjs";
@@ -47,6 +48,7 @@ function authorized(value){const token=process.env.ENGINE_API_TOKEN;if(!token||t
 import {JsonRpcProvider,Contract,Wallet,parseEther,formatEther,ZeroAddress} from "ethers";
 const rpc=new JsonRpcProvider(robinhoodRpcUrl());
 const vault=new Contract(robinhoodVaultAddress(),["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)","function pay(uint256,uint256,uint256)","function count() view returns(uint256)"],rpc);
+if(process.env.STANDARD_PRIVY_REVIEW_SCHEMA_ENABLED==="true"){try{console.log("VERION Privy review schema",JSON.stringify(await installManualPrivyReviewSchema({pool,provider:rpc})));}catch{console.error("VERION Privy review schema blocked");}}
 const operator=process.env.OPERATOR_ADDRESS;
 async function preflight(from,to,amount){
  if(!operator)throw Error("Operator not configured");
@@ -199,6 +201,18 @@ http.createServer(async(req,res)=>{
    const input=JSON.parse(body);if(input?.agentId!==enrollmentRoute[1])return send(400,{error:"Agent mismatch"});
    return send(200,await configureEnrollment(pool,rpc,vault,owner,input));
   }catch{return send(400,{error:"Capability preferences unavailable or rejected. Reload and verify ownership."});}
+ }
+ const privyReviewRoute=/^\/my-agents\/([1-9][0-9]{0,77})\/gas-wallet-review$/.exec(req.url);
+ if(privyReviewRoute&&["GET","POST"].includes(req.method)){
+  if(!authorized(req.headers.authorization))return send(401,{error:"Unauthorized"});
+  if(process.env.STANDARD_PRIVY_MANUAL_REVIEW_ENABLED!=="true")return send(404,{error:"Review unavailable"});
+  const owner=req.headers["x-nevo-owner"];if(typeof owner!=="string"||!/^0x[0-9a-f]{40}$/.test(owner))return send(401,{error:"Owner required"});
+  try{
+   const args={pool,provider:rpc,vault,agentId:privyReviewRoute[1],sessionOwner:owner};
+   if(req.method==="GET")return send(200,await readManualPrivyReview(args));
+   let body="";for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096)return send(413,{error:"Too large"});}
+   return send(200,await saveManualPrivyReview({...args,input:JSON.parse(body)}));
+  }catch{return send(403,{error:"Gas wallet review unavailable or rejected"});}
  }
  const ownerRoute=/^\/my-agents(?:\/([1-9][0-9]{0,77}))?$/.exec(req.url);
  if(req.method==="GET"&&ownerRoute){
