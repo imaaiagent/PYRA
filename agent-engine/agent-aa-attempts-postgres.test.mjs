@@ -5,7 +5,7 @@ import pg from "pg";
 import {initializeRobinhoodSchema} from "./robinhood-schema.mjs";
 test("AA journal is immutable and mutually exclusive with direct relay",async()=>{
  const url=process.env.ROBINHOOD_DATABASE_URL,pool=new pg.Pool({connectionString:url,max:2});
- const addr="0x"+"11".repeat(20),router="0x"+"22".repeat(20),vault="0x"+"33".repeat(20),hash=i=>"0x"+i.repeat(64),job=i=>"20000000-0000-4000-8000-00000000000"+i;
+ const addr="0x"+"91".repeat(20),router="0x"+"22".repeat(20),vault="0x"+"33".repeat(20),hash=i=>"0x"+i.repeat(64),job=i=>"20000000-0000-4000-8000-00000000000"+i;
  try{
  await initializeRobinhoodSchema(pool,{ROBINHOOD_SCHEMA_APPLY:"true",ROBINHOOD_DATABASE_URL:url});
  await pool.query(await readFile(new URL("./agent-aa-attempts.sql",import.meta.url),"utf8"));

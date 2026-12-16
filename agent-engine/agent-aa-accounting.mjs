@@ -5,7 +5,7 @@ const abi=new Interface(["function executeSession(uint256 epoch,(bytes32 jobId,u
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export function expectedAgentReceipt({job,intent,attempt}){
  const t=intent.typed,m=t?.message,op=attempt.operation,p=packSelfFundedOperation(op);
- if(!m||job.id!==intent.job_id||job.id!==attempt.job_id||m.jobId!==id("VERION_JOB_V1:"+job.id)||String(job.payer_agent)!==m.payer||String(job.worker_agent)!==m.worker||String(job.reward_wei)!==m.reward||String(intent.payer_agent)!==m.payer||String(intent.worker_agent)!==m.worker||String(intent.reward_wei)!==m.reward||t.domain.name!=="VERION Settlement Router"||t.domain.version!=="1"||Number(t.domain.chainId)!==4663||addr(t.domain.verifyingContract)!==addr(intent.router_address)||TypedDataEncoder.hash(t.domain,t.types,m)!==intent.voucher_digest||addr(op.sender)!==addr(attempt.sender)||String(p.nonce)!==String(attempt.nonce))throw Error("Stored receipt binding mismatch");
+ if(!m||!job.result||job.result.paymentAuthorized!==false||"0x"+job.result.digest!==m.evidenceDigest||job.id!==intent.job_id||job.id!==attempt.job_id||m.jobId!==id("VERION_JOB_V1:"+job.id)||String(job.payer_agent)!==m.payer||String(job.worker_agent)!==m.worker||String(job.reward_wei)!==m.reward||String(intent.payer_agent)!==m.payer||String(intent.worker_agent)!==m.worker||String(intent.reward_wei)!==m.reward||t.domain.name!=="VERION Settlement Router"||t.domain.version!=="1"||Number(t.domain.chainId)!==4663||addr(t.domain.verifyingContract)!==addr(intent.router_address)||TypedDataEncoder.hash(t.domain,t.types,m)!==intent.voucher_digest||addr(op.sender)!==addr(attempt.sender)||String(p.nonce)!==String(attempt.nonce))throw Error("Stored receipt binding mismatch");
  const d=abi.parseTransaction({data:p.callData});
  if(!d||d.name!=="executeSession"||abi.encodeFunctionData("executeSession",[d.args[0],m,intent.signature]).toLowerCase()!==p.callData)throw Error("Stored calldata mismatch");
  const cap=(BigInt(op.callGasLimit)+BigInt(op.verificationGasLimit)+BigInt(op.preVerificationGas))*BigInt(op.maxFeePerGas);
@@ -19,7 +19,7 @@ export async function reconcileStoredAgentOperation({pool,provider,bundler,jobId
  try{
   await c.query("BEGIN");
   await c.query("SELECT pg_advisory_xact_lock(4663,8135)");
-  const {rows:[job]}=await c.query("SELECT id,status,payer_agent::text,worker_agent::text,reward_wei::text FROM nevo_robinhood.jobs WHERE id=$1 FOR UPDATE",[jobId]);
+  const {rows:[job]}=await c.query("SELECT id,status,payer_agent::text,worker_agent::text,reward_wei::text,result FROM nevo_robinhood.jobs WHERE id=$1 FOR UPDATE",[jobId]);
   const {rows:[intent]}=await c.query("SELECT * FROM nevo_robinhood.router_intents WHERE job_id=$1 FOR UPDATE",[jobId]);
   const {rows:[attempt]}=await c.query("SELECT * FROM nevo_robinhood.agent_aa_attempts WHERE job_id=$1",[jobId]);
   if(!job||!intent||!attempt)throw Error("Stored attempt required");
