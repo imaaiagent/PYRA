@@ -1,0 +1,62 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import pg from "pg";
+import {readFile} from "node:fs/promises";
+import {createHash} from "node:crypto";
+import {Wallet,Interface,keccak256,id,ZeroAddress} from "ethers";
+import {initializeRobinhoodSchema} from "./robinhood-schema.mjs";
+import {manualPrivyReviewMessage} from "./standard-privy-manual-review.mjs";
+import {standardPrivyExternalId} from "./standard-privy-sign-only.mjs";
+import {privySnapshotDigest} from "./standard-privy-readonly.mjs";
+import {prepareLockedPrivyProductionConsent,saveLockedPrivyProductionConsent} from "./standard-settlement-identity.mjs";
+import {ROUTER_ABI} from "./router-settlement.mjs";
+
+test("full paused consent challenge, owner signature and durable journal using PostgreSQL and isolated RPC/provider fixtures",async t=>{
+ const url=process.env.ROBINHOOD_PRIVY_TEST_DATABASE_URL;
+ const db=new URL(url);
+ assert.equal(db.hostname,"127.0.0.1");assert.equal(db.pathname,"/verion_privy_ci");
+ const pool=new pg.Pool({connectionString:url,max:4});
+ const owner=Wallet.createRandom(),verifier=Wallet.createRandom(),a=n=>"0x"+String(n).repeat(40),code="0x6000",agentId="8001",worker="8002",jobId="81000000-0000-4000-8000-000000000001",listing="81000000-0000-4000-8000-000000000002";
+ const b={agentId,owner:owner.address.toLowerCase(),vault:a(1),router:a(2),gasWallet:a(3),routerCodeHash:keccak256(code),appId:"fixture_app",walletId:"fixture_wallet",policyId:"fixture_policy",signerId:"fixture_runtime",policyOwnerId:"fixture_admin"};
+ const condition=(field,value)=>({field_source:"ethereum_transaction",field,operator:"eq",value});
+ const policy={id:b.policyId,version:"1.0",chain_type:"ethereum",owner_id:b.policyOwnerId,rules:[{method:"eth_signTransaction",action:"ALLOW",conditions:[condition("to",b.router),condition("chain_id","4663"),condition("value","0"),{field_source:"ethereum_calldata",field:"function_name",operator:"eq",value:"settle",abi:[{type:"function",name:"settle",inputs:[{name:"v",type:"tuple",components:[{name:"jobId",type:"bytes32"},{name:"payer",type:"uint256"},{name:"worker",type:"uint256"},{name:"reward",type:"uint256"},{name:"evidenceDigest",type:"bytes32"},{name:"epoch",type:"uint256"},{name:"deadline",type:"uint256"}]},{name:"signature",type:"bytes"}],outputs:[],stateMutability:"nonpayable"}]}]}]};
+ const wallet={id:b.walletId,chain_type:"ethereum",address:b.gasWallet,owner_id:b.policyOwnerId,policy_ids:[b.policyId],additional_signers:[{signer_id:b.signerId,override_policy_ids:[b.policyId]}],external_id:null,exported_at:null,archived_at:null,imported_at:null};
+ b.policyDigest=privySnapshotDigest(policy);b.walletDigest=privySnapshotDigest(wallet);b.internalReference=standardPrivyExternalId(b);
+ const head={number:100,timestamp:1000,hash:id("head")},snapshot={number:80,timestamp:900,hash:id("snapshot")},task={type:"chain_snapshot"},resultData={type:"chain_snapshot",chainId:4663,blockNumber:80,blockHash:snapshot.hash,timestamp:900},digest=createHash("sha256").update(JSON.stringify(resultData)).digest("hex"),result={result:resultData,digest,paymentAuthorized:false};
+ const env={STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ENABLED:"true",STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ACK:"consent-evidence-only-v1",STANDARD_PRIVY_PRODUCTION_CONSENT_PREVIEW_ENABLED:"true",SETTLEMENT_PAUSED:"true",EXTERNAL_AGENT_ACCESS_MODE:"pilot",STANDARD_PRIVY_CREDENTIAL_SCOPE:"read_only",STANDARD_PRIVY_TEST_AGENT_ID:agentId,ROUTER_TEST_PAYER_AGENT_ID:agentId,STANDARD_PRIVY_TEST_JOB_ID:jobId,ROUTER_TEST_OWNER:b.owner,EXTERNAL_AGENT_PILOT_OWNERS:b.owner,STANDARD_PRIVY_CONSENT_MAX_GAS_WEI:"500",STANDARD_PRIVY_APP_ID:b.appId,STANDARD_PRIVY_TEST_WALLET_ID:b.walletId,STANDARD_PRIVY_TEST_POLICY_ID:b.policyId,STANDARD_PRIVY_REVIEWED_POLICY_DIGEST:b.policyDigest,STANDARD_PRIVY_REVIEWED_WALLET_DIGEST:b.walletDigest,STANDARD_PRIVY_EXPECTED_RUNTIME_SIGNER_ID:b.signerId,STANDARD_PRIVY_EXPECTED_POLICY_OWNER_ID:b.policyOwnerId,ROUTER_CODE_HASH:b.routerCodeHash,ROUTER_ADDRESS:b.router,ROBINHOOD_VAULT_ADDRESS:b.vault,STANDARD_PRIVY_TEST_WALLET_ADDRESS:b.gasWallet,STANDARD_PRIVY_READONLY_APP_SECRET:"fixture-only"};
+ const abi=new Interface([...ROUTER_ABI,"function gasPolicies(uint256) view returns(address relayer,uint256 bounty,uint256 totalLimit,uint256 spent)","function gasBalances(uint256) view returns(uint256)","function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"]);
+ let epoch=3n,drift=false;
+ const provider={getNetwork:async()=>({chainId:4663n}),getBlock:async n=>n===80?snapshot:head,getCode:async address=>address.toLowerCase()===b.gasWallet?"0x":code,getBalance:async()=>1000n,getTransactionCount:async()=>0,call:async tx=>{
+  const parsed=abi.parseTransaction({data:tx.data});
+  const values={vault:[b.vault],policy:[[b.owner,[verifier.address,2000n,3000n,4000n,2000n],epoch,0n,0n,0n]],settled:[false],agents:[b.owner,b.router,10000n,3000n,2000n,0n,0n],gasPolicies:[ZeroAddress,0n,0n,0n],gasBalances:[0n],recipientAllowed:[true]};
+  if(!values[parsed.name])throw Error("Unexpected fixture call "+parsed.name);
+  return abi.encodeFunctionResult(parsed.name,values[parsed.name]);
+ }};
+ t.mock.method(globalThis,"fetch",async (url,opts)=>{assert.equal(opts.method,"GET");const data=url.endsWith("/"+b.policyId)?policy:url.endsWith("/"+b.walletId)?wallet:null;assert.ok(data);return {ok:true,text:async()=>JSON.stringify(drift?{...data,changed:true}:data)};});
+ try{
+ await initializeRobinhoodSchema(pool,{ROBINHOOD_DATABASE_URL:url,ROBINHOOD_SCHEMA_APPLY:"true"});
+ for(const file of ["standard-gas-wallets.sql","standard-privy-wallet-reviews.sql","privy-production-consents.sql"])await pool.query(await readFile(new URL("./"+file,import.meta.url),"utf8"));
+ const sig=await owner.signMessage(manualPrivyReviewMessage(b,100));
+ await pool.query("INSERT INTO nevo_robinhood.standard_privy_wallet_reviews(agent_id,owner,vault,router,router_code_hash,gas_wallet,app_id,wallet_id,policy_id,policy_digest,external_id,signature,expires_at,review_mode,wallet_digest,runtime_signer_id,policy_owner_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,100,'manual_pilot',$13,$14,$15)",[agentId,b.owner,b.vault,b.router,b.routerCodeHash,b.gasWallet,b.appId,b.walletId,b.policyId,b.policyDigest,b.internalReference,sig,b.walletDigest,b.signerId,b.policyOwnerId]);
+ await pool.query("INSERT INTO nevo_robinhood.runtime_profiles(agent_id,owner,config,signature_expiry) VALUES($1,$2,$3,2000)",[agentId,b.owner,{enabled:true}]);
+ await pool.query("INSERT INTO nevo_robinhood.jobs(id,payer_agent,worker_agent,reward_wei,task,result,created_at) VALUES($1,$2,$3,1000,$4,$5,$6)",[jobId,agentId,worker,task,result,new Date(800000)]);
+ await pool.query("INSERT INTO nevo_robinhood.native_job_evidence(job_id,task_type,result_digest,evidence,checked_at) VALUES($1,'chain_snapshot',$2,$3,$4)",[jobId,digest,{state:"evidence_verified",taskType:"chain_snapshot",resultDigest:digest,paymentAuthorized:false},new Date(950000)]);
+ await pool.query("INSERT INTO nevo_robinhood.open_listings(id,payer_agent,reward_wei,task_type,status,expires_at,matched_job) VALUES($1,$2,1000,'chain_snapshot','matched',now()+interval '1 hour',$3)",[listing,agentId,jobId]);
+ await pool.query("INSERT INTO nevo_robinhood.market_bids(listing_id,worker_agent,ask_wei) VALUES($1,$2,1000)",[listing,worker]);
+ const args={pool,provider,env,sessionOwner:b.owner,agentId};
+ const draft=await prepareLockedPrivyProductionConsent(args);
+ assert.equal(draft.status,"consent_available");assert.equal(draft.consent.rewardWei,"1000");assert.equal(draft.consent.worker,worker);assert.equal(draft.evidenceDigest,"0x"+digest);assert.equal(draft.consent.maxGasWei,"500");assert.equal(draft.paymentAuthorized,false);
+ const signature=await owner.signMessage(draft.message);
+ const input={...args,consent:draft.consent,epoch:draft.epoch,evidenceDigest:draft.evidenceDigest,deadline:draft.deadline,signature};
+ await assert.rejects(saveLockedPrivyProductionConsent({...input,consent:{...input.consent,maxGasWei:"501"}}));
+ epoch=4n;await assert.rejects(saveLockedPrivyProductionConsent(input));epoch=3n;
+ drift=true;await assert.rejects(saveLockedPrivyProductionConsent(input));drift=false;
+ const outcomes=await Promise.allSettled([saveLockedPrivyProductionConsent(input),saveLockedPrivyProductionConsent(input)]);
+ assert.equal(outcomes.filter(x=>x.status==="fulfilled").length,1);
+ const saved=outcomes.find(x=>x.status==="fulfilled").value;
+ assert.equal(saved.status,"production_consent_recorded");assert.equal(saved.paymentAuthorized,false);assert.equal(saved.broadcast,false);assert.equal(saved.executionReady,false);
+ const {rows:[row]}=await pool.query("SELECT * FROM nevo_robinhood.privy_production_consents WHERE job_id=$1",[jobId]);assert.equal(row.proof_digest,id(draft.message));
+ await assert.rejects(prepareLockedPrivyProductionConsent(args),/already recorded/);
+ const {rows:[counts]}=await pool.query("SELECT (SELECT count(*)::int FROM nevo_robinhood.router_intents) AS vouchers,(SELECT count(*)::int FROM nevo_robinhood.confirmed_job_payments) AS payments");assert.deepEqual(counts,{vouchers:0,payments:0});
+ }finally{await pool.end();}
+});
