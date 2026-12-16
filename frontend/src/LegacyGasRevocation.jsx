@@ -1,0 +1,19 @@
+import React,{useState} from "react";
+import {BrowserProvider,formatEther} from "ethers";
+import {walletProvider} from "./WalletSession.jsx";
+import {ELYSIUM} from "./elysium-mainnet.js";
+import {inspectLegacyGasRevocation,confirmLegacyRevocation} from "./legacy-gas-revocation.js";
+export default function LegacyGasRevocation({agentId,owner,gasWallet}){
+ const [plan,P]=useState(null),[busy,B]=useState(false),[err,E]=useState(""),[hash,H]=useState(""),[uncertain,U]=useState(false),[ack,A]=useState(false);
+ if(import.meta.env.VITE_VERION_LEGACY_GAS_REVOCATION_ENABLED!=="true"||String(agentId)!=="2")return null;
+ function config(){return {agentId:String(agentId),owner,gasWallet,router:import.meta.env.VITE_VERION_ROUTER_ADDRESS,vault:ELYSIUM.vault,codeHash:import.meta.env.VITE_VERION_ROUTER_CODE_HASH};}
+ async function connection(){const eth=walletProvider();if(!eth)throw Error("Wallet unavailable");const [a]=await eth.request({method:"eth_accounts"});if(a?.toLowerCase()!==owner.toLowerCase()||BigInt(await eth.request({method:"eth_chainId"}))!==4663n)throw Error("Owner wallet or chain changed");return {eth,provider:new BrowserProvider(eth)};}
+ async function inspect(){if(busy||uncertain)return;B(true);E("");A(false);P(null);try{const {provider}=await connection();P(await inspectLegacyGasRevocation({provider,...config()}));}catch{E("Cannot review current legacy policy. Check wallet and Robinhood network.");}finally{B(false);}}
+ async function revoke(){if(busy||uncertain||hash||!ack||plan?.status!=="review_available")return;B(true);E("");try{const {eth,provider}=await connection(),fresh=await inspectLegacyGasRevocation({provider,...config()});
+ if(JSON.stringify(fresh)!==JSON.stringify(plan))throw Error("Policy changed; review again");
+ const [a]=await eth.request({method:"eth_accounts"});if(a?.toLowerCase()!==plan.owner||BigInt(await eth.request({method:"eth_chainId"}))!==4663n)throw Error("Owner changed");
+ U(true);const h=await eth.request({method:"eth_sendTransaction",params:[{from:plan.owner,...plan.transaction}]});H(h);await provider.waitForTransaction(h,12,180000);P(await confirmLegacyRevocation({provider,plan,hash:h}));U(false);
+ }catch(e){if(e?.code===4001||e?.code==="ACTION_REJECTED"){U(false);}E("Revocation not verified. If a request was sent, inspect its transaction before retrying.");}finally{B(false);}}
+ async function verify(){if(busy||!hash||plan?.status!=="review_available")return;B(true);E("");try{const {provider}=await connection();P(await confirmLegacyRevocation({provider,plan,hash}));U(false);}catch{E("Receipt not yet verified. Do not resubmit.");}finally{B(false);}}
+ return <div><h3>Remove legacy gas policy</h3><p>Revoke the old payment policy and fixed gas bounty. The vault operator stays unchanged; escrow stays in the router. This does not activate Privy payments. Owner network fees apply.</p><button type="button" disabled={busy||uncertain||!!hash} onClick={inspect}>{busy?"Checking…":"Review legacy gas policy"}</button>{plan&&<dl className="nevo-facts"><dt>Legacy gas status</dt><dd>{plan.status==="legacy_gas_disabled"?"Disabled":"Fixed bounty active"}</dd>{plan.bountyWei&&<><dt>Fixed bounty</dt><dd>{formatEther(plan.bountyWei)} ETH</dd></>}<dt>Escrow retained</dt><dd>{formatEther(plan.escrowWei)} ETH</dd><dt>Policy epoch</dt><dd>{plan.epoch}</dd></dl>}{plan?.status==="review_available"&&<><label><input type="checkbox" checked={ack} disabled={busy||uncertain||!!hash} onChange={e=>A(e.target.checked)}/> I understand the old payment policy will be revoked and existing vouchers invalidated. No new payment limit or funding is authorized.</label><button type="button" disabled={!ack||busy||uncertain||!!hash} onClick={revoke}>Revoke old payment policy</button></>}{hash&&<p style={{overflowWrap:"anywhere"}}>Transaction: {hash}</p>}{uncertain&&hash&&<button type="button" disabled={busy} onClick={verify}>Verify existing transaction</button>}{err&&<p role="alert">{err}</p>}</div>;
+}
