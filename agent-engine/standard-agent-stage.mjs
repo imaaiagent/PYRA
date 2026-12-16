@@ -1,6 +1,7 @@
 import {Contract,Interface,Transaction,getAddress,keccak256} from "ethers";
 import {ROUTER_ABI} from "./router-settlement.mjs";
 import {readStandardGasWallet} from "./standard-gas-wallet.mjs";
+import {requireStandardJobConsent} from "./standard-job-consent.mjs";
 import {standardAgentSigningDigest,assembleStandardAgentSignature} from "./standard-agent-signing.mjs";
 const addr=x=>getAddress(x).toLowerCase();
 const abi=new Interface(ROUTER_ABI);
@@ -19,6 +20,8 @@ export async function stageStandardAgentLocal({pool,provider,consent,ownerSignat
   const {rows:[j]}=await client.query("SELECT id,payer_agent::text,worker_agent::text,reward_wei::text,status FROM nevo_robinhood.jobs WHERE id=$1 FOR UPDATE",[c.jobId]);
   const {rows:[r]}=await client.query("SELECT * FROM nevo_robinhood.router_intents WHERE job_id=$1 FOR UPDATE",[c.jobId]);
   if(!j||!r||j.status!=="pending"||r.status!=="reserved"||j.payer_agent!==c.payer||j.worker_agent!==c.worker||j.reward_wei!==c.rewardWei||r.owner!==addr(c.owner)||r.router_address!==addr(c.router)||r.vault_address!==addr(c.vault)||r.router_code_hash!==c.routerCodeHash||r.voucher_digest!==r.typed?.digest)throw Error("Reserved job binding mismatch");
+  const storedConsent=await requireStandardJobConsent({client,provider,jobId:c.jobId,payer:c.payer,env,deadline:Number(r.typed.message.deadline)});
+  if(storedConsent.signature!==ownerSignature.toLowerCase()||JSON.stringify(Object.entries(storedConsent.consent).sort())!==JSON.stringify(Object.entries(c).sort()))throw Error("Stored owner consent mismatch");
   const {rows:[old]}=await client.query("SELECT relayer,tx_hash FROM nevo_robinhood.router_relay_attempts WHERE job_id=$1",[c.jobId]);
   if(old)throw Error("Existing attempt requires reconciliation, not re-signing");
   const {rows:[aa]}=await client.query("SELECT to_regclass('nevo_robinhood.agent_aa_attempts') IS NOT NULL AS present");

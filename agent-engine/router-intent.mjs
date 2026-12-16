@@ -1,6 +1,7 @@
 import {getAddress,keccak256} from "ethers";
 import {prepareRouterCandidate,checkSignedRouterCandidate,inspectRouterReceipt,ROUTER_ABI} from "./router-settlement.mjs";
 import {Interface,id} from "ethers";
+import {requireStandardJobConsent} from "./standard-job-consent.mjs";
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const legacyFlags=["ROBINHOOD_SETTLEMENT_RELEASE","SETTLEMENT_EXECUTION_ENABLED","SETTLEMENT_AUTO_APPROVAL_ENABLED","NATIVE_SETTLEMENT_EXECUTION_ENABLED","NATIVE_AUTONOMOUS_EXECUTION_ENABLED","PAYMENT_EXECUTION_ENABLED","LOCAL_SETTLEMENT_PILOT_ENABLED","RESEARCH_MANUAL_SETTLEMENT_ENABLED","WALLET_REPORT_MANUAL_SETTLEMENT_ENABLED","SIGNER_PROVISIONING_PILOT_ENABLED"];
 const addr=x=>getAddress(x).toLowerCase();
@@ -28,6 +29,7 @@ async function persistRouterIntent({pool,provider,jobId,sessionOwner,signature,d
  const {rows:[runtime]}=await c.query("SELECT agent_id::text FROM nevo_robinhood.runtime_profiles WHERE agent_id=$1 AND lower(owner)=$2 AND config->>'enabled'='true' FOR UPDATE",[j.payer_agent,owner]);
  if(!runtime)throw Error("Current owner runtime required");
  const candidate=await prepareRouterCandidate({pool:c,provider,jobId,sessionOwner:owner,routerAddress,routerCodeHash,vaultAddress,deadline,contract,verify});
+ if(env.STANDARD_AGENT_LOCAL_TEST==="true")await requireStandardJobConsent({client:c,provider,jobId,payer:j.payer_agent,env,candidate,deadline});
  if(issuer){
   if(addr(await issuer.getAddress())!==addr(candidate.verifier))throw Error("Configured verifier mismatch");
   // Only a trusted, separately controlled verifier adapter. It must not publish

@@ -13,6 +13,7 @@ import {runRouterRuntimeTick,runRouterRelayOnce} from "./router-runtime-pilot.mj
 import {standardGasProvisionMessage,requestStandardGasWallet,provisionStandardGasWallet,readStandardGasWallet} from "./standard-gas-wallet.mjs";
 import {standardAgentConsentMessage} from "./standard-agent-signing.mjs";
 import {stageStandardAgentLocal} from "./standard-agent-stage.mjs";
+import {saveStandardJobConsent} from "./standard-job-consent.mjs";
 function der(sig){const int=v=>{let b=Buffer.from(toBeHex(BigInt(v)).slice(2),"hex");if(b[0]&128)b=Buffer.concat([Buffer.from([0]),b]);return Buffer.concat([Buffer.from([2,b.length]),b]);};const b=Buffer.concat([int(sig.r),int(sig.s)]);return Buffer.concat([Buffer.from([48,b.length]),b]);}
 const artifact=async name=>JSON.parse(await readFile(new URL("../contracts/out/"+name+".sol/"+name+".json",import.meta.url),"utf8"));
 test("real local EVM and PostgreSQL: two agents share a relayer, exact verified vouchers settle and account independently",{timeout:90000},async()=>{
@@ -44,7 +45,7 @@ test("real local EVM and PostgreSQL: two agents share a relayer, exact verified 
  }
  await initializeRobinhoodSchema(pool,{ROBINHOOD_SCHEMA_APPLY:"true",ROBINHOOD_DATABASE_URL:url});
  const task={type:"chain_snapshot"},relayerBefore=await provider.getBalance(await relayer.getAddress());
- async function prepare(signer,payer){
+ async function prepare(signer,payer,beforeIssue){
   const owner=await signer.getAddress(),jobId=randomUUID(),listing=randomUUID();
   const head=await provider.getBlock("latest"),created=new Date((head.timestamp-1)*1000);
   const result=await executeRegisteredTask(task,provider),evidence=await verifyRegisteredTask(task,result,provider);
@@ -62,7 +63,9 @@ test("real local EVM and PostgreSQL: two agents share a relayer, exact verified 
   assert.equal((await previewRouterSettlement({pool,provider,routerAddress,vaultAddress,routerCodeHash,jobId,sessionOwner:owner,deadline,signature})).status,"router_simulation_passed");
   let issues=0;
   const issuer={getAddress:()=>verifier.getAddress(),signTypedData:async(...a)=>{issues++;return verifier.signTypedData(...a);}};
-  const issue=()=>issueRouterIntent({pool,provider,jobId,sessionOwner:owner,deadline,env,issuer});
+  let extra={};
+  const issue=()=>issueRouterIntent({pool,provider,jobId,sessionOwner:owner,deadline,env:{...env,...extra},issuer});
+  if(beforeIssue){extra=await beforeIssue({jobId,deadline,issue,getIssues:()=>issues,setEnv:x=>{extra=x;}});}
   const [a,b]=await Promise.all([issue(),issue()]);assert.equal(a.status,"reserved");assert.equal(a.voucherDigest,b.voucherDigest);assert.equal(issues,1);assert.equal(a.signature,undefined);
   const {rows:[stored]}=await pool.query("SELECT typed,signature FROM nevo_robinhood.router_intents WHERE job_id=$1",[jobId]);
   assert.equal(stored.typed.digest,typed.digest);
@@ -130,10 +133,19 @@ test("real local EVM and PostgreSQL: two agents share a relayer, exact verified 
  assert.equal(await provider.getCode(gas4Address),"0x");
  assert.equal((await readStandardGasWallet(gasArgs)).vaultOperator,routerAddress.toLowerCase());
  await assert.rejects(vault.connect(gas4).pay.staticCall(4,2,reward));
- const standard=await prepare(owner4,"4");
- const head=await provider.getBlock("latest"),policy=await router.policy(4),vaultAgent=await vault.agents(4),gasPolicy=await router.gasPolicies(4);
- const c={chainId:4663,owner:owner4Address,vault:vaultAddress,router:routerAddress,routerCodeHash,verifier:verifier.address,gasWallet:gas4Address,jobId:standard.jobId,payer:"4",worker:"2",rewardWei:String(reward),maxGasWei:String(parseEther("0.005")),expiresAt:head.timestamp+300};
- const consent=await owner4.signMessage(standardAgentConsentMessage(c));
+ let c,consent;
+ const localEnv={...gasEnv,STANDARD_AGENT_LOCAL_TEST:"true"};
+ const standard=await prepare(owner4,"4",async ({jobId,deadline,issue,getIssues,setEnv})=>{
+  setEnv(localEnv);
+  await assert.rejects(issue(),/Standard job consent required/);assert.equal(getIssues(),0);
+  c={chainId:4663,owner:owner4Address,vault:vaultAddress,router:routerAddress,routerCodeHash,verifier:verifier.address,gasWallet:gas4Address,jobId,payer:"4",worker:"2",rewardWei:String(reward),maxGasWei:String(parseEther("0.005")),expiresAt:deadline+60};
+  consent=await owner4.signMessage(standardAgentConsentMessage(c));
+  await assert.rejects(saveStandardJobConsent({pool,provider,consent:c,signature:await verifier.signMessage(standardAgentConsentMessage(c)),env:localEnv}));
+  assert.equal((await saveStandardJobConsent({pool,provider,consent:c,signature:consent,env:localEnv})).status,"consent_saved_local");
+  await assert.rejects(pool.query("UPDATE nevo_robinhood.standard_job_consents SET expires_at=expires_at+1 WHERE job_id=$1",[jobId]),/immutable/);
+  return localEnv;
+ });
+ const head=await provider.getBlock("latest");
  const gasBefore=await provider.getBalance(gas4Address,head.number),ownerBefore=await provider.getBalance(owner4Address,head.number),platformRelayerBefore=await provider.getBalance(relayerAddress,head.number);
  let signCalls=0;
  const staging={pool,provider,consent:c,ownerSignature:consent,signer:{signDigest:async d=>{signCalls++;return der(gas4.signingKey.sign(d));}},env:{...gasEnv,STANDARD_AGENT_LOCAL_TEST:"true"},mode:"isolated-test"};

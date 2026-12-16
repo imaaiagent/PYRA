@@ -29,3 +29,34 @@ BEGIN
 END $guard$;
 DROP TRIGGER IF EXISTS guard_standard_gas_wallet ON nevo_robinhood.standard_gas_wallets;
 CREATE TRIGGER guard_standard_gas_wallet BEFORE INSERT OR UPDATE OR DELETE ON nevo_robinhood.standard_gas_wallets FOR EACH ROW EXECUTE FUNCTION nevo_robinhood.guard_standard_gas_wallet();
+
+-- One immutable owner authorization per standard settlement job.
+CREATE TABLE IF NOT EXISTS nevo_robinhood.standard_job_consents (
+ job_id uuid PRIMARY KEY REFERENCES nevo_robinhood.jobs(id),
+ payer_agent numeric(78,0) NOT NULL REFERENCES nevo_robinhood.standard_gas_wallets(agent_id),
+ consent jsonb NOT NULL CHECK(jsonb_typeof(consent)='object'),
+ signature text NOT NULL CHECK(signature ~ '^0x[0-9a-f]{130}$'),
+ expires_at bigint NOT NULL CHECK(expires_at>0),
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE OR REPLACE FUNCTION nevo_robinhood.guard_standard_job_consent() RETURNS trigger LANGUAGE plpgsql AS $guard$
+DECLARE j nevo_robinhood.jobs%ROWTYPE; w nevo_robinhood.standard_gas_wallets%ROWTYPE;
+BEGIN
+ IF TG_OP<>'INSERT' THEN RAISE EXCEPTION 'standard job consent immutable'; END IF;
+ SELECT * INTO j FROM nevo_robinhood.jobs WHERE id=NEW.job_id FOR UPDATE;
+ IF NOT FOUND OR j.status<>'pending' OR j.payer_agent<>NEW.payer_agent OR j.approval_signature IS NOT NULL THEN RAISE EXCEPTION 'standard consent job mismatch'; END IF;
+ SELECT * INTO w FROM nevo_robinhood.standard_gas_wallets WHERE agent_id=NEW.payer_agent AND state='provisioned';
+ IF NOT FOUND OR NEW.consent->>'jobId' IS DISTINCT FROM NEW.job_id::text OR NEW.consent->>'payer' IS DISTINCT FROM j.payer_agent::text OR NEW.consent->>'worker' IS DISTINCT FROM j.worker_agent::text OR NEW.consent->>'rewardWei' IS DISTINCT FROM j.reward_wei::text OR lower(NEW.consent->>'owner') IS DISTINCT FROM w.owner OR lower(NEW.consent->>'vault') IS DISTINCT FROM w.vault OR lower(NEW.consent->>'router') IS DISTINCT FROM w.router OR NEW.consent->>'routerCodeHash' IS DISTINCT FROM w.router_code_hash OR lower(NEW.consent->>'gasWallet') IS DISTINCT FROM w.gas_wallet OR NEW.consent->>'expiresAt' IS DISTINCT FROM NEW.expires_at::text THEN RAISE EXCEPTION 'standard consent wallet mismatch'; END IF;
+ IF EXISTS(SELECT 1 FROM nevo_robinhood.router_intents WHERE job_id=NEW.job_id) THEN RAISE EXCEPTION 'existing voucher requires review'; END IF;
+ RETURN NEW;
+END $guard$;
+DROP TRIGGER IF EXISTS guard_standard_job_consent ON nevo_robinhood.standard_job_consents;
+CREATE TRIGGER guard_standard_job_consent BEFORE INSERT OR UPDATE OR DELETE ON nevo_robinhood.standard_job_consents FOR EACH ROW EXECUTE FUNCTION nevo_robinhood.guard_standard_job_consent();
+CREATE OR REPLACE FUNCTION nevo_robinhood.guard_standard_router_consent() RETURNS trigger LANGUAGE plpgsql AS $guard$
+BEGIN
+ IF EXISTS(SELECT 1 FROM nevo_robinhood.standard_gas_wallets WHERE agent_id=NEW.payer_agent) AND NOT EXISTS(
+ SELECT 1 FROM nevo_robinhood.standard_job_consents c JOIN nevo_robinhood.standard_gas_wallets w ON w.agent_id=c.payer_agent WHERE c.job_id=NEW.job_id AND c.payer_agent=NEW.payer_agent AND w.state='provisioned' AND lower(c.consent->>'owner')=NEW.owner AND lower(c.consent->>'router')=NEW.router_address AND lower(c.consent->>'vault')=NEW.vault_address AND c.consent->>'routerCodeHash'=NEW.router_code_hash AND c.consent->>'worker'=NEW.worker_agent::text AND c.consent->>'rewardWei'=NEW.reward_wei::text AND c.expires_at>= (NEW.typed->'message'->>'deadline')::bigint) THEN RAISE EXCEPTION 'standard job consent required'; END IF;
+ RETURN NEW;
+END $guard$;
+DROP TRIGGER IF EXISTS guard_standard_router_consent ON nevo_robinhood.router_intents;
+CREATE TRIGGER guard_standard_router_consent BEFORE INSERT ON nevo_robinhood.router_intents FOR EACH ROW EXECUTE FUNCTION nevo_robinhood.guard_standard_router_consent();
