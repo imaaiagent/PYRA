@@ -139,6 +139,7 @@ test("real local EVM and PostgreSQL: two agents share a relayer, exact verified 
  let c,consent;
  const localEnv={...gasEnv,STANDARD_AGENT_LOCAL_TEST:"true"};
  const standard=await prepare(owner4,"4",async ({jobId,deadline,issue,getIssues,setEnv})=>{
+  await assert.rejects(issue(),/Standard wallet requires isolated authorized issuer/);assert.equal(getIssues(),0);
   setEnv(localEnv);
   await assert.rejects(issue(),/Standard job consent required/);assert.equal(getIssues(),0);
   c={chainId:4663,owner:owner4Address,vault:vaultAddress,router:routerAddress,routerCodeHash,verifier:verifier.address,gasWallet:gas4Address,jobId,payer:"4",worker:"2",rewardWei:String(reward),maxGasWei:String(parseEther("0.005")),expiresAt:deadline+60};

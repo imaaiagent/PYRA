@@ -21,6 +21,14 @@ async function persistRouterIntent({pool,provider,jobId,sessionOwner,signature,d
  await c.query("SELECT pg_advisory_xact_lock(4663,8135)");
  const {rows:[j]}=await c.query("SELECT id,payer_agent::text FROM nevo_robinhood.jobs WHERE id=$1 AND status='pending' FOR UPDATE",[jobId]);
  if(!j||j.payer_agent!==env.ROUTER_TEST_PAYER_AGENT_ID)throw Error("Router payer target mismatch");
+ // Standard wallet identity is a database fact, not a caller-selectable flag.
+ const {rows:[schema]}=await c.query("SELECT to_regclass('nevo_robinhood.standard_gas_wallets') IS NOT NULL AS present");
+ let standard=false;
+ if(schema?.present===true){
+  const {rows:[binding]}=await c.query("SELECT state FROM nevo_robinhood.standard_gas_wallets WHERE agent_id=$1 FOR UPDATE",[j.payer_agent]);
+  standard=Boolean(binding);
+ }
+ if(standard&&(!issuer||env.STANDARD_AGENT_LOCAL_TEST!=="true"))throw Error("Standard wallet requires isolated authorized issuer");
  const {rows:[existing]}=await c.query("SELECT voucher_digest,signature,owner,router_address,router_code_hash,vault_address,typed,status FROM nevo_robinhood.router_intents WHERE job_id=$1",[jobId]);
  if(existing){
   if(existing.owner!==owner||existing.router_address!==routerAddress||existing.router_code_hash!==routerCodeHash.toLowerCase()||existing.vault_address!==vaultAddress||(!issuer&&(existing.signature!==signature.toLowerCase()||existing.typed?.message?.deadline!==String(deadline))))throw Error("Existing router intent requires review");
@@ -29,7 +37,7 @@ async function persistRouterIntent({pool,provider,jobId,sessionOwner,signature,d
  const {rows:[runtime]}=await c.query("SELECT agent_id::text FROM nevo_robinhood.runtime_profiles WHERE agent_id=$1 AND lower(owner)=$2 AND config->>'enabled'='true' FOR UPDATE",[j.payer_agent,owner]);
  if(!runtime)throw Error("Current owner runtime required");
  const candidate=await prepareRouterCandidate({pool:c,provider,jobId,sessionOwner:owner,routerAddress,routerCodeHash,vaultAddress,deadline,contract,verify});
- if(env.STANDARD_AGENT_LOCAL_TEST==="true")await requireStandardJobConsent({client:c,provider,jobId,payer:j.payer_agent,env,candidate,deadline});
+ if(standard||env.STANDARD_AGENT_LOCAL_TEST==="true")await requireStandardJobConsent({client:c,provider,jobId,payer:j.payer_agent,env,candidate,deadline});
  if(issuer){
   if(addr(await issuer.getAddress())!==addr(candidate.verifier))throw Error("Configured verifier mismatch");
   // Only a trusted, separately controlled verifier adapter. It must not publish

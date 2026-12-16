@@ -1,5 +1,5 @@
 import test from "node:test";import assert from "node:assert/strict";import {Wallet,ZeroAddress,id,keccak256} from "ethers";
-import {standardGasProvisionMessage,requestStandardGasWallet,provisionStandardGasWallet,readStandardGasWallet} from "./standard-gas-wallet.mjs";
+import {standardGasProvisionMessage,requestStandardGasWallet,provisionStandardGasWallet,readStandardGasWallet,standardGasWalletStatus} from "./standard-gas-wallet.mjs";
 const a=n=>"0x"+String(n).repeat(40);
 async function fixture(){
  const wallet=Wallet.createRandom(),owner=wallet.address.toLowerCase(),gasWallet=Wallet.createRandom().address.toLowerCase(),agentId="2",vault=a(1),router=a(2),keyRing="projects/verion-test/locations/us-east1/keyRings/gas",code="0x6000",routerCodeHash=keccak256(code),now=100,expiresAt=200;
@@ -15,3 +15,11 @@ async function fixture(){
 test("owner request only, then dedicated gas wallet provisioned and recovered idempotently with existing shared router",async()=>{const f=await fixture();assert.equal((await requestStandardGasWallet({...f.args,...f.request})).status,"requested");assert.equal(f.state.calls,0);assert.equal((await provisionStandardGasWallet({...f.args,...f.provision})).gasWallet,f.gasWallet);assert.equal((await provisionStandardGasWallet({...f.args,...f.provision})).status,"unchanged");assert.equal(f.state.calls,1);const b=await readStandardGasWallet({...f.args,agentId:"2",sessionOwner:f.owner});assert.equal(b.binding.gasWallet,f.gasWallet);assert.equal(b.vaultOperator,f.args.env.ROUTER_ADDRESS);assert.equal(b.paymentAuthorized,false);});
 test("no wallet creation for research by default or without exact owner scope and paused settlement",async()=>{for(const change of [f=>delete f.args.env.STANDARD_GAS_WALLET_PROVISIONING_ENABLED,f=>f.args.env.STANDARD_GAS_TEST_AGENT_ID="3",f=>f.args.env.ROUTER_RUNTIME_ENABLED="true",f=>f.state.owner=a(3),f=>f.state.operator=a(3),f=>f.args.env.SETTLEMENT_PAUSED="false"]){const f=await fixture();change(f);await assert.rejects(requestStandardGasWallet({...f.args,...f.request}));assert.equal(f.state.calls,0);}});
 test("reject expired, changed owner, legacy key reuse, wrong key reference or private key leakage",async()=>{for(const change of [f=>f.provision.clock=()=>201,f=>f.state.conflict=true,f=>f.adapter.createOrGet=async()=>({address:f.gasWallet,keyRef:f.keyRef,keyVersionResource:f.keyVersionResource,privateKey:"not allowed"}),f=>f.adapter.createOrGet=async()=>({address:f.gasWallet,keyRef:f.keyRef,keyVersionResource:f.keyVersionResource+"/2"}),f=>f.adapter.createOrGet=async()=>{f.state.owner=a(3);return {address:f.gasWallet,keyRef:f.keyRef,keyVersionResource:f.keyVersionResource};}]){const f=await fixture();change(f);await assert.rejects(provisionStandardGasWallet({...f.args,...f.provision}));assert.equal(f.state.row.state,"requested");assert.equal(f.state.queries.at(-1),"ROLLBACK");}});
+
+test("owner-only dashboard status never exposes key reference or authorization",async()=>{
+ const f=await fixture(),provider={...f.args.provider,getBalance:async()=>123n};
+ const pool={query:async(q,args)=>{if(q.includes("to_regclass"))return {rows:[{present:true}]};assert.deepEqual(args,["2",f.owner]);return {rows:[{state:"provisioned",gas_wallet:f.gasWallet,key_version_resource:"private-resource",signature:"private-signature"}]};}};
+ const args={...f.args,pool,provider,agentId:"2",sessionOwner:f.owner,env:{}};
+ const r=await standardGasWalletStatus(args);assert.equal(r.status,"provisioned_unverified");assert.equal(r.gasBalanceWei,"123");assert.equal(r.provisioningAvailable,false);assert.equal(r.paymentAuthorized,false);assert.ok(!JSON.stringify(r).includes("private-"));
+ assert.equal((await standardGasWalletStatus({...args,sessionOwner:a(9)})).status,"unavailable");
+});

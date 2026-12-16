@@ -83,3 +83,29 @@ export async function readStandardGasWallet({pool,provider,vault,routerContract,
   return {binding:{...c,chainId:4663,state:"provisioned",gasWallet,requestId:rid(c),...expected},checkedBlock:chain.block,vaultOperator:chain.operator,paymentAuthorized:false,broadcast:false};
  }catch{throw deny();}
 }
+
+// Owner dashboard diagnostics are independent of provisioning flags. No key
+// resource, consent signature or configuration secret is returned.
+export async function standardGasWalletStatus({pool,provider,vault,agentId,sessionOwner,env=process.env}){
+ const base={status:"unavailable",gasWallet:null,gasBalanceWei:null,providerConfigured:false,provisioningAvailable:false,paymentAuthorized:false,broadcast:false};
+ try{
+ const owner=address(sessionOwner);
+ if(!validAgent(agentId)||(await provider.getNetwork()).chainId!==4663n)throw deny();
+ const head=await provider.getBlock("latest"),a=await vault.agents(agentId,{blockTag:head.number});
+ if(!head?.hash||address(a.owner)!==owner)throw deny();
+ const {rows:[schema]}=await pool.query("SELECT to_regclass('nevo_robinhood.standard_gas_wallets') IS NOT NULL AS present");
+ const providerConfigured=ring.test(env.STANDARD_GAS_KEY_RING||"");
+ if(!schema?.present)return {...base,providerConfigured,status:"schema_unavailable"};
+ const {rows:[row]}=await pool.query("SELECT state,gas_wallet FROM nevo_robinhood.standard_gas_wallets WHERE agent_id=$1 AND owner=$2",[agentId,owner]);
+ let result={...base,providerConfigured,status:row?.state==="requested"?"request_pending":"not_requested"};
+ if(row?.state==="provisioned"){
+  const wallet=address(row.gas_wallet);
+  if(wallet===owner||await provider.getCode(wallet,head.number)!=="0x")throw deny();
+  const balance=await provider.getBalance(wallet,head.number);
+  if(typeof balance!=="bigint"||balance<0n)throw deny();
+  result={...base,providerConfigured,status:"provisioned_unverified",gasWallet:wallet,gasBalanceWei:String(balance)};
+ }
+ if((await provider.getBlock(head.number))?.hash!==head.hash)throw deny();
+ return result;
+ }catch{return base;}
+}
