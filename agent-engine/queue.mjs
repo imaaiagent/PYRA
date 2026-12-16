@@ -1,3 +1,4 @@
+import {reworkUnpayableChainSnapshot} from "./chain-snapshot-rework.mjs";
 import {runCoordinatedPrivyPilot,reviewPrivyPilotBudget} from "./standard-privy-coordinated-pilot.mjs";
 import {inspectPrivyWorkerConfig} from "./standard-privy-worker-config-audit.mjs";
 import {issuePrivyWorkerHandoff} from "./standard-privy-handoff.mjs";
@@ -88,6 +89,7 @@ async function runOne(type="chain_snapshot"){
 }
 try{
  await initializeRobinhoodSchema(pool);
+ if(process.env.STANDARD_SNAPSHOT_REWORK_ENABLED==="true")console.log("VERION snapshot rework",JSON.stringify(await reworkUnpayableChainSnapshot({pool,provider:rpc})));
  if(process.env.STANDARD_PRIVY_WORKER_CONFIG_AUDIT_ENABLED==="true")console.log("VERION Privy worker config",JSON.stringify(inspectPrivyWorkerConfig(process.env,"verifier")));
  // One-shot exact-job voucher issuer. Never run as a periodic signing loop.
  if(process.env.STANDARD_PRIVY_VERIFIER_HANDOFF_WORKER_ENABLED==="true"){
