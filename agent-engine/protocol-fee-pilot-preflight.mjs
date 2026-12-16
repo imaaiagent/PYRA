@@ -4,6 +4,7 @@ import {JsonRpcProvider,getAddress} from "ethers";
 import pg from "pg";
 import {feeRouteIdentity as d,verifyFeeRouteRelease} from "./protocol-fee-release.mjs";
 import {prepareRouterCandidate} from "./router-settlement.mjs";
+import {observeFeeRewardBudget} from "./protocol-fee-reward-budget.mjs";
 import {readSettlementIdentity} from "./standard-settlement-identity.mjs";
 import {privySnapshotDigest} from "./standard-privy-readonly.mjs";
 import {inspectFeeProviderSnapshots,probeFeeWalletIdentity} from "./protocol-fee-wallet-binding.mjs";
@@ -32,6 +33,8 @@ export async function preflightFeePilot({pool,provider,env=process.env,fetchImpl
  stage="evidence";const head=await provider.getBlock("latest");
  const candidate=await prepareRouterCandidate({pool:c,provider,routerAddress:d.router,routerCodeHash:d.routerCodeHash,vaultAddress:d.vault,jobId:target.jobId,sessionOwner:previous.owner,deadline:head.timestamp+180});
  if(candidate.typed.message.evidenceDigest!==target.evidenceDigest||candidate.typed.message.reward!==target.rewardWei||candidate.typed.message.payer!==target.payerAgent||candidate.typed.message.worker!==target.workerAgent)throw deny();
+ stage="reward_budget";const budget=await observeFeeRewardBudget({provider,candidate});
+ if(budget.status!=="reward_budget_observed"){await c.query("ROLLBACK");return {...closed,status:"pilot_preflight_blocked",stage,blockers:budget.blockers,budget};}
  await c.query("COMMIT");c.release();c=null;
  stage="provider";
  const app=env.STANDARD_PRIVY_APP_ID,secret=env.STANDARD_PRIVY_READONLY_APP_SECRET,policyId=env.VERION_PROTOCOL_FEE_POLICY_ID,walletId=env.VERION_PROTOCOL_FEE_WALLET_ID,signerId=env.VERION_PROTOCOL_FEE_RUNTIME_SIGNER_ID,policyOwnerId=env.STANDARD_PRIVY_EXPECTED_POLICY_OWNER_ID;
