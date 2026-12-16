@@ -84,6 +84,13 @@ test("full paused consent challenge, owner signature and durable journal using P
 
  const attemptSql="INSERT INTO nevo_robinhood.privy_execution_attempts(job_id,proof_digest,gas_wallet,nonce,envelope_digest,maximum_fee_wei,prepared_at) VALUES($1,$2,$3,$4,$5,$6,$7)";
  const typed=routerTypedData({routerAddress:b.router,job:{id:jobId,payer_agent:agentId,worker_agent:worker,reward_wei:"1000",result_digest:digest},epoch:draft.epoch,deadline:draft.deadline});
+ await pool.query(await readFile(new URL("./privy-voucher-reservations.sql",import.meta.url),"utf8"));
+ const recoveryEnv={...env,STANDARD_PRIVY_JOURNAL_RECOVERY_ENABLED:"true",STANDARD_PRIVY_RECEIPT_REVIEW_ENABLED:"true"};
+ const recoveryArgs={pool,provider,env:recoveryEnv};
+ assert.equal((await reviewJournaledPrivyReceipt(recoveryArgs)).status,"no_attempt");
+ await pool.query("INSERT INTO nevo_robinhood.privy_voucher_reservations(job_id,proof_digest,voucher_digest,reserved_at,deadline,maximum_fee_wei) VALUES($1,$2,$3,$4,$5,$6)",[jobId,row.proof_digest,typed.digest,1000,draft.deadline,"500"]);
+ const reservedUnresolved=await reviewJournaledPrivyReceipt(recoveryArgs);
+ assert.equal(reservedUnresolved.status,"voucher_reserved_unresolved");assert.equal(reservedUnresolved.retryAllowed,false);
  const verifierSignature=await verifier.signTypedData(typed.domain,typed.types,typed.message);
  const tx={type:2,chainId:4663n,to:b.router,value:0n,nonce:0,gasLimit:500n,maxFeePerGas:1n,maxPriorityFeePerGas:0n,data:abi.encodeFunctionData("settle",[typed.message,verifierSignature]),accessList:[]};
  const unsigned=Transaction.from(tx).unsignedSerialized;
@@ -95,8 +102,6 @@ test("full paused consent challenge, owner signature and durable journal using P
  await assert.rejects(pool.query("UPDATE nevo_robinhood.privy_execution_attempts SET nonce=1 WHERE job_id=$1",[jobId]),/immutable/);
  await assert.rejects(pool.query("DELETE FROM nevo_robinhood.privy_execution_attempts WHERE job_id=$1",[jobId]),/immutable/);
  await assert.rejects(pool.query("UPDATE nevo_robinhood.jobs SET status='approved' WHERE id=$1",[jobId]),/immutable/);
- const recoveryEnv={...env,STANDARD_PRIVY_JOURNAL_RECOVERY_ENABLED:"true",STANDARD_PRIVY_RECEIPT_REVIEW_ENABLED:"true"};
- const recoveryArgs={pool,provider,env:recoveryEnv};
  const unresolved=await reviewJournaledPrivyReceipt(recoveryArgs);assert.equal(unresolved.status,"hash_unresolved");assert.equal(unresolved.retryAllowed,false);assert.equal(unresolved.accountingUpdated,false);
  assert.equal((await reviewJournaledPrivyReceipt({...recoveryArgs,env:{...recoveryEnv,STANDARD_AGENT_EXECUTION_ENABLED:"true"}})).status,"disabled");
  const txHash=id("synthetic receipt hash");
@@ -116,6 +121,9 @@ test("full paused consent challenge, owner signature and durable journal using P
  getTransaction:async()=>({...tx,hash:txHash,from:b.gasWallet,blockHash,blockNumber:110}),
  getTransactionReceipt:async()=>({hash:txHash,blockHash,blockNumber:110,from:b.gasWallet,to:b.router,status:1,logs,confirmations:async()=>21}),
  send:async method=>method==="eth_getTransactionByHash"?{hash:txHash,blockHash,blockNumber:"0x6e",type:"0x2",chainId:"0x1237",gas:"0x1f4",maxFeePerGas:"0x1",maxPriorityFeePerGas:"0x0"}:{transactionHash:txHash,blockHash,blockNumber:"0x6e",type:"0x2",gasUsed:"0x190",effectiveGasPrice:"0x1",gasUsedForL1:"0x10",status:"0x1"}};
+ // Corrupt a READ fixture only; actual immutable database rows stay unchanged.
+ const corruptPool={connect:async()=>{const client=await pool.connect();return {release:()=>client.release(),query:async(sql,params)=>{const result=await client.query(sql,params);if(sql.startsWith("SELECT * FROM nevo_robinhood.privy_voucher_reservations"))return {...result,rows:result.rows.map(r=>({...r,voucher_digest:id("mismatched reservation")}))};return result;}};}};
+ const wrongVoucher=await reviewJournaledPrivyReceipt({...recoveryArgs,pool:corruptPool,provider:chain});assert.equal(wrongVoucher.status,"journal_recovery_blocked");assert.equal(wrongVoucher.retryAllowed,false);assert.equal(wrongVoucher.accountingUpdated,false);
  const observed=await reviewJournaledPrivyReceipt({...recoveryArgs,provider:chain});assert.equal(observed.status,"settlement_receipt_observed");
  const accountingArgs={...recoveryArgs,provider:chain,env:{...recoveryEnv,STANDARD_PRIVY_ACCOUNTING_FIXTURE_ENABLED:"true",ROBINHOOD_PRIVY_TEST_DATABASE_URL:url}};
  const blocked=await rehearsePrivyAccounting({...accountingArgs,env:{...accountingArgs.env,ROBINHOOD_PRIVY_TEST_DATABASE_URL:"postgresql://verion:fixture@127.0.0.1:5432/production"}});assert.equal(blocked.status,"disabled");
