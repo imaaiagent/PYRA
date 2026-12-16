@@ -26,9 +26,10 @@ test("full paused consent challenge, owner signature and durable journal using P
  const env={STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ENABLED:"true",STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ACK:"consent-evidence-only-v1",STANDARD_PRIVY_PRODUCTION_CONSENT_PREVIEW_ENABLED:"true",SETTLEMENT_PAUSED:"true",EXTERNAL_AGENT_ACCESS_MODE:"pilot",STANDARD_PRIVY_CREDENTIAL_SCOPE:"read_only",STANDARD_PRIVY_TEST_AGENT_ID:agentId,ROUTER_TEST_PAYER_AGENT_ID:agentId,STANDARD_PRIVY_TEST_JOB_ID:jobId,ROUTER_TEST_OWNER:b.owner,EXTERNAL_AGENT_PILOT_OWNERS:b.owner,STANDARD_PRIVY_CONSENT_MAX_GAS_WEI:"500",STANDARD_PRIVY_APP_ID:b.appId,STANDARD_PRIVY_TEST_WALLET_ID:b.walletId,STANDARD_PRIVY_TEST_POLICY_ID:b.policyId,STANDARD_PRIVY_REVIEWED_POLICY_DIGEST:b.policyDigest,STANDARD_PRIVY_REVIEWED_WALLET_DIGEST:b.walletDigest,STANDARD_PRIVY_EXPECTED_RUNTIME_SIGNER_ID:b.signerId,STANDARD_PRIVY_EXPECTED_POLICY_OWNER_ID:b.policyOwnerId,ROUTER_CODE_HASH:b.routerCodeHash,ROUTER_ADDRESS:b.router,ROBINHOOD_VAULT_ADDRESS:b.vault,STANDARD_PRIVY_TEST_WALLET_ADDRESS:b.gasWallet,STANDARD_PRIVY_READONLY_APP_SECRET:"fixture-only"};
  const abi=new Interface([...ROUTER_ABI,"function gasPolicies(uint256) view returns(address relayer,uint256 bounty,uint256 totalLimit,uint256 spent)","function gasBalances(uint256) view returns(uint256)","function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"]);
  let epoch=3n,drift=false;
+ let retainedEscrow=0n;
  const provider={getNetwork:async()=>({chainId:4663n}),getBlock:async n=>n===80?snapshot:head,getCode:async address=>address.toLowerCase()===b.gasWallet?"0x":code,getBalance:async()=>1000n,getTransactionCount:async()=>0,call:async tx=>{
   const parsed=abi.parseTransaction({data:tx.data});
-  const values={vault:[b.vault],policy:[[b.owner,[verifier.address,2000n,3000n,4000n,2000n],epoch,0n,0n,0n]],settled:[false],agents:[b.owner,b.router,10000n,3000n,2000n,0n,0n],gasPolicies:[ZeroAddress,0n,0n,0n],gasBalances:[0n],recipientAllowed:[true]};
+  const values={vault:[b.vault],policy:[[b.owner,[verifier.address,2000n,3000n,4000n,2000n],epoch,0n,0n,0n]],settled:[false],agents:[b.owner,b.router,10000n,3000n,2000n,0n,0n],gasPolicies:[ZeroAddress,0n,0n,0n],gasBalances:[retainedEscrow],recipientAllowed:[true]};
   if(!values[parsed.name])throw Error("Unexpected fixture call "+parsed.name);
   return abi.encodeFunctionResult(parsed.name,values[parsed.name]);
  }};
@@ -44,6 +45,12 @@ test("full paused consent challenge, owner signature and durable journal using P
  await pool.query("INSERT INTO nevo_robinhood.open_listings(id,payer_agent,reward_wei,task_type,status,expires_at,matched_job) VALUES($1,$2,1000,'chain_snapshot','matched',now()+interval '1 hour',$3)",[listing,agentId,jobId]);
  await pool.query("INSERT INTO nevo_robinhood.market_bids(listing_id,worker_agent,ask_wei) VALUES($1,$2,1000)",[listing,worker]);
  const args={pool,provider,env,sessionOwner:b.owner,agentId};
+ retainedEscrow=5000000000000n;
+ await assert.rejects(prepareLockedPrivyProductionConsent(args));
+ await assert.rejects(prepareLockedPrivyProductionConsent({...args,env:{...env,STANDARD_PRIVY_CONSENT_RETAINED_ESCROW_WEI:"5000000000001"}}));
+ const retained=await prepareLockedPrivyProductionConsent({...args,env:{...env,STANDARD_PRIVY_CONSENT_RETAINED_ESCROW_WEI:String(retainedEscrow)}});
+ assert.equal(retained.legacyEscrowRetainedWei,String(retainedEscrow));assert.ok(retained.blockers.includes("retained_escrow_execution_review_required"));assert.equal(retained.paymentAuthorized,false);assert.equal(retained.executionReady,false);
+ retainedEscrow=0n;
  const draft=await prepareLockedPrivyProductionConsent(args);
  assert.equal(draft.status,"consent_available");assert.equal(draft.consent.rewardWei,"1000");assert.equal(draft.consent.worker,worker);assert.equal(draft.evidenceDigest,"0x"+digest);assert.equal(draft.consent.maxGasWei,"500");assert.equal(draft.paymentAuthorized,false);
  const signature=await owner.signMessage(draft.message);
