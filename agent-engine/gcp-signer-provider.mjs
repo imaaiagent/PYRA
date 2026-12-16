@@ -8,11 +8,11 @@ export function crc32c(input){
  for(const b of Buffer.from(input)){crc^=b;for(let n=0;n<8;n++)crc=(crc>>>1)^((crc&1)?0x82f63b78:0);}
  return (crc^0xffffffff)>>>0;
 }
-function binding(input){
+function binding(input,purpose){
  const {chainId,agentId,owner,vaultAddress,requestId}=input??{};
  if(chainId!==4663||typeof agentId!=="string"||!/^[1-9][0-9]{0,77}$/.test(agentId)||BigInt(agentId)>=2n**256n)throw invalid();
  const o=getAddress(owner).toLowerCase(),v=getAddress(vaultAddress).toLowerCase();
- if(o===ZeroAddress||v===ZeroAddress||requestId!==id(["verion-signer-v1","4663",v,agentId,o].join(":")))throw invalid();
+ if(o===ZeroAddress||v===ZeroAddress||requestId!==id([purpose==="standard_gas"?"verion-standard-gas-v1":"verion-signer-v1","4663",v,agentId,o].join(":")))throw invalid();
  const suffix=requestId.slice(2);
  return {owner:o,keyId:"verion-"+Buffer.from(suffix,"hex").toString("base64url"),labels:{verion_request_a:suffix.slice(0,32),verion_request_b:suffix.slice(32),verion_chain:"4663"}};
 }
@@ -31,7 +31,8 @@ function deriveAddress(pem){
 // Only provisioning and public-key reads. The caller must provide a short-lived OAuth token
 // from an approved workload identity with create/get/view permissions, NEVER sign permission.
 // Key ring is operator-controlled, fixed per installation, and must not be silently changed.
-export function createGcpSignerProvider({keyRing,getAccessToken,fetchImpl=globalThis.fetch}={}){
+export function createGcpSignerProvider({keyRing,getAccessToken,fetchImpl=globalThis.fetch,purpose="legacy_operator"}={}){
+ if(!["legacy_operator","standard_gas"].includes(purpose))throw invalid();
  if(typeof keyRing!=="string"||!/^projects\/[a-z0-9-]{1,63}\/locations\/[a-z0-9-]{1,63}\/keyRings\/[A-Za-z0-9_-]{1,63}$/.test(keyRing)||typeof getAccessToken!=="function"||typeof fetchImpl!=="function")throw invalid();
  async function call(path,method="GET",body){
   const token=await getAccessToken();
@@ -44,7 +45,7 @@ export function createGcpSignerProvider({keyRing,getAccessToken,fetchImpl=global
  return Object.freeze({async createOrGet(input){
   try{
    if(input?.keyRing!==keyRing)throw invalid();
-   const {owner,keyId,labels}=binding(input),name=keyRing+"/cryptoKeys/"+keyId,version=name+"/cryptoKeyVersions/1";
+   const {owner,keyId,labels}=binding(input,purpose),name=keyRing+"/cryptoKeys/"+keyId,version=name+"/cryptoKeyVersions/1";
    let k=await call(name);
    if(k.status===404){
     const result=await call(keyRing+"/cryptoKeys?cryptoKeyId="+keyId,"POST",{purpose:"ASYMMETRIC_SIGN",versionTemplate:{algorithm,protectionLevel},labels});
