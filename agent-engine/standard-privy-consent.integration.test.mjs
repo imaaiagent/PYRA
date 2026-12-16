@@ -186,22 +186,71 @@ test("full paused consent challenge, owner signature and durable journal using P
  await assert.rejects(reserveLockedPrivyProductionVoucher({...reservationArgs,env:{...reservationArgs.env,STANDARD_PRIVY_RESERVATION_ESCROW_ACK_WEI:"1"}}),/funding, escrow or deadline/);
  drift=true;await assert.rejects(reserveLockedPrivyProductionVoucher(reservationArgs));drift=false;
  const {rows:[beforeReserve]}=await pool.query("SELECT count(*)::int AS count FROM nevo_robinhood.privy_voucher_reservations WHERE job_id=$1",[renewalJob]);assert.equal(beforeReserve.count,0);
- // One worker owns the entire flow; a concurrent duplicate must never
- // obtain a second verifier or gas signature.
+ const reservedOutcomes=await Promise.allSettled([reserveLockedPrivyProductionVoucher(reservationArgs),reserveLockedPrivyProductionVoucher(reservationArgs)]);
+ assert.equal(reservedOutcomes.filter(r=>r.status==="fulfilled").length,1);
+ const unsignedReservation=reservedOutcomes.find(r=>r.status==="fulfilled").value;
+ assert.equal(unsignedReservation.status,"production_voucher_reserved_unsigned");assert.equal(unsignedReservation.voucherDigest,newTyped.digest);assert.equal(unsignedReservation.proofDigest,generations[1].proof_digest);
+ for(const field of ["paymentAuthorized","broadcast","executionReady","mainnetFeeBoundVerified","retryAllowed"])assert.equal(unsignedReservation[field],false);
+ assert.equal(unsignedReservation.signature,undefined);assert.equal(unsignedReservation.typed,undefined);
+ await assert.rejects(reserveLockedPrivyProductionVoucher(reservationArgs),/do not retry/);
+ const {rows:[durableReservation]}=await pool.query("SELECT * FROM nevo_robinhood.privy_voucher_reservations WHERE job_id=$1",[renewalJob]);assert.equal(durableReservation.voucher_digest,newTyped.digest);assert.equal(durableReservation.proof_digest,generations[1].proof_digest);
+ // Exact fee review must reconstruct its inputs from persisted proof and
+ // reservation. The signed voucher below is created by an ephemeral CI key.
  const feeAbi=new Interface(["function gasEstimateComponents(address,bool,bytes) returns(uint64,uint64,uint256,uint256)"]);
  const feeProvider={...renewProvider,getTransactionCount:async()=>1,getFeeData:async()=>({maxFeePerGas:2n,maxPriorityFeePerGas:1n}),send:async method=>{if(method==="eth_estimateGas")return "0x64";assert.equal(method,"eth_call");return feeAbi.encodeFunctionResult("gasEstimateComponents",[90,10,1,1]);}};
- const pipelineArgs={pool,provider:feeProvider,verifier,gasSigner,env:{...reservationArgs.env,STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED:"false",STANDARD_PRIVY_PIPELINE_FIXTURE_ENABLED:"true"}};
+ const voucherSignature=await verifier.signTypedData(newTyped.domain,newTyped.types,newTyped.message);
+ const quoteArgs={...reservationArgs,provider:feeProvider,verifierSignature:voucherSignature,env:{...reservationArgs.env,STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED:"false",STANDARD_PRIVY_MAINNET_ENVELOPE_REVIEW_ENABLED:"true",STANDARD_PRIVY_EXACT_FEE_QUOTE_ENABLED:"true"}};
+ const quote=await reviewLockedPrivyMainnetEnvelope(quoteArgs);assert.equal(quote.status,"locked_mainnet_envelope_reviewed");
+ assert.equal(quote.proofDigest,generations[1].proof_digest);assert.equal(quote.voucherDigest,newTyped.digest);assert.equal(quote.maximumGasWei,"240");assert.equal(quote.nonce,1);
+ for(const field of ["paymentAuthorized","broadcast","executionReady","mainnetFeeBoundVerified","retryAllowed","signatureVerified"])assert.equal(quote[field],false);
+ assert.equal(quote.raw,undefined);assert.equal(quote.signature,undefined);
+ await assert.rejects(reviewLockedPrivyMainnetEnvelope({...quoteArgs,verifierSignature:await owner.signTypedData(newTyped.domain,newTyped.types,newTyped.message)}));
+ await assert.rejects(reviewLockedPrivyMainnetEnvelope({...quoteArgs,env:{...quoteArgs.env,STANDARD_PRIVY_RESERVATION_PROOF_DIGEST:generations[0].proof_digest}}),/proof unavailable/);
+ await assert.rejects(reviewLockedPrivyMainnetEnvelope({...quoteArgs,env:{...quoteArgs.env,STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED:"true"}}),/disabled/);
+ await assert.rejects(reviewLockedPrivyMainnetEnvelope({...quoteArgs,provider:{...feeProvider,getFeeData:async()=>({maxFeePerGas:10n,maxPriorityFeePerGas:1n})}}));
+ drift=true;await assert.rejects(reviewLockedPrivyMainnetEnvelope(quoteArgs));drift=false;
+ const stageArgs={...quoteArgs,env:{...quoteArgs.env,STANDARD_PRIVY_ATTEMPT_STAGE_ENABLED:"true",STANDARD_PRIVY_ATTEMPT_STAGE_ACK:"journal-only-v1"}};
+ const stages=await Promise.allSettled([stageLockedPrivyMainnetAttempt(stageArgs),stageLockedPrivyMainnetAttempt(stageArgs)]);
+ assert.equal(stages.filter(r=>r.status==="fulfilled").length,1);
+ const staged=stages.find(r=>r.status==="fulfilled").value;
+ assert.equal(staged.status,"mainnet_attempt_staged_unsigned");assert.equal(staged.envelopeDigest,quote.envelopeDigest);
+ assert.equal(staged.executionReady,false);
+ const raw=await gasSigner.signTransaction({type:2,chainId:4663,to:b.router,value:0n,nonce:1,gasLimit:120n,maxFeePerGas:2n,maxPriorityFeePerGas:1n,data:abi.encodeFunctionData("settle",[newTyped.message,voucherSignature]),accessList:[]});
+ const hashArgs={pool,provider:feeProvider,raw,env:{...quoteArgs.env,STANDARD_PRIVY_HASH_RECONCILIATION_ENABLED:"true",STANDARD_PRIVY_HASH_RECONCILIATION_ACK:"hash-only-v1"}};
+ assert.equal((await recordPinnedPrivyHash({...hashArgs,raw:"0x02"})).status,"hash_reconciliation_blocked");
+ const recordedHashes=await Promise.all([recordPinnedPrivyHash(hashArgs),recordPinnedPrivyHash(hashArgs)]);
+ assert.deepEqual(recordedHashes.map(r=>r.status).sort(),["pinned_hash_already_recorded","pinned_hash_recorded"]);
+ for(const r of recordedHashes){assert.equal(r.txHash,Transaction.from(raw).hash);assert.equal(r.broadcast,false);assert.equal(r.raw,undefined);}
+ const {rows:[persistedHash]}=await pool.query("SELECT tx_hash FROM nevo_robinhood.privy_execution_hashes WHERE job_id=$1",[renewalJob]);assert.equal(persistedHash.tx_hash,Transaction.from(raw).hash);
+ // Separate exact job exercises the consolidated worker without removing
+ // the negative-path coverage of the individually callable primitives.
+ {
+ const pipelineJob="81000000-0000-4000-8000-000000000005",pipelineListing="81000000-0000-4000-8000-000000000006";
+ await pool.query("INSERT INTO nevo_robinhood.jobs(id,payer_agent,worker_agent,reward_wei,task,result,created_at) VALUES($1,$2,$3,1000,$4,$5,$6)",[pipelineJob,agentId,worker,task,result,new Date(800000)]);
+ await pool.query("INSERT INTO nevo_robinhood.native_job_evidence(job_id,task_type,result_digest,evidence,checked_at) SELECT $1,task_type,result_digest,evidence,checked_at FROM nevo_robinhood.native_job_evidence WHERE job_id=$2",[pipelineJob,jobId]);
+ await pool.query("INSERT INTO nevo_robinhood.open_listings(id,payer_agent,reward_wei,task_type,status,expires_at,matched_job) VALUES($1,$2,1000,'chain_snapshot','matched',now()+interval '1 hour',$3)",[pipelineListing,agentId,pipelineJob]);
+ await pool.query("INSERT INTO nevo_robinhood.market_bids(listing_id,worker_agent,ask_wei) VALUES($1,$2,1000)",[pipelineListing,worker]);
+ const pipelineProvider={...feeProvider,getTransactionCount:async()=>2};
+ const draftArgs={...renewArgs,provider:pipelineProvider,env:{...renewArgs.env,STANDARD_PRIVY_TEST_JOB_ID:pipelineJob}};
+ const draft=await prepareLockedPrivyProductionConsent(draftArgs);
+ const proof=await owner.signMessage(draft.message);
+ assert.equal((await saveLockedPrivyProductionConsent({...draftArgs,consent:draft.consent,epoch:draft.epoch,evidenceDigest:draft.evidenceDigest,deadline:draft.deadline,signature:proof})).status,"production_consent_recorded");
+ const pipelineArgs={pool,provider:pipelineProvider,verifier:new Wallet(verifier.privateKey),gasSigner:new Wallet(gasSigner.privateKey),env:{...reservationArgs.env,STANDARD_PRIVY_TEST_JOB_ID:pipelineJob,STANDARD_PRIVY_RESERVATION_PROOF_DIGEST:id(draft.message),STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED:"false",STANDARD_PRIVY_PIPELINE_FIXTURE_ENABLED:"true"}};
  assert.equal((await runPrivySigningPipelineFixture({...pipelineArgs,env:{...pipelineArgs.env,STANDARD_PRIVY_PIPELINE_FIXTURE_ENABLED:"false"}})).status,"disabled");
  const pipelines=await Promise.all([runPrivySigningPipelineFixture(pipelineArgs),runPrivySigningPipelineFixture(pipelineArgs)]);
- assert.deepEqual(pipelines.map(r=>r.status).sort(),["pipeline_fixture_blocked","pipeline_fixture_hash_recorded"]);
+ assert.deepEqual(pipelines.map(r=>r.status).sort(),["pipeline_fixture_blocked","pipeline_fixture_hash_recorded"],JSON.stringify(pipelines));
  const finished=pipelines.find(r=>r.status==="pipeline_fixture_hash_recorded");
- assert.equal(finished.proofDigest,generations[1].proof_digest);assert.equal(finished.raw,undefined);
+ assert.equal(finished.proofDigest,id(draft.message));assert.equal(finished.raw,undefined);
  for(const field of ["paymentAuthorized","broadcast","executionReady","mainnetFeeBoundVerified","retryAllowed"])assert.equal(finished[field],false);
- const {rows:[durableReservation]}=await pool.query("SELECT * FROM nevo_robinhood.privy_voucher_reservations WHERE job_id=$1",[renewalJob]);assert.equal(durableReservation.voucher_digest,newTyped.digest);assert.equal(durableReservation.proof_digest,generations[1].proof_digest);
- const {rows:[pipelineAttempt]}=await pool.query("SELECT envelope_digest,maximum_fee_wei,nonce FROM nevo_robinhood.privy_execution_attempts WHERE job_id=$1",[renewalJob]);assert.equal(pipelineAttempt.envelope_digest,finished.envelopeDigest);assert.equal(String(pipelineAttempt.maximum_fee_wei),"240");assert.equal(String(pipelineAttempt.nonce),"1");
- const {rows:[persistedHash]}=await pool.query("SELECT tx_hash FROM nevo_robinhood.privy_execution_hashes WHERE job_id=$1",[renewalJob]);assert.equal(persistedHash.tx_hash,finished.txHash);
+ const {rows:[pinned]}=await pool.query("SELECT envelope_digest,maximum_fee_wei,nonce FROM nevo_robinhood.privy_execution_attempts WHERE job_id=$1",[pipelineJob]);
+ assert.equal(pinned.envelope_digest,finished.envelopeDigest);assert.equal(String(pinned.maximum_fee_wei),"240");assert.equal(String(pinned.nonce),"2");
+ const {rows:[observedHash]}=await pool.query("SELECT tx_hash FROM nevo_robinhood.privy_execution_hashes WHERE job_id=$1",[pipelineJob]);
+ assert.equal(observedHash.tx_hash,finished.txHash);
  assert.equal((await runPrivySigningPipelineFixture(pipelineArgs)).phase,"reservation");
+ const {rows:[counts]}=await pool.query("SELECT (SELECT count(*)::int FROM nevo_robinhood.privy_voucher_reservations WHERE job_id=$1) AS reservations,(SELECT count(*)::int FROM nevo_robinhood.privy_execution_attempts WHERE job_id=$1) AS attempts,(SELECT count(*)::int FROM nevo_robinhood.confirmed_job_payments WHERE job_id=$1) AS payments",[pipelineJob]);
+ assert.deepEqual(counts,{reservations:1,attempts:1,payments:0});
  console.log("PASS consolidated Privy pipeline: one reservation, one verifier voucher, one pinned attempt, one signed hash, no broadcast");
+ }
  renewHead={number:140,timestamp:secondDraft.consent.expiresAt+1,hash:id("post reservation head")};
  await assert.rejects(prepareLockedPrivyProductionConsent(renewArgs),/blocked by reservation/);
  const {rows:[renewalCounts]}=await pool.query("SELECT (SELECT count(*)::int FROM nevo_robinhood.privy_production_consents WHERE job_id=$1) AS proofs,(SELECT count(*)::int FROM nevo_robinhood.privy_execution_attempts WHERE job_id=$1) AS attempts,(SELECT count(*)::int FROM nevo_robinhood.confirmed_job_payments WHERE job_id=$1) AS payments",[renewalJob]);
