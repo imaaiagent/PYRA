@@ -1,4 +1,5 @@
 import {probeConfiguredBundler} from "./agent-aa-capability.mjs";
+import {auditStandardProduction} from "./standard-production-audit.mjs";
 import {auditRouterPilot} from "./router-pilot-readiness.mjs";
 import {assertRouterServiceRole} from "./router-queue-config.mjs";
 import {runRouterRuntimeTick} from "./router-runtime-pilot.mjs";
@@ -60,6 +61,9 @@ try{
  // signer, job reservation, UserOperation submission or migration is started.
  if(process.env.AA_CAPABILITY_PROBE_ENABLED==="true"){
   console.log("VERION AA capability",JSON.stringify(await probeConfiguredBundler()));
+ }
+ if(process.env.STANDARD_PRODUCTION_AUDIT_ENABLED==="true"){
+  console.log("VERION standard production audit",JSON.stringify(await auditStandardProduction({pool,provider})));
  }
  if(process.env.ROUTER_READINESS_AUDIT_ENABLED==="true")await auditRouterPilot({pool,provider:provider,role:"relayer"});
  if(routerMode){
