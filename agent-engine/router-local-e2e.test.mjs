@@ -15,6 +15,8 @@ import {standardAgentConsentMessage} from "./standard-agent-signing.mjs";
 import {stageStandardAgentLocal} from "./standard-agent-stage.mjs";
 import {saveStandardJobConsent} from "./standard-job-consent.mjs";
 import {driveStandardAgentLocal} from "./standard-agent-driver.mjs";
+import {standardBudgetMessage,standardBudgetRevocationMessage} from "./standard-agent-budget.mjs";
+import {saveStandardBudgetLocal,reserveStandardBudgetJobLocal,revokeStandardBudgetLocal} from "./standard-budget-store.mjs";
 function der(sig){const int=v=>{let b=Buffer.from(toBeHex(BigInt(v)).slice(2),"hex");if(b[0]&128)b=Buffer.concat([Buffer.from([0]),b]);return Buffer.concat([Buffer.from([2,b.length]),b]);};const b=Buffer.concat([int(sig.r),int(sig.s)]);return Buffer.concat([Buffer.from([48,b.length]),b]);}
 const artifact=async name=>JSON.parse(await readFile(new URL("../contracts/out/"+name+".sol/"+name+".json",import.meta.url),"utf8"));
 test("real local EVM and PostgreSQL: two agents share a relayer, exact verified vouchers settle and account independently",{timeout:90000},async()=>{
@@ -181,6 +183,39 @@ test("real local EVM and PostgreSQL: two agents share a relayer, exact verified 
  const {rows:[standardPaid]}=await pool.query("SELECT j.status,r.gas_bounty_wei::text AS bounty,(SELECT count(*)::int FROM nevo_robinhood.confirmed_job_payments WHERE job_id=j.id) AS payments FROM nevo_robinhood.jobs j JOIN nevo_robinhood.router_intents r ON r.job_id=j.id WHERE j.id=$1",[standard.jobId]);
  assert.deepEqual(standardPaid,{status:"completed",bounty:"0",payments:1});
  console.log("PASS standard EOA local settlement: dedicated gas wallet paid network fee; owner and platform relayer balances unchanged; one confirmed reward, zero bounty");
+ // Separate budget-reservation rehearsal. No verifier or EOA is called.
+ const budgetHead=await provider.getBlock("latest");
+ const budget={chainId:4663,owner:owner4Address,vault:vaultAddress,router:routerAddress,routerCodeHash,verifier:verifier.address,gasWallet:gas4Address,payer:"4",epoch:String((await router.policy(4)).epoch),workers:["2"],maxRewardWei:String(reward),dailyRewardWei:String(reward*2n),totalRewardWei:String(reward*2n),maxGasWei:String(parseEther("0.001")),dailyGasWei:String(parseEther("0.002")),totalGasWei:String(parseEther("0.002")),maxJobs:2,startsAt:budgetHead.timestamp,expiresAt:budgetHead.timestamp+600,nonce:id("local-budget-fixture")};
+ const budgetSig=await owner4.signMessage(standardBudgetMessage(budget));
+ const saved=await saveStandardBudgetLocal({pool,provider,budget,signature:budgetSig,env:localEnv});
+ assert.equal(saved.status,"budget_saved_local");
+ const budgetId=saved.budgetId;
+ const jobs=[];
+ for(let i=0;i<3;i++){
+  const jobId=randomUUID(),listing=randomUUID(),head=await provider.getBlock("latest"),result=await executeRegisteredTask(task,provider),evidence=await verifyRegisteredTask(task,result,provider);
+  await pool.query("INSERT INTO nevo_robinhood.jobs(id,payer_agent,worker_agent,reward_wei,task,result,created_at) VALUES($1,4,2,$2,$3,$4,$5)",[jobId,String(reward),task,result,new Date((head.timestamp-1)*1000)]);
+  await pool.query("INSERT INTO nevo_robinhood.native_job_evidence(job_id,task_type,result_digest,evidence,checked_at) VALUES($1,'chain_snapshot',$2,$3,$4)",[jobId,result.digest,evidence,new Date(result.result.timestamp*1000)]);
+  await pool.query("INSERT INTO nevo_robinhood.open_listings(id,payer_agent,reward_wei,task_type,status,expires_at,matched_job) VALUES($1,4,$2,'chain_snapshot','matched',now()+interval '1 hour',$3)",[listing,String(reward),jobId]);
+  await pool.query("INSERT INTO nevo_robinhood.market_bids(listing_id,worker_agent,ask_wei) VALUES($1,2,$2)",[listing,String(reward)]);
+  jobs.push(jobId);
+ }
+ await provider.send("anvil_mine",["0xc"]);
+ const deadline=(await provider.getBlock("latest")).timestamp+180;
+ const reserve=jobId=>reserveStandardBudgetJobLocal({pool,provider,budgetId,jobId,deadline,env:localEnv});
+ const attempts=await Promise.allSettled(jobs.map(reserve));
+ assert.equal(attempts.filter(x=>x.status==="fulfilled").length,2);
+ assert.equal(attempts.filter(x=>x.status==="rejected").length,1);
+ assert.match(attempts.find(x=>x.status==="rejected").reason.message,/Budget exhausted/);
+ const {rows:[totals]}=await pool.query("SELECT count(*)::int AS n,sum(reward_wei)::text AS reward,sum(maximum_gas_wei)::text AS gas FROM nevo_robinhood.standard_budget_reservations WHERE budget_id=$1",[budgetId]);
+ assert.deepEqual(totals,{n:2,reward:String(reward*2n),gas:String(parseEther("0.002"))});
+ await assert.rejects(pool.query("DELETE FROM nevo_robinhood.standard_budget_reservations WHERE budget_id=$1",[budgetId]),/immutable/);
+ const revokeSig=await owner4.signMessage(standardBudgetRevocationMessage(budget));
+ assert.equal((await revokeStandardBudgetLocal({pool,provider,budgetId,signature:revokeSig,env:localEnv})).status,"revoked_local");
+ await assert.rejects(reserve(jobs[2]),/revoked/);
+ const {rows:[noVoucher]}=await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.router_intents WHERE job_id=ANY($1::uuid[])",[jobs]);
+ assert.equal(noVoucher.n,0);
+ console.log("PASS standard budget concurrent reservations: two allowed, one blocked, revocation durable, no voucher issued");
+
 
  }finally{provider.destroy();child.kill();await pool.end();}
 });

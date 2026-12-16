@@ -84,3 +84,61 @@ BEGIN
 END $guard$;
 DROP TRIGGER IF EXISTS guard_standard_gas_receipt ON nevo_robinhood.standard_gas_receipts;
 CREATE TRIGGER guard_standard_gas_receipt BEFORE INSERT OR UPDATE OR DELETE ON nevo_robinhood.standard_gas_receipts FOR EACH ROW EXECUTE FUNCTION nevo_robinhood.guard_standard_gas_receipt();
+
+-- Isolated budget reservation rehearsal; no execution authority is granted.
+CREATE TABLE IF NOT EXISTS nevo_robinhood.standard_budgets (
+ budget_id text PRIMARY KEY CHECK(budget_id ~ '^0x[0-9a-f]{64}$'),
+ payer_agent numeric(78,0) NOT NULL REFERENCES nevo_robinhood.standard_gas_wallets(agent_id),
+ epoch numeric(78,0) NOT NULL CHECK(epoch>0),
+ budget jsonb NOT NULL CHECK(jsonb_typeof(budget)='object'),
+ signature text NOT NULL CHECK(signature ~ '^0x[0-9a-f]{130}$'),
+ created_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE(payer_agent,epoch)
+);
+CREATE TABLE IF NOT EXISTS nevo_robinhood.standard_budget_revocations (
+ budget_id text PRIMARY KEY REFERENCES nevo_robinhood.standard_budgets(budget_id),
+ signature text NOT NULL CHECK(signature ~ '^0x[0-9a-f]{130}$'),
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS nevo_robinhood.standard_budget_reservations (
+ job_id uuid PRIMARY KEY REFERENCES nevo_robinhood.jobs(id),
+ budget_id text NOT NULL REFERENCES nevo_robinhood.standard_budgets(budget_id),
+ usage_day bigint NOT NULL CHECK(usage_day>=0),
+ reward_wei numeric(78,0) NOT NULL CHECK(reward_wei>0),
+ maximum_gas_wei numeric(78,0) NOT NULL CHECK(maximum_gas_wei>0),
+ deadline bigint NOT NULL CHECK(deadline>0),
+ voucher_digest text NOT NULL CHECK(voucher_digest ~ '^0x[0-9a-f]{64}$'),
+ created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE OR REPLACE FUNCTION nevo_robinhood.guard_standard_budget_immutable() RETURNS trigger LANGUAGE plpgsql AS $guard$
+BEGIN
+ RAISE EXCEPTION 'standard budget journal immutable';
+END $guard$;
+DO $triggers$ DECLARE t text; BEGIN
+ FOREACH t IN ARRAY ARRAY['standard_budgets','standard_budget_revocations','standard_budget_reservations'] LOOP
+ EXECUTE format('DROP TRIGGER IF EXISTS guard_budget_immutable ON nevo_robinhood.%I',t);
+ EXECUTE format('CREATE TRIGGER guard_budget_immutable BEFORE UPDATE OR DELETE ON nevo_robinhood.%I FOR EACH ROW EXECUTE FUNCTION nevo_robinhood.guard_standard_budget_immutable()',t);
+ END LOOP;
+END $triggers$;
+CREATE OR REPLACE FUNCTION nevo_robinhood.guard_standard_budget_reservation() RETURNS trigger LANGUAGE plpgsql AS $guard$
+DECLARE b nevo_robinhood.standard_budgets%ROWTYPE; j nevo_robinhood.jobs%ROWTYPE; n bigint; tr numeric; tg numeric; dr numeric; dg numeric;
+BEGIN
+ SELECT * INTO j FROM nevo_robinhood.jobs WHERE id=NEW.job_id FOR UPDATE;
+ IF NOT FOUND OR j.status<>'pending' OR j.approval_signature IS NOT NULL THEN RAISE EXCEPTION 'budget job unavailable'; END IF;
+ SELECT * INTO b FROM nevo_robinhood.standard_budgets WHERE budget_id=NEW.budget_id FOR UPDATE;
+ IF NOT FOUND OR b.payer_agent<>j.payer_agent OR NEW.reward_wei<>j.reward_wei OR NOT (b.budget->'workers' ? j.worker_agent::text) OR NEW.deadline>(b.budget->>'expiresAt')::bigint OR NEW.usage_day<((b.budget->>'startsAt')::bigint/86400) OR NEW.usage_day>((b.budget->>'expiresAt')::bigint/86400) OR EXISTS(SELECT 1 FROM nevo_robinhood.standard_budget_revocations WHERE budget_id=NEW.budget_id) THEN RAISE EXCEPTION 'budget reservation binding mismatch'; END IF;
+ IF EXISTS(SELECT 1 FROM nevo_robinhood.router_intents WHERE job_id=NEW.job_id) OR EXISTS(SELECT 1 FROM nevo_robinhood.standard_job_consents WHERE job_id=NEW.job_id) THEN RAISE EXCEPTION 'existing job authorization'; END IF;
+ SELECT count(*),coalesce(sum(reward_wei),0),coalesce(sum(maximum_gas_wei),0),coalesce(sum(reward_wei) FILTER(WHERE usage_day=NEW.usage_day),0),coalesce(sum(maximum_gas_wei) FILTER(WHERE usage_day=NEW.usage_day),0) INTO n,tr,tg,dr,dg FROM nevo_robinhood.standard_budget_reservations WHERE budget_id=NEW.budget_id;
+ IF n>=(b.budget->>'maxJobs')::bigint OR NEW.reward_wei>(b.budget->>'maxRewardWei')::numeric OR NEW.maximum_gas_wei>(b.budget->>'maxGasWei')::numeric OR tr+NEW.reward_wei>(b.budget->>'totalRewardWei')::numeric OR tg+NEW.maximum_gas_wei>(b.budget->>'totalGasWei')::numeric OR dr+NEW.reward_wei>(b.budget->>'dailyRewardWei')::numeric OR dg+NEW.maximum_gas_wei>(b.budget->>'dailyGasWei')::numeric THEN RAISE EXCEPTION 'budget exhausted'; END IF;
+ RETURN NEW;
+END $guard$;
+DROP TRIGGER IF EXISTS guard_standard_budget_reservation ON nevo_robinhood.standard_budget_reservations;
+CREATE TRIGGER guard_standard_budget_reservation BEFORE INSERT ON nevo_robinhood.standard_budget_reservations FOR EACH ROW EXECUTE FUNCTION nevo_robinhood.guard_standard_budget_reservation();
+CREATE OR REPLACE FUNCTION nevo_robinhood.guard_budget_revocation_insert() RETURNS trigger LANGUAGE plpgsql AS $guard$
+BEGIN
+ PERFORM 1 FROM nevo_robinhood.standard_budgets WHERE budget_id=NEW.budget_id FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'budget unavailable'; END IF;
+ RETURN NEW;
+END $guard$;
+DROP TRIGGER IF EXISTS guard_budget_revocation_insert ON nevo_robinhood.standard_budget_revocations;
+CREATE TRIGGER guard_budget_revocation_insert BEFORE INSERT ON nevo_robinhood.standard_budget_revocations FOR EACH ROW EXECUTE FUNCTION nevo_robinhood.guard_budget_revocation_insert();
