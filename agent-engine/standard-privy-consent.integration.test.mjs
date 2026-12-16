@@ -143,6 +143,44 @@ test("full paused consent challenge, owner signature and durable journal using P
  const repeatMigration=await installPrivyExecutionSchema(migrationArgs);assert.equal(repeatMigration.ledgerPreserved,true);assert.deepEqual(repeatMigration.counts,{attempts:1,hashes:1,receipts:1});
 
  const rechecked=await rehearsePrivyAccounting(accountingArgs);assert.equal(rechecked.status,"fixture_already_recorded");assert.equal(rechecked.accountingUpdated,false);
+ // Candidate migration keeps prior consent evidence and confirmed payment history.
+ const beforeGenerations=await pool.query("SELECT * FROM nevo_robinhood.privy_production_consents WHERE job_id=$1",[jobId]);
+ const migration=await pool.connect();
+ try{await migration.query("BEGIN");await migration.query(await readFile(new URL("./privy-consent-generations.sql",import.meta.url),"utf8"));await migration.query("COMMIT");}catch(e){await migration.query("ROLLBACK");throw e;}finally{migration.release();}
+ const afterGenerations=await pool.query("SELECT * FROM nevo_robinhood.privy_production_consents WHERE job_id=$1",[jobId]);assert.deepEqual(afterGenerations.rows,beforeGenerations.rows);
+ assert.equal((await rehearsePrivyAccounting(accountingArgs)).status,"fixture_already_recorded");
+ const renewalJob="81000000-0000-4000-8000-000000000003",renewalListing="81000000-0000-4000-8000-000000000004";
+ await pool.query("INSERT INTO nevo_robinhood.jobs(id,payer_agent,worker_agent,reward_wei,task,result,created_at) VALUES($1,$2,$3,1000,$4,$5,$6)",[renewalJob,agentId,worker,task,result,new Date(800000)]);
+ await pool.query("INSERT INTO nevo_robinhood.native_job_evidence(job_id,task_type,result_digest,evidence,checked_at) SELECT $1,task_type,result_digest,evidence,checked_at FROM nevo_robinhood.native_job_evidence WHERE job_id=$2",[renewalJob,jobId]);
+ await pool.query("INSERT INTO nevo_robinhood.open_listings(id,payer_agent,reward_wei,task_type,status,expires_at,matched_job) VALUES($1,$2,1000,'chain_snapshot','matched',now()+interval '1 hour',$3)",[renewalListing,agentId,renewalJob]);
+ await pool.query("INSERT INTO nevo_robinhood.market_bids(listing_id,worker_agent,ask_wei) VALUES($1,$2,1000)",[renewalListing,worker]);
+ let renewHead=head;
+ const renewProvider={...provider,getBlock:async n=>n===80?snapshot:n===100?head:renewHead};
+ const renewArgs={...args,provider:renewProvider,env:{...env,STANDARD_PRIVY_TEST_JOB_ID:renewalJob,STANDARD_PRIVY_CONSENT_RENEWAL_ENABLED:"true"}};
+ const firstDraft=await prepareLockedPrivyProductionConsent(renewArgs);
+ const firstSignature=await owner.signMessage(firstDraft.message);
+ const saveDraft=(d,s)=>saveLockedPrivyProductionConsent({...renewArgs,consent:d.consent,epoch:d.epoch,evidenceDigest:d.evidenceDigest,deadline:d.deadline,signature:s});
+ assert.equal((await saveDraft(firstDraft,firstSignature)).status,"production_consent_recorded");
+ await assert.rejects(prepareLockedPrivyProductionConsent(renewArgs),/not safely expired/);
+ renewHead={number:120,timestamp:firstDraft.consent.expiresAt+1,hash:id("renewal head")};
+ const secondDraft=await prepareLockedPrivyProductionConsent(renewArgs);assert.ok(secondDraft.consent.expiresAt>firstDraft.consent.expiresAt);
+ await assert.rejects(saveDraft(secondDraft,firstSignature));
+ const secondSignature=await owner.signMessage(secondDraft.message);
+ const renewed=await Promise.allSettled([saveDraft(secondDraft,secondSignature),saveDraft(secondDraft,secondSignature)]);
+ assert.equal(renewed.filter(x=>x.status==="fulfilled").length,1);
+ const {rows:generations}=await pool.query("SELECT proof_digest,signature,expires_at FROM nevo_robinhood.privy_production_consents WHERE job_id=$1 ORDER BY reviewed_at",[renewalJob]);
+ assert.equal(generations.length,2);assert.equal(generations[0].proof_digest,id(firstDraft.message));assert.equal(generations[0].signature,firstSignature.toLowerCase());assert.equal(generations[1].proof_digest,id(secondDraft.message));
+ await assert.rejects(pool.query("DELETE FROM nevo_robinhood.privy_production_consents WHERE job_id=$1 AND proof_digest=$2",[renewalJob,generations[0].proof_digest]),/immutable/);
+ const reserve="INSERT INTO nevo_robinhood.privy_voucher_reservations(job_id,proof_digest,voucher_digest,reserved_at,deadline,maximum_fee_wei) VALUES($1,$2,$3,$4,$5,500)";
+ const oldTyped=routerTypedData({routerAddress:b.router,job:{id:renewalJob,payer_agent:agentId,worker_agent:worker,reward_wei:"1000",result_digest:digest},epoch:firstDraft.epoch,deadline:firstDraft.deadline});
+ await assert.rejects(pool.query(reserve,[renewalJob,generations[0].proof_digest,oldTyped.digest,1000,firstDraft.deadline]),/consent mismatch/);
+ const newTyped=routerTypedData({routerAddress:b.router,job:{id:renewalJob,payer_agent:agentId,worker_agent:worker,reward_wei:"1000",result_digest:digest},epoch:secondDraft.epoch,deadline:secondDraft.deadline});
+ await pool.query(reserve,[renewalJob,generations[1].proof_digest,newTyped.digest,renewHead.timestamp,secondDraft.deadline]);
+ renewHead={number:140,timestamp:secondDraft.consent.expiresAt+1,hash:id("post reservation head")};
+ await assert.rejects(prepareLockedPrivyProductionConsent(renewArgs),/blocked by reservation/);
+ const {rows:[renewalCounts]}=await pool.query("SELECT (SELECT count(*)::int FROM nevo_robinhood.privy_production_consents WHERE job_id=$1) AS proofs,(SELECT count(*)::int FROM nevo_robinhood.privy_execution_attempts WHERE job_id=$1) AS attempts,(SELECT count(*)::int FROM nevo_robinhood.confirmed_job_payments WHERE job_id=$1) AS payments",[renewalJob]);
+ assert.deepEqual(renewalCounts,{proofs:2,attempts:0,payments:0});
+
 
  }finally{await pool.end();}
 });
