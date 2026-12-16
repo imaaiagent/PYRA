@@ -86,9 +86,24 @@ END $triggers$;
 CREATE OR REPLACE FUNCTION nevo_robinhood.guard_privy_execution_job() RETURNS trigger LANGUAGE plpgsql AS $guard$
 BEGIN
  IF EXISTS(SELECT 1 FROM nevo_robinhood.privy_execution_attempts WHERE job_id=OLD.id) AND
- (NEW.id IS DISTINCT FROM OLD.id OR NEW.status IS DISTINCT FROM OLD.status OR NEW.task IS DISTINCT FROM OLD.task OR NEW.result IS DISTINCT FROM OLD.result OR NEW.reward_wei IS DISTINCT FROM OLD.reward_wei OR NEW.payer_agent IS DISTINCT FROM OLD.payer_agent OR NEW.worker_agent IS DISTINCT FROM OLD.worker_agent OR NEW.approval_signature IS DISTINCT FROM OLD.approval_signature)
- THEN RAISE EXCEPTION 'Privy reserved job immutable pending accounting integration'; END IF;
+ (NEW.id IS DISTINCT FROM OLD.id OR (NEW.status IS DISTINCT FROM OLD.status AND NOT(OLD.status='pending' AND NEW.status='completed' AND EXISTS(SELECT 1 FROM nevo_robinhood.privy_execution_receipts r WHERE r.job_id=OLD.id AND r.status='settlement_receipt_observed'))) OR NEW.task IS DISTINCT FROM OLD.task OR NEW.result IS DISTINCT FROM OLD.result OR NEW.reward_wei IS DISTINCT FROM OLD.reward_wei OR NEW.payer_agent IS DISTINCT FROM OLD.payer_agent OR NEW.worker_agent IS DISTINCT FROM OLD.worker_agent OR NEW.approval_signature IS DISTINCT FROM OLD.approval_signature)
+ THEN RAISE EXCEPTION 'Privy reserved job immutable or receipt not confirmed'; END IF;
  RETURN NEW;
 END $guard$;
 DROP TRIGGER IF EXISTS guard_privy_execution_job ON nevo_robinhood.jobs;
 CREATE TRIGGER guard_privy_execution_job BEFORE UPDATE ON nevo_robinhood.jobs FOR EACH ROW EXECUTE FUNCTION nevo_robinhood.guard_privy_execution_job();
+
+-- CI candidate accounting view. Only a completed job with a recorded successful
+-- receipt enters the confirmed payment ledger. A revert never appears here.
+CREATE OR REPLACE VIEW nevo_robinhood.confirmed_job_payments AS
+ SELECT job_id,tx_hash,created_at FROM nevo_robinhood.payment_intents WHERE status='confirmed'
+ UNION ALL
+ SELECT a.job_id,a.tx_hash,a.created_at FROM nevo_robinhood.local_settlement_attempts a WHERE a.state='confirmed' AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents p WHERE p.job_id=a.job_id OR p.tx_hash=a.tx_hash)
+ UNION ALL
+ SELECT r.job_id,r.tx_hash,r.created_at FROM nevo_robinhood.router_intents r WHERE r.status='confirmed' AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents p WHERE p.job_id=r.job_id OR p.tx_hash=r.tx_hash) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts a WHERE a.job_id=r.job_id OR a.tx_hash=r.tx_hash)
+ UNION ALL
+ SELECT r.job_id,r.tx_hash,r.created_at FROM nevo_robinhood.privy_execution_receipts r JOIN nevo_robinhood.jobs j ON j.id=r.job_id
+ WHERE r.status='settlement_receipt_observed' AND j.status='completed'
+ AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents p WHERE p.job_id=r.job_id OR p.tx_hash=r.tx_hash)
+ AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts a WHERE a.job_id=r.job_id OR a.tx_hash=r.tx_hash)
+ AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.router_intents i WHERE i.job_id=r.job_id OR i.tx_hash=r.tx_hash);
