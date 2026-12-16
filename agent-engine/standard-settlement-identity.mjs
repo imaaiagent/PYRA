@@ -83,6 +83,10 @@ export async function stagePrivyJobConsentLocal({pool,provider,env={},consent,ep
   if(![o.remainingRewardWei,o.gasWalletBalanceWei].every(uint)||BigInt(o.remainingRewardWei)<BigInt(c.rewardWei))
     throw Error("Insufficient reward capacity");
   const blockers=["production_owner_consent_required","privy_execution_not_integrated","mainnet_full_fee_bound_not_verified"];
+  if(o.legacyEscrowRetainedWei!==undefined){
+    if(!uint(o.legacyEscrowRetainedWei))throw Error("Invalid retained escrow");
+    if(BigInt(o.legacyEscrowRetainedWei)>0n)blockers.push("retained_escrow_execution_review_required");
+  }
   if(o.estimatedGasWei!=null){
     if(!uint(o.estimatedGasWei))throw Error("Invalid gas estimate");
     if(BigInt(o.estimatedGasWei)>BigInt(c.maxGasWei))throw Error("Gas estimate exceeds owner cap");
@@ -188,17 +192,23 @@ export async function prepareLockedPrivyProductionConsent({pool,provider,env=pro
  const current=await provider.getBlock("latest");
  if(!current?.hash||!Number.isSafeInteger(current.timestamp)||current.timestamp<head.timestamp||current.timestamp-head.timestamp>30||current.timestamp>=deadline||(await provider.getBlock(head.number))?.hash!==head.hash||gasCode!=="0x"||nonce!==pending||addr(p.owner)!==addr(c.owner))throw Error("Chain or nonce changed during preview");
  const caps=remainingPolicyCaps({agent:a,policy:p,timestamp:head.timestamp});
+ // A retained balance is not a gas bounty. The pinned router's settle()
+ // debits escrow only when a relayer is configured. Allow evidence review
+ // of an exact acknowledged retained balance, never execution release.
+ const retainedEscrow=env.STANDARD_PRIVY_CONSENT_RETAINED_ESCROW_WEI;
+ const gasPolicyDisabled=addr(g.relayer)===ZeroAddress&&g.bounty===0n&&g.totalLimit===0n&&g.spent===0n;
+ const escrowAccepted=escrow===0n||(typeof escrow==="bigint"&&escrow>0n&&num(retainedEscrow)&&BigInt(retainedEscrow)===escrow);
  const observation={
  now:head.timestamp,chainId:4663,block:head.number,blockHash:head.hash,canonical:true,evidenceRechecked:true,noConflictingPayments:true,providerSnapshotsMatch:true,
  policyDigest:pr.policyDigest,walletDigest:wr.walletDigest,routerCodeHash:keccak256(code),epoch:String(p.epoch),policyExpiresAt:Number(p.terms.expiresAt),
- recipientAllowed:allowed,legacyGasDisabled:g.bounty===0n&&addr(g.relayer)===ZeroAddress&&escrow===0n,
+ recipientAllowed:allowed,legacyGasDisabled:gasPolicyDisabled&&escrowAccepted,legacyEscrowRetainedWei:String(escrow),
  owner:a.owner,vaultOperator:a.operator,gasWallet:binding.gasWallet,verifier:p.terms.verifier,remainingRewardWei:caps.maxPaymentWei,gasWalletBalanceWei:String(balance),estimatedGasWei:null};
  const facts={binding,consent:c,epoch,evidenceDigest,candidate,observation};
  if(prepare){
  const message=privyProductionConsentMessage(facts);
- reviewCandidateFacts({...facts,proof:{digest:id(message)}});
+ const reviewed=reviewCandidateFacts({...facts,proof:{digest:id(message)}});
  await client.query("COMMIT");
- return {status:"consent_available",consent:c,epoch,evidenceDigest,deadline,message,paymentAuthorized:false,broadcast:false,executionReady:false};
+ return {status:"consent_available",consent:c,epoch,evidenceDigest,deadline,message,legacyEscrowRetainedWei:String(escrow),blockers:reviewed.blockers,paymentAuthorized:false,broadcast:false,executionReady:false};
  }
  const result=reviewPrivyProductionCandidate({...facts,signature});
  if(persist){
