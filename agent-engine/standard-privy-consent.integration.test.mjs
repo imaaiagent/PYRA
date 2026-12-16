@@ -121,6 +121,12 @@ test("full paused consent challenge, owner signature and durable journal using P
  await assert.rejects(pool.query(attemptSql,[jobId,row.proof_digest,b.gasWallet,1,id("replacement"),500,1002]));
  const {rows:[counts]}=await pool.query("SELECT (SELECT count(*)::int FROM nevo_robinhood.router_intents) AS vouchers,(SELECT count(*)::int FROM nevo_robinhood.confirmed_job_payments) AS payments");assert.deepEqual(counts,{vouchers:0,payments:1});
  const {rows:[completed]}=await pool.query("SELECT status FROM nevo_robinhood.jobs WHERE id=$1",[jobId]);assert.equal(completed.status,"completed");
+ // A later ordinary router schema initialization must not erase Privy history.
+ await pool.query(await readFile(new URL("./router-intents.sql",import.meta.url),"utf8"));
+ const {rows:[afterRouterSchema]}=await pool.query("SELECT count(*)::int AS count FROM nevo_robinhood.confirmed_job_payments WHERE job_id=$1 AND tx_hash=$2",[jobId,txHash]);
+ assert.equal(afterRouterSchema.count,1);
+ const rechecked=await rehearsePrivyAccounting(accountingArgs);assert.equal(rechecked.status,"fixture_already_recorded");assert.equal(rechecked.accountingUpdated,false);
+
  }finally{await pool.end();}
 });
 
