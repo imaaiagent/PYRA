@@ -25,7 +25,7 @@ jobs:
           node-version: 22
       - run: npm install --ignore-scripts --no-audit --no-fund
         working-directory: agent-engine
-      - run: node --test protocol-fee-release.test.mjs protocol-fee-journal-recovery.test.mjs protocol-fee-wallet-binding.test.mjs protocol-fee-provisioning-plan.test.mjs
+      - run: node --test protocol-fee-release.test.mjs protocol-fee-journal-recovery.test.mjs protocol-fee-wallet-binding.test.mjs protocol-fee-provisioning-plan.test.mjs protocol-fee-pilot-preflight.test.mjs
         working-directory: agent-engine
       - run: node verify-verion-fee-route.mjs
         working-directory: agent-engine
