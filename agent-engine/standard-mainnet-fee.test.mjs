@@ -1,3 +1,5 @@
+import {economySummary} from "./economy.mjs";
+import {treasurySummary} from "./treasury.mjs";
 import {quoteProtocolFee,quoteVerionProtocolFee,VERION_PROTOCOL_FEE_BPS} from "./protocol-fee-quote.mjs";
 import test from "node:test";import assert from "node:assert/strict";import {Interface,keccak256} from "ethers";
 import {probeStandardMainnetFee,auditStandardMainnetFeeReceipt,previewStandardMainnetBudget,reviewDynamicGasBudget,selectBudgetedFee} from "./standard-mainnet-fee.mjs";
@@ -104,4 +106,21 @@ test("VERION quote uses fixed 0.2 percent and requires explicit total cap and tr
  assert.equal(quote.paymentAuthorized,false);
  assert.equal(quote.broadcast,false);
  assert.throws(()=>quoteVerionProtocolFee({...args,treasuryAddress:undefined}));
+});
+
+
+test("economy and treasury expose quote-only 20 bps without inventing revenue",async()=>{
+ const economy=await economySummary({query:async sql=>({rows:sql.includes("AS settled_jobs")?[{settled_jobs:"1",settled_volume_wei:"10000000000000"}]:[]})});
+ const treasury=await treasurySummary({query:async()=>({rows:[]})});
+ for(const summary of [economy,treasury]){
+ assert.equal(summary.protocolFee.feeBps,20);
+ assert.equal(summary.protocolFee.chargedTo,"payer");
+ assert.equal(summary.protocolFee.workerRewardDeduction,false);
+ assert.equal(summary.protocolFee.collectionEnabled,false);
+ assert.equal(summary.protocolFee.treasuryConfigured,false);
+ }
+ assert.equal(economy.platformRevenueWei,null);
+ assert.equal(treasury.treasuryBalanceWei,null);
+ assert.deepEqual(treasury.recordedRevenue,[]);
+ assert.equal(treasury.distributionEnabled,false);
 });
