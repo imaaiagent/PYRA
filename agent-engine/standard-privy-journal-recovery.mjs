@@ -21,7 +21,7 @@ export async function reviewJournaledPrivyReceipt({pool,provider,env=process.env
  const {rows:[reservation]}=await client.query("SELECT * FROM nevo_robinhood.privy_voucher_reservations WHERE job_id=$1",[jobId]);
  if(!a){await client.query("COMMIT");return {...base,status:reservation?"voucher_reserved_unresolved":"no_attempt",jobId};}
  if(!reservation||reservation.proof_digest!==a.proof_digest||BigInt(a.maximum_fee_wei)>BigInt(reservation.maximum_fee_wei)||Number(a.prepared_at)<Number(reservation.reserved_at)||Number(a.prepared_at)>=Number(reservation.deadline))throw Error("Voucher reservation mismatch");
- const {rows:[journal]}=await client.query("SELECT * FROM nevo_robinhood.privy_production_consents WHERE job_id=$1",[jobId]);
+ const {rows:[journal]}=await client.query("SELECT * FROM nevo_robinhood.privy_production_consents WHERE job_id=$1 AND proof_digest=$2",[jobId,a.proof_digest]);
  if(!journal||String(journal.payer_agent)!==env.STANDARD_PRIVY_TEST_AGENT_ID||journal.proof_digest!==a.proof_digest||a.gas_wallet!==addr(journal.consent.gasWallet)||BigInt(a.maximum_fee_wei)>BigInt(journal.consent.maxGasWei))throw Error("Journal mismatch");
  const binding=await readSettlementIdentity({client,agentId:String(journal.payer_agent)});
  if(binding?.provider!=="privy"||binding.policyDigest!==journal.policy_digest||binding.walletDigest!==journal.wallet_digest||binding.owner!==addr(env.ROUTER_TEST_OWNER))throw Error("Identity mismatch");
