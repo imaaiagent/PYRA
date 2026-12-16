@@ -55,6 +55,21 @@ if(process.env.STANDARD_PRIVY_REVIEW_SCHEMA_ENABLED==="true"){try{console.log("V
 if(process.env.STANDARD_PRIVY_CONSENT_PREFLIGHT_ENABLED==="true")console.log("VERION Privy consent preflight",JSON.stringify(await preflightPrivyProductionConsent({pool,provider:rpc})));
 if(process.env.STANDARD_PRIVY_CONSENT_SCHEMA_ENABLED==="true"){try{console.log("VERION Privy consent schema",JSON.stringify(await installPrivyConsentSchema({pool,provider:rpc})));}catch{console.error("VERION Privy consent schema blocked");}}
 if(process.env.STANDARD_PRIVY_EXECUTION_SCHEMA_ENABLED==="true"){try{console.log("VERION Privy execution schema",JSON.stringify(await installPrivyExecutionSchema({pool,provider:rpc})));}catch{console.error("VERION Privy execution schema blocked; no committed migration reported");}}
+// Incident recovery is a read-only snapshot; no raw voucher or signature is exported.
+if(process.env.STANDARD_PRIVY_INCIDENT_REVIEW_ENABLED==="true"&&process.env.SETTLEMENT_PAUSED==="true"&&process.env.STANDARD_PRIVY_COORDINATED_PILOT_ENABLED!=="true"&&process.env.STANDARD_PRIVY_LIVE_PAYMENT_WORKER_ENABLED!=="true"&&process.env.STANDARD_PRIVY_LIVE_BROADCAST_ENABLED!=="true"){
+ try{
+ const jobId=process.env.STANDARD_PRIVY_TEST_JOB_ID;
+ if(!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(jobId||""))throw Error("invalid scope");
+ const {rows:[r]}=await pool.query("SELECT j.status AS job_status,c.proof_digest,r.deadline,h.job_id IS NOT NULL AS handoff_present,a.nonce AS attempt_nonce,x.tx_hash,t.status AS receipt_status,(SELECT count(*)::int FROM nevo_robinhood.confirmed_job_payments WHERE job_id=j.id) AS payment_count FROM nevo_robinhood.jobs j LEFT JOIN LATERAL (SELECT proof_digest FROM nevo_robinhood.privy_production_consents WHERE job_id=j.id ORDER BY reviewed_at DESC LIMIT 1) c ON true LEFT JOIN nevo_robinhood.privy_voucher_reservations r ON r.job_id=j.id LEFT JOIN nevo_robinhood.privy_voucher_handoffs h ON h.job_id=j.id LEFT JOIN nevo_robinhood.privy_execution_attempts a ON a.job_id=j.id LEFT JOIN nevo_robinhood.privy_execution_hashes x ON x.job_id=j.id LEFT JOIN nevo_robinhood.privy_execution_receipts t ON t.job_id=j.id WHERE j.id=$1",[jobId]);
+ const {id,keccak256}=await import("ethers");
+ const head=await rpc.getBlock("latest"),router=process.env.ROUTER_ADDRESS,gas=process.env.STANDARD_PRIVY_TEST_WALLET_ADDRESS;
+ if((await rpc.getNetwork()).chainId!==4663n||!r||!head?.hash||keccak256(await rpc.getCode(router,head.number))!==process.env.ROUTER_CODE_HASH)throw Error("review unavailable");
+ const contract=new Contract(router,["function settled(bytes32) view returns(bool)"],rpc);
+ const [settled,balance,nonce,pending]=await Promise.all([contract.settled(id("VERION_JOB_V1:"+jobId),{blockTag:head.number}),rpc.getBalance(gas,head.number),rpc.getTransactionCount(gas,"latest"),rpc.getTransactionCount(gas,"pending")]);
+ if((await rpc.getBlock(head.number))?.hash!==head.hash)throw Error("block changed");
+ console.log("VERION Privy incident review",JSON.stringify({jobId,jobStatus:r.job_status,consentPresent:!!r.proof_digest,reservationPresent:r.deadline!==null,handoffPresent:r.handoff_present,attemptPresent:r.attempt_nonce!==null,txHash:r.tx_hash,receiptStatus:r.receipt_status,paymentCount:r.payment_count,routerSettled:settled,deadline:r.deadline,expired:r.deadline!==null&&Number(r.deadline)<=head.timestamp,gasWalletBalanceWei:String(balance),nonce,pending,block:head.number,paymentAuthorized:false,broadcast:false,retryAllowed:false}));
+ }catch{console.warn("VERION Privy incident review unavailable");}
+}
 const operator=process.env.OPERATOR_ADDRESS;
 async function preflight(from,to,amount){
  if(!operator)throw Error("Operator not configured");
