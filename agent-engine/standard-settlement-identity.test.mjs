@@ -77,7 +77,7 @@ test("unsigned consent challenge cannot bypass the paused journal and owner pilo
 
 import {Interface,Transaction,keccak256} from "ethers";
 import {ROUTER_ABI} from "./router-settlement.mjs";
-import {reviewReservedPrivyMainnetEnvelope} from "./standard-privy-production-signing.mjs";
+import {reviewReservedPrivyMainnetEnvelope,reviewPinnedPrivySignedEnvelope} from "./standard-privy-production-signing.mjs";
 test("production-shaped exact fee and signed envelope review rejects reservation, gas, nonce and signer mismatch",async()=>{
  const owner=Wallet.createRandom(),gasWallet=Wallet.createRandom(),verifier=Wallet.createRandom(),a=n=>"0x"+String(n).repeat(40),code="0x6000";
  const binding={provider:"privy",state:"identity_reviewed",agentId:"2",owner:owner.address.toLowerCase(),vault:a(1),router:a(2),gasWallet:gasWallet.address.toLowerCase(),routerCodeHash:keccak256(code),appId:"app",walletId:"wallet",policyId:"policy",policyDigest:id("policy"),walletDigest:id("wallet"),signerId:"runtime",policyOwnerId:"admin"};
@@ -101,6 +101,15 @@ test("production-shaped exact fee and signed envelope review rejects reservation
  const raw=await gasWallet.signTransaction(tx),checked=await reviewReservedPrivyMainnetEnvelope({...args,attempt,raw});
  assert.equal(checked.status,"mainnet_signed_envelope_reviewed");assert.equal(checked.txHash,Transaction.from(raw).hash);
  assert.equal(checked.signatureVerified,true);assert.equal(checked.raw,undefined);
+ // The original signed response must still reconcile if a new quote
+ // would exceed the cap. No provider call is needed for offline identity.
+ const driftProvider={...provider,getFeeData:async()=>{throw Error("must not re-quote signed response");}};
+ const afterDrift=await reviewReservedPrivyMainnetEnvelope({...args,provider:driftProvider,attempt,raw});
+ assert.equal(afterDrift.txHash,checked.txHash);assert.equal(afterDrift.maximumGasWei,"240");assert.equal(afterDrift.retryAllowed,false);
+ const pinned=reviewPinnedPrivySignedEnvelope({binding,journal,reservation,attempt,raw});
+ assert.equal(pinned.status,"pinned_signature_verified");assert.equal(pinned.txHash,checked.txHash);assert.equal(pinned.executionReady,false);
+ for(const change of [{attempt:{...attempt,envelope_digest:id("different")}},{attempt:{...attempt,prepared_at:400}},{reservation:{...reservation,voucher_digest:id("different")}},{journal:{...journal,proof_digest:id("different")}},{raw:await gasWallet.signTransaction({...tx,nonce:1})}])assert.throws(()=>reviewPinnedPrivySignedEnvelope({binding,journal,reservation,attempt,raw,...change}));
+
  for(const k of ["paymentAuthorized","broadcast","executionReady","mainnetFeeBoundVerified"])assert.equal(checked[k],false);
  for(const change of [{raw},{reservation:{...reservation,voucher_digest:id("wrong")}},{observation:{...observation,pendingNonce:1}},{attempt:{...attempt,maximum_fee_wei:"241"},raw},{attempt,raw:await owner.signTransaction(tx)},{attempt,raw:await gasWallet.signTransaction({...tx,gasLimit:121n})},{provider:{...provider,getFeeData:async()=>({maxFeePerGas:10n,maxPriorityFeePerGas:1n})}},{env:{...env,STANDARD_PRIVY_RESERVATION_ESCROW_ACK_WEI:"1"}},{env:{...env,PAYMENT_EXECUTION_ENABLED:"true"}}])await assert.rejects(reviewReservedPrivyMainnetEnvelope({...args,...change}));
 });
