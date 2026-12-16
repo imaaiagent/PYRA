@@ -103,7 +103,42 @@ export async function quoteReviewedPrivySettlement({provider,binding,journal,can
  return {status:"exact_settlement_fee_quoted",jobId:c.jobId,proofDigest:reviewed.proofDigest,block:head.number,blockHash:head.hash,
  estimateGasUnits:String(estimated),componentGasUnits:String(total),parentGasUnits:String(parent),executionGasUnits:String(total-parent),
  baseFeeWei:String(baseFee),parentBaseFeeEstimateWei:String(parentBaseFee),estimatedFeeWei:String(units*baseFee),
- suggestedGasLimit:String(gasLimit),suggestedMaxFeePerGasWei:String(price.maxFeePerGas),suggestedFeeEnvelopeWei:String(cap),
+ suggestedGasLimit:String(gasLimit),suggestedMaxFeePerGasWei:String(price.maxFeePerGas),suggestedMaxPriorityFeePerGasWei:String(price.maxPriorityFeePerGas),nonce,suggestedFeeEnvelopeWei:String(cap),
  withinOwnerCap:cap<=BigInt(c.maxGasWei),walletCoversSuggestedEnvelope:balance>=cap,
+ paymentAuthorized:false,broadcast:false,executionReady:false,mainnetFeeBoundVerified:false};
+}
+
+// Production-shaped read-only envelope review. No signer access and no
+// executable bytes are returned. Inputs are private trusted observations;
+// a caller must load the actual immutable rows under the settlement lock.
+// Estimates are not a release authorization or independent fee guarantee.
+export async function reviewReservedPrivyMainnetEnvelope({provider,binding,journal,candidate,observation,verifierSignature,reservation,attempt,raw,env={}}){
+ if(env.STANDARD_PRIVY_MAINNET_ENVELOPE_REVIEW_ENABLED!=="true"||env.STANDARD_AGENT_LOCAL_TEST==="true")throw deny();
+ const c=journal?.consent,t=candidate?.typed;
+ if(!c||!t||!reservation||reservation.job_id!==c.jobId||reservation.proof_digest!==journal.proof_digest||
+ reservation.voucher_digest!==t.digest||String(reservation.deadline)!==String(t.message.deadline)||
+ String(reservation.maximum_fee_wei)!==c.maxGasWei||Number(reservation.reserved_at)<Number(journal.reviewed_at)||
+ Number(reservation.reserved_at)>observation?.now||Number(reservation.deadline)-observation?.now<30||
+ String(observation?.legacyEscrowRetainedWei)!==env.STANDARD_PRIVY_RESERVATION_ESCROW_ACK_WEI||
+ !Number.isSafeInteger(observation?.nonce)||observation.nonce!==observation.pendingNonce)throw deny();
+ const quote=await quoteReviewedPrivySettlement({provider,binding,journal,candidate,observation,verifierSignature,env});
+ if(!quote.withinOwnerCap||!quote.walletCoversSuggestedEnvelope||quote.nonce!==observation.nonce)throw deny();
+ const tx=Transaction.from({type:2,chainId:4663,to:addr(c.router),value:0n,nonce:quote.nonce,
+ gasLimit:BigInt(quote.suggestedGasLimit),maxFeePerGas:BigInt(quote.suggestedMaxFeePerGasWei),maxPriorityFeePerGas:BigInt(quote.suggestedMaxPriorityFeePerGasWei),
+ data:abi.encodeFunctionData("settle",[t.message,verifierSignature]),accessList:[]});
+ const envelopeDigest=tx.unsignedHash,maximumGasWei=quote.suggestedFeeEnvelopeWei;
+ if(attempt&&(attempt.job_id!==c.jobId||attempt.proof_digest!==journal.proof_digest||addr(attempt.gas_wallet)!==addr(c.gasWallet)||
+ String(attempt.nonce)!==String(tx.nonce)||attempt.envelope_digest!==envelopeDigest||String(attempt.maximum_fee_wei)!==maximumGasWei||
+ Number(attempt.prepared_at)<Number(reservation.reserved_at)||Number(attempt.prepared_at)>observation.now||Number(attempt.prepared_at)>=Number(reservation.deadline)))throw deny();
+ let txHash,signatureVerified=false;
+ if(raw!==undefined){
+ if(!attempt||typeof raw!=="string"||!/^0x02[0-9a-f]+$/.test(raw)||raw.length>4096)throw deny();
+ const parsed=Transaction.from(raw);
+ if(!parsed.isSigned()||parsed.type!==2||parsed.chainId!==4663n||parsed.unsignedSerialized!==tx.unsignedSerialized||
+ addr(parsed.from)!==addr(c.gasWallet)||parsed.serialized!==raw||!parsed.hash)throw deny();
+ txHash=parsed.hash;signatureVerified=true;
+ }
+ return {status:signatureVerified?"mainnet_signed_envelope_reviewed":"mainnet_unsigned_envelope_reviewed",jobId:c.jobId,
+ proofDigest:journal.proof_digest,voucherDigest:t.digest,envelopeDigest,nonce:tx.nonce,maximumGasWei,signatureVerified,...(txHash?{txHash}:{}),
  paymentAuthorized:false,broadcast:false,executionReady:false,mainnetFeeBoundVerified:false};
 }
