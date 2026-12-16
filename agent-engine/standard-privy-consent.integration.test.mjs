@@ -67,3 +67,20 @@ test("full paused consent challenge, owner signature and durable journal using P
  const {rows:[counts]}=await pool.query("SELECT (SELECT count(*)::int FROM nevo_robinhood.router_intents) AS vouchers,(SELECT count(*)::int FROM nevo_robinhood.confirmed_job_payments) AS payments");assert.deepEqual(counts,{vouchers:0,payments:0});
  }finally{await pool.end();}
 });
+
+import {discoverPrivyPilotJobs} from "./standard-privy-job-discovery.mjs";
+test("pilot job discovery is read-only and excludes wrong epoch, recipient and reward",async()=>{
+ const env={STANDARD_PRIVY_JOB_DISCOVERY_ENABLED:"true",STANDARD_PRIVY_TEST_AGENT_ID:"2",ROUTER_TEST_PAYER_AGENT_ID:"2",ROUTER_TEST_OWNER:"0x"+"11".repeat(20),ROUTER_VERIFIER_ADDRESS:"0x"+"22".repeat(20),ROUTER_ADDRESS:"0x"+"33".repeat(20),ROBINHOOD_VAULT_ADDRESS:"0x"+"44".repeat(20),ROUTER_CODE_HASH:id("router")};
+ const head={number:100,timestamp:1000,hash:id("head")},ids=Array.from({length:5},(_,i)=>"81000000-0000-4000-8000-00000000000"+(i+1)),queries=[];
+ let released=0,allowed=true;
+ const client={query:async(sql,params)=>{queries.push(sql);if(sql.startsWith("SELECT j.id")){assert.deepEqual(params,["1000"]);assert.match(sql,/j.payer_agent=2 AND j.worker_agent=1/);return {rows:ids.map(id=>({id}))};}return {rows:[]};},release:()=>released++};
+ const audit=async()=>({status:"reviewed_binding_observed",policyRevoked:false,policyExpired:false,verifierMatches:true,caps:{maxPaymentWei:"1000"},epoch:"3",policyExpiresAt:"2000",gasWalletBalanceWei:"0"});
+ const prepare=async({jobId,deadline,pool})=>{assert.equal(pool,client);assert.equal(deadline,1180);const i=ids.indexOf(jobId);if(i===4)throw Error("Already paid");return {head,verifier:env.ROUTER_VERIFIER_ADDRESS,typed:{message:{payer:"2",worker:i===2?"3":"1",epoch:i===1?"2":"3",reward:i===3?"1001":"1000",evidenceDigest:id("evidence")}},contract:{recipientAllowed:async()=>allowed}};};
+ const args={env,pool:{connect:async()=>client},provider:{getBlock:async()=>head},audit,prepare};
+ const good=await discoverPrivyPilotJobs(args);assert.equal(good.status,"candidates_observed");assert.equal(good.examined,5);assert.deepEqual(good.candidates.map(x=>x.jobId),[ids[0]]);
+ assert.equal(good.paymentAuthorized,false);assert.equal(good.broadcast,false);assert.equal(good.executionReady,false);assert.equal(released,1);
+ assert.equal(queries[0],"BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");assert.equal(queries.at(-1),"COMMIT");
+ allowed=false;assert.equal((await discoverPrivyPilotJobs(args)).status,"no_eligible_candidates");
+ const prior=queries.length;assert.equal((await discoverPrivyPilotJobs({...args,env:{...env,STANDARD_PRIVY_JOB_DISCOVERY_ENABLED:"false"}})).status,"disabled");
+ assert.equal((await discoverPrivyPilotJobs({...args,audit:async()=>({...await audit(),policyExpired:true})})).status,"policy_not_ready");assert.equal(queries.length,prior);
+});
