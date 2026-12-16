@@ -1,5 +1,5 @@
 import test from "node:test";import assert from "node:assert/strict";import {Interface,keccak256} from "ethers";
-import {probeStandardMainnetFee,auditStandardMainnetFeeReceipt,previewStandardMainnetBudget} from "./standard-mainnet-fee.mjs";
+import {probeStandardMainnetFee,auditStandardMainnetFeeReceipt,previewStandardMainnetBudget,reviewDynamicGasBudget} from "./standard-mainnet-fee.mjs";
 const router="0x"+"11".repeat(20),vault="0x"+"22".repeat(20),code="0x6000",view=new Interface(["function vault() view returns(address)"]),node=new Interface(["function gasEstimateComponents(address,bool,bytes) returns(uint64,uint64,uint256,uint256)"]);
 function fixture(){const state={total:50000n,l1:10000n,base:10n,parent:20n,fail:false,chain:4663n,reads:0,reorg:false};return {state,args:{router,vault,routerCodeHash:keccak256(code),provider:{getNetwork:async()=>({chainId:state.chain}),getBlock:async()=>({number:10,hash:state.reorg&&++state.reads>1?"changed":"canonical"}),getCode:async()=>code,send:async(method,[tx,tag])=>{assert.equal(method,"eth_call");assert.equal(tag,"0xa");if(tx.to===router)return view.encodeFunctionResult("vault",[vault]);if(state.fail)throw Error("Unsupported");return node.encodeFunctionResult("gasEstimateComponents",[state.total,state.l1,state.base,state.parent]);}}}};}
 test("readonly fee capability reports L1 included in total estimate, never payment authorization",async()=>{const f=fixture(),r=await probeStandardMainnetFee(f.args);assert.equal(r.status,"fee_components_observed");assert.equal(r.executionGasEstimate,"40000");assert.equal(r.estimatedFeeWei,"500000");assert.equal(r.mainnetFeeBoundVerified,false);assert.equal(r.broadcast,false);});
@@ -27,4 +27,28 @@ test("pre-consent budget uses historical reference and current fee, never an exa
  for(const k of ["exactSettlementQuote","mainnetFeeBoundVerified","paymentAuthorized","broadcast","executionReady"])assert.equal(result[k],false);
  await assert.rejects(previewStandardMainnetBudget({...args,provider:{...provider,getFeeData:async()=>({maxFeePerGas:1n,maxPriorityFeePerGas:0n})}}));
  await assert.rejects(previewStandardMainnetBudget({...args,proposedGasCapWei:"0"}));
+});
+
+
+test("dynamic settlement planning waits at high gas prices and resumes within the same cap",async()=>{
+ const head={number:120,hash:"0x"+"ab".repeat(32),timestamp:1000,baseFeePerGas:20000000n};
+ let price=40000000n,balance=20000000000000n;
+ const provider={getNetwork:async()=>({chainId:4663n}),getBlock:async()=>head,getFeeData:async()=>({maxFeePerGas:price,maxPriorityFeePerGas:0n}),getBalance:async()=>balance};
+ const args={provider,gasWallet:router,observedSettlementGasUnits:"222285",ownerGasCapWei:"10000000000000"};
+ const high=await reviewDynamicGasBudget(args);
+ assert.equal(high.status,"waiting_for_gas_budget");
+ assert.equal(high.planningEnvelopeWei,"10669680000000");
+ assert.equal(high.planningGasLimit,"266742");
+ price=35000000n;
+ const low=await reviewDynamicGasBudget(args);
+ assert.equal(low.status,"planning_budget_covered");
+ assert.equal(low.planningEnvelopeWei,"9335970000000");
+ assert.equal(low.ownerGasCapWei,high.ownerGasCapWei);
+ assert.equal(low.exactSettlementQuote,false);
+ assert.equal(low.paymentAuthorized,false);
+ balance=1n;
+ assert.equal((await reviewDynamicGasBudget(args)).status,"waiting_for_gas_funding");
+ await assert.rejects(reviewDynamicGasBudget({...args,observedSettlementGasUnits:""}));
+ price=100n;
+ await assert.rejects(reviewDynamicGasBudget(args));
 });
