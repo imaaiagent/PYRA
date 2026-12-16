@@ -31,3 +31,16 @@ test("dedicated standard KMS request and response bind exact key and settlement;
  assert.throws(()=>verifyStandardKmsResponse({...args,response:mock(Wallet.createRandom())}));
  assert.throws(()=>buildStandardKmsRequest({...args,signing:{...f.args,unsigned:Transaction.from({...f.tx,value:1n}).unsignedSerialized}}));
 });
+
+import {requestStandardKmsSignature} from "./standard-kms-transport.mjs";
+test("KMS transport disabled by default; scoped mock request verifies response and never retries or broadcasts",async()=>{
+ const f=await fixture(),c=f.args.consent,keyRing="projects/verion-test/locations/us-east1/keyRings/gas",requestId=id(["verion-standard-gas-v1","4663",c.vault.toLowerCase(),c.payer,c.owner.toLowerCase()].join(":")),keyRef="verion-"+Buffer.from(requestId.slice(2),"hex").toString("base64url"),name=keyRing+"/cryptoKeys/"+keyRef+"/cryptoKeyVersions/1";
+ const binding={state:"provisioned",chainId:4663,agentId:c.payer,owner:c.owner,vault:c.vault,router:c.router,routerCodeHash:c.routerCodeHash,gasWallet:c.gasWallet,keyRing,requestId,keyRef,keyVersionResource:name};
+ const env={STANDARD_KMS_SIGNING_PILOT_ENABLED:"true",EXTERNAL_AGENT_ACCESS_MODE:"pilot",SETTLEMENT_PAUSED:"true",STANDARD_KMS_TEST_JOB_ID:c.jobId,STANDARD_KMS_TEST_AGENT_ID:c.payer,STANDARD_GAS_KEY_RING:keyRing,EXTERNAL_AGENT_PILOT_OWNERS:c.owner};
+ let calls=0,tokens=0;
+ const args={binding,signing:f.args,pinnedKeyRing:keyRing,env,getAccessToken:async()=>{tokens++;return "mock-token";},fetchImpl:async(url,opts)=>{calls++;assert.equal(url,"https://cloudkms.googleapis.com/v1/"+name+":asymmetricSign");assert.equal(opts.redirect,"error");const body=JSON.parse(opts.body),d=Buffer.from(body.digest.sha256,"base64"),bytes=der(f.wallet.signingKey.sign("0x"+d.toString("hex")));return {ok:true,json:async()=>({name,protectionLevel:"HSM",verifiedDigestCrc32c:true,signature:bytes.toString("base64"),signatureCrc32c:String(crc32c(bytes))})};}};
+ for(const change of [{STANDARD_KMS_SIGNING_PILOT_ENABLED:"false"},{STANDARD_KMS_TEST_AGENT_ID:"3"},{ROUTER_RUNTIME_ENABLED:"true"},{STANDARD_AGENT_EXECUTION_ENABLED:"true"}])await assert.rejects(requestStandardKmsSignature({...args,env:{...env,...change}}));
+ await assert.rejects(requestStandardKmsSignature({...args,signing:{...f.args,unsigned:Transaction.from({...f.tx,value:1n}).unsignedSerialized}}));assert.equal(tokens,0);assert.equal(calls,0);
+ const p=await requestStandardKmsSignature(args);assert.equal(p.raw,await f.wallet.signTransaction(f.tx));assert.equal(p.broadcast,false);assert.equal(calls,1);
+ let failed=0;await assert.rejects(requestStandardKmsSignature({...args,fetchImpl:async()=>{failed++;throw Error("credential should not leak");}}),{message:"Standard KMS signer unavailable or disabled"});assert.equal(failed,1);
+});
