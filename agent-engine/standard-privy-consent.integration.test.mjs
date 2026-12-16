@@ -278,6 +278,30 @@ test("full paused consent challenge, owner signature and durable journal using P
  assert.deepEqual(counts,{reservations:1,attempts:1,payments:0});
  console.log("PASS consolidated Privy pipeline: one reservation, one verifier voucher, one pinned attempt, one signed hash, no broadcast");
  }
+ // Exercise the actual job-worker issuer, not a manual verifier call.
+ {
+ const workerJob="81000000-0000-4000-8000-000000000007",workerListing="81000000-0000-4000-8000-000000000008";
+ await pool.query("INSERT INTO nevo_robinhood.jobs(id,payer_agent,worker_agent,reward_wei,task,result,created_at) VALUES($1,$2,$3,1000,$4,$5,$6)",[workerJob,agentId,worker,task,result,new Date(800000)]);
+ await pool.query("INSERT INTO nevo_robinhood.native_job_evidence(job_id,task_type,result_digest,evidence,checked_at) SELECT $1,task_type,result_digest,evidence,checked_at FROM nevo_robinhood.native_job_evidence WHERE job_id=$2",[workerJob,jobId]);
+ await pool.query("INSERT INTO nevo_robinhood.open_listings(id,payer_agent,reward_wei,task_type,status,expires_at,matched_job) VALUES($1,$2,1000,'chain_snapshot','matched',now()+interval '1 hour',$3)",[workerListing,agentId,workerJob]);
+ await pool.query("INSERT INTO nevo_robinhood.market_bids(listing_id,worker_agent,ask_wei) VALUES($1,$2,1000)",[workerListing,worker]);
+ const workerProvider={...feeProvider,getTransactionCount:async()=>3};
+ const draftArgs={...renewArgs,provider:workerProvider,env:{...renewArgs.env,STANDARD_PRIVY_TEST_JOB_ID:workerJob}};
+ const draft=await prepareLockedPrivyProductionConsent(draftArgs);
+ const proof=await owner.signMessage(draft.message);
+ assert.equal((await saveLockedPrivyProductionConsent({...draftArgs,consent:draft.consent,epoch:draft.epoch,evidenceDigest:draft.evidenceDigest,deadline:draft.deadline,signature:proof})).status,"production_consent_recorded");
+ const proofDigest=id(draft.message);
+ const issuerEnv={...reservationArgs.env,STANDARD_PRIVY_TEST_JOB_ID:workerJob,STANDARD_PRIVY_RESERVATION_PROOF_DIGEST:proofDigest,STANDARD_PRIVY_LIVE_JOB_APPROVAL_PROOF_DIGEST:proofDigest,STANDARD_PRIVY_HANDOFF_ENABLED:"true",STANDARD_PRIVY_HANDOFF_ACK:"encrypted-voucher-only-v1",STANDARD_PRIVY_HANDOFF_ROLE:"verifier",STANDARD_PRIVY_HANDOFF_KEY_DIGEST:keyDigest,STANDARD_PRIVY_HANDOFF_PUBLIC_KEY:pub,STANDARD_PRIVY_VERIFIER_HANDOFF_WORKER_ENABLED:"true",STANDARD_PRIVY_VERIFIER_HANDOFF_WORKER_ACK:"exact-job-verifier-v1",ROUTER_VERIFIER_PRIVATE_KEY:verifier.privateKey,ROUTER_VERIFIER_ADDRESS:verifier.address};
+ const issuerArgs={pool,provider:workerProvider,env:issuerEnv};
+ assert.equal((await issuePrivyWorkerHandoff({...issuerArgs,env:{...issuerEnv,STANDARD_PRIVY_LIVE_JOB_APPROVAL_PROOF_DIGEST:id("wrong approval")}})).status,"disabled");
+ const results=await Promise.all([issuePrivyWorkerHandoff(issuerArgs),issuePrivyWorkerHandoff(issuerArgs)]);
+ assert.deepEqual(results.map(x=>x.status).sort(),["worker_handoff_blocked","worker_handoff_recorded"]);
+ const {rows:[count]}=await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.privy_voucher_handoffs WHERE job_id=$1",[workerJob]);assert.equal(count.n,1);
+ const stageEnv={...handoffEnv,STANDARD_PRIVY_TEST_JOB_ID:workerJob,STANDARD_PRIVY_RESERVATION_PROOF_DIGEST:proofDigest,STANDARD_PRIVY_HANDOFF_ROLE:"payment",STANDARD_PRIVY_ATTEMPT_STAGE_ENABLED:"true",STANDARD_PRIVY_ATTEMPT_STAGE_ACK:"journal-only-v1"};
+ const stage=await stageFromPrivyHandoff({pool,provider:workerProvider,env:stageEnv,privateKey:priv});
+ assert.equal(stage.status,"mainnet_attempt_staged_unsigned");assert.equal(stage.nonce,3);assert.equal(stage.broadcast,false);
+ console.log("PASS actual verifier worker: exact approval, durable encrypted handoff, separate payment worker attempt");
+ }
  renewHead={number:140,timestamp:secondDraft.consent.expiresAt+1,hash:id("post reservation head")};
  await assert.rejects(prepareLockedPrivyProductionConsent(renewArgs),/blocked by reservation/);
  const {rows:[renewalCounts]}=await pool.query("SELECT (SELECT count(*)::int FROM nevo_robinhood.privy_production_consents WHERE job_id=$1) AS proofs,(SELECT count(*)::int FROM nevo_robinhood.privy_execution_attempts WHERE job_id=$1) AS attempts,(SELECT count(*)::int FROM nevo_robinhood.confirmed_job_payments WHERE job_id=$1) AS payments",[renewalJob]);
@@ -320,4 +344,4 @@ import {runPrivySigningPipelineFixture} from "./standard-privy-signing-pipeline.
 import {reconcilePrivyAccounting} from "./standard-privy-accounting.mjs";
 
 import {generateKeyPairSync} from "node:crypto";
-import {storePrivyHandoff,readPrivyHandoff,stageFromPrivyHandoff} from "./standard-privy-handoff.mjs";
+import {storePrivyHandoff,readPrivyHandoff,stageFromPrivyHandoff,issuePrivyWorkerHandoff} from "./standard-privy-handoff.mjs";
