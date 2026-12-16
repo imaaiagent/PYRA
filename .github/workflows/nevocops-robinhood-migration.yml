@@ -101,7 +101,7 @@ jobs:
         env:
           ROBINHOOD_DATABASE_URL: postgresql://verion:ci-only-password@127.0.0.1:5432/verion_ci
 
-      - run: node --test --test-concurrency=1 native-settlement-postgres.test.mjs native-autonomous-postgres.test.mjs router-intent-postgres.test.mjs agent-aa-attempts-postgres.test.mjs
+      - run: node --test --test-concurrency=1 native-settlement-postgres.test.mjs native-autonomous-postgres.test.mjs router-intent-postgres.test.mjs agent-aa-attempts-postgres.test.mjs agent-aa-accounting-postgres.test.mjs
         working-directory: agent-engine
         env:
           ROBINHOOD_DATABASE_URL: postgresql://verion:ci-only-password@127.0.0.1:5432/verion_ci
