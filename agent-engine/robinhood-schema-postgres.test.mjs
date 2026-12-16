@@ -198,3 +198,40 @@ test("protocol revenue records a canonical paid-route receipt once, only after m
  console.log("PASS exact protocol revenue: canonical receipt, confirmed job, atomic record, no duplicate, restart preserved");
  }finally{await pool.end();}
 });
+
+
+test("paid route journal binds exact job, fee, nonce and blocks all legacy settlement paths",async()=>{
+ const url=process.env.ROBINHOOD_DATABASE_URL,pool=new pg.Pool({connectionString:url,max:4});
+ const jobId="81000000-0000-4000-8000-000000000073",otherId="81000000-0000-4000-8000-000000000074",wallet="0x"+"45".repeat(20),digest="cd".repeat(32),reward="10000000000000",fee="20000000000",gas="10000000000000",max="20020000000000";
+ const h=n=>"0x"+n.repeat(32),consent={payer:"41",worker:"42",jobId,gasWallet:wallet,rewardWei:reward,maxGasWei:gas,expiresAt:1300},terms={feeWei:fee,maxTotalWei:max,feeBps:20,treasuryAddress:VERION_APPROVED_TREASURY,routeAddress:"0x"+"46".repeat(20),routeCodeHash:h("ab")};
+ const reserve="INSERT INTO nevo_robinhood.protocol_fee_reservations(job_id,proof_digest,voucher_digest,evidence_digest,consent,fee_terms,owner_signature,epoch,gas_wallet,policy_digest,wallet_digest,reward_wei,fee_wei,max_gas_wei,max_total_wei,reserved_at,deadline) VALUES($1,$2,$3,$4,$5,$6,$7,3,$8,$9,$10,$11,$12,$13,$14,1000,1200)";
+ const args=[jobId,h("11"),h("22"),"0x"+digest,consent,terms,"0x"+"66".repeat(65),wallet,h("33"),h("44"),reward,fee,gas,max];
+ const attempt="INSERT INTO nevo_robinhood.protocol_fee_attempts(job_id,gas_wallet,nonce,envelope_digest,maximum_network_fee_wei,transaction_value_wei,prepared_at) VALUES($1,$2,$3,$4,$5,$6,$7)";
+ try{
+ await initializeRobinhoodSchema(pool,{ROBINHOOD_DATABASE_URL:url,ROBINHOOD_SCHEMA_APPLY:"true"});
+ await pool.query(await readFile(new URL("./protocol-fee-execution-journal.sql",import.meta.url),"utf8"));
+ for(const id of [jobId,otherId]){
+ await pool.query("INSERT INTO nevo_robinhood.jobs(id,payer_agent,worker_agent,reward_wei,task,result) VALUES($1,41,42,$2,$3,$4)",[id,reward,{type:"chain_snapshot"},{digest,paymentAuthorized:false}]);
+ await pool.query("INSERT INTO nevo_robinhood.native_job_evidence(job_id,task_type,result_digest,evidence) VALUES($1,'chain_snapshot',$2,$3)",[id,digest,{state:"evidence_verified",resultDigest:digest,paymentAuthorized:false}]);
+ }
+ await assert.rejects(pool.query(reserve,args.map((v,i)=>i===5?{...terms,treasuryAddress:wallet}:v)),/scope mismatch/);
+ const results=await Promise.allSettled([pool.query(reserve,args),pool.query(reserve,args)]);
+ assert.equal(results.filter(x=>x.status==="fulfilled").length,1);
+ await assert.rejects(pool.query("UPDATE nevo_robinhood.protocol_fee_reservations SET deadline=1199 WHERE job_id=$1",[jobId]),/immutable/);
+ await assert.rejects(pool.query("UPDATE nevo_robinhood.jobs SET status='completed' WHERE id=$1",[jobId]),/immutable/);
+ await assert.rejects(pool.query("INSERT INTO nevo_robinhood.payment_intents(job_id,chain_id,operator_address,nonce) VALUES($1,4663,$2,8877)",[jobId,wallet]),/reserved for protocol fee/);
+ await assert.rejects(pool.query(attempt,[jobId,wallet,7,h("55"),gas,"20000000001",1050]),/scope mismatch/);
+ await assert.rejects(pool.query(attempt,[jobId,wallet,7,h("55"),"10000000000001",fee,1050]),/scope mismatch/);
+ await assert.rejects(pool.query(attempt,[jobId,wallet,7,h("55"),gas,fee,1200]),/scope mismatch/);
+ await pool.query(attempt,[jobId,wallet,7,h("55"),gas,fee,1050]);
+ await assert.rejects(pool.query(attempt,[jobId,wallet,8,h("56"),gas,fee,1051]),/duplicate key/);
+ await pool.query("INSERT INTO nevo_robinhood.protocol_fee_hashes(job_id,tx_hash) VALUES($1,$2)",[jobId,h("77")]);
+ await assert.rejects(pool.query("UPDATE nevo_robinhood.protocol_fee_hashes SET tx_hash=$2 WHERE job_id=$1",[jobId,h("78")]),/immutable/);
+ await assert.rejects(pool.query("DELETE FROM nevo_robinhood.protocol_fee_attempts WHERE job_id=$1",[jobId]),/immutable/);
+ await initializeRobinhoodSchema(pool,{ROBINHOOD_DATABASE_URL:url,ROBINHOOD_SCHEMA_APPLY:"true"});
+ await assert.rejects(pool.query("INSERT INTO nevo_robinhood.payment_intents(job_id,chain_id,operator_address,nonce) VALUES($1,4663,$2,8877)",[jobId,wallet]),/reserved for protocol fee/);
+ const {rows:[state]}=await pool.query("SELECT (SELECT count(*)::int FROM nevo_robinhood.protocol_fee_reservations WHERE job_id=$1) AS reservations,(SELECT count(*)::int FROM nevo_robinhood.protocol_fee_attempts WHERE job_id=$1) AS attempts,(SELECT count(*)::int FROM nevo_robinhood.protocol_fee_hashes WHERE job_id=$1) AS hashes,(SELECT count(*)::int FROM nevo_robinhood.confirmed_job_payments WHERE job_id=$1) AS payments",[jobId]);
+ assert.deepEqual(state,{reservations:1,attempts:1,hashes:1,payments:0});
+ console.log("PASS isolated paid-route journal: one reservation, one attempt, one hash, no legacy overlap or retry, restart preserved");
+ }finally{await pool.end();}
+});
