@@ -56,3 +56,19 @@ test("provider-neutral sign-only response must preserve every reviewed transacti
  for(const bad of [wrong,f.args.unsigned,"0x",raw+"00",raw.toUpperCase()])assert.throws(()=>verifyStandardSignedTransaction(f.args,bad));
  for(const change of [{now:1000},{jobReserved:false},{signerBindingVerified:false},{gasWalletBalanceWei:1n},{pendingNonce:1},{additionalFeeUpperBoundWei:undefined}])assert.throws(()=>verifyStandardSignedTransaction({...f.args,observed:{...f.args.observed,...change}},raw));
 });
+
+import {standardPrivyExternalId,prepareStandardPrivySignOnly,requestStandardPrivySignOnly} from "./standard-privy-sign-only.mjs";
+test("Privy sign-only adapter is exact-job scoped and verifies returned transaction bytes",async()=>{
+ const f=await fixture(),c=f.args.consent,externalId=standardPrivyExternalId({owner:c.owner,vault:c.vault,agentId:c.payer});
+ const binding={provider:"privy",state:"provisioned",chainId:4663,agentId:c.payer,owner:c.owner,vault:c.vault,router:c.router,routerCodeHash:c.routerCodeHash,gasWallet:c.gasWallet,externalId,appId:"app-fixture",walletId:"wallet-fixture",policyId:"policy-fixture"};
+ const env={STANDARD_PRIVY_SIGN_ONLY_PILOT_ENABLED:"true",SETTLEMENT_PAUSED:"true",EXTERNAL_AGENT_ACCESS_MODE:"pilot",STANDARD_PRIVY_TEST_JOB_ID:c.jobId,STANDARD_PRIVY_TEST_AGENT_ID:c.payer,STANDARD_PRIVY_APP_ID:binding.appId,STANDARD_PRIVY_TEST_WALLET_ID:binding.walletId,STANDARD_PRIVY_TEST_POLICY_ID:binding.policyId,EXTERNAL_AGENT_PILOT_OWNERS:c.owner};
+ let calls=0;
+ const args={binding,signing:f.args,env,signOnly:async req=>{calls++;assert.equal(req.method,"eth_signTransaction");assert.equal(req.walletId,binding.walletId);assert.equal(req.params.transaction.chain_id,4663);assert.equal(req.params.transaction.type,2);assert.equal(req.params.transaction.value,"0x0");assert.equal(req.params.transaction.data,f.tx.data);assert.equal(req.params.transaction.gas_limit,"0xc350");return {method:"eth_signTransaction",data:{signed_transaction:await f.wallet.signTransaction(f.tx)}};}};
+ for(const change of [{STANDARD_PRIVY_SIGN_ONLY_PILOT_ENABLED:"false"},{STANDARD_PRIVY_TEST_JOB_ID:"other"},{STANDARD_AGENT_EXECUTION_ENABLED:"true"},{STANDARD_KMS_SIGNING_PILOT_ENABLED:"true"},{ROUTER_RUNTIME_ENABLED:"true"}])await assert.rejects(requestStandardPrivySignOnly({...args,env:{...env,...change}}));
+ for(const change of [{walletId:"wrong"},{policyId:"wrong"},{externalId:"wrong"},{gasWallet:addr(9)},{appId:"wrong"}])await assert.rejects(requestStandardPrivySignOnly({...args,binding:{...binding,...change}}));
+ await assert.rejects(requestStandardPrivySignOnly({...args,signing:{...f.args,unsigned:Transaction.from({...f.tx,value:1n}).unsignedSerialized}}));
+ assert.equal(calls,0);assert.equal(prepareStandardPrivySignOnly(args).broadcast,false);
+ const good=await requestStandardPrivySignOnly(args);assert.equal(good.raw,await f.wallet.signTransaction(f.tx));assert.equal(good.broadcast,false);assert.equal(calls,1);
+ await assert.rejects(requestStandardPrivySignOnly({...args,signOnly:async()=>({method:"eth_sendTransaction",data:{hash:"0x123"}})}));
+ await assert.rejects(requestStandardPrivySignOnly({...args,signOnly:async()=>({method:"eth_signTransaction",data:{signed_transaction:await f.wallet.signTransaction({...f.tx,value:1n})}})}));
+});
