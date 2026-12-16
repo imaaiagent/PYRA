@@ -11,7 +11,8 @@ import {routerTypedData,previewRouterSettlement} from "./router-settlement.mjs";
 import {issueRouterIntent,reconcileRouterIntent,recoverRouterByEvent} from "./router-intent.mjs";
 import {runRouterRuntimeTick,runRouterRelayOnce} from "./router-runtime-pilot.mjs";
 import {standardGasProvisionMessage,requestStandardGasWallet,provisionStandardGasWallet,readStandardGasWallet} from "./standard-gas-wallet.mjs";
-import {standardAgentConsentMessage,standardAgentSigningDigest,assembleStandardAgentSignature} from "./standard-agent-signing.mjs";
+import {standardAgentConsentMessage} from "./standard-agent-signing.mjs";
+import {stageStandardAgentLocal} from "./standard-agent-stage.mjs";
 function der(sig){const int=v=>{let b=Buffer.from(toBeHex(BigInt(v)).slice(2),"hex");if(b[0]&128)b=Buffer.concat([Buffer.from([0]),b]);return Buffer.concat([Buffer.from([2,b.length]),b]);};const b=Buffer.concat([int(sig.r),int(sig.s)]);return Buffer.concat([Buffer.from([48,b.length]),b]);}
 const artifact=async name=>JSON.parse(await readFile(new URL("../contracts/out/"+name+".sol/"+name+".json",import.meta.url),"utf8"));
 test("real local EVM and PostgreSQL: two agents share a relayer, exact verified vouchers settle and account independently",{timeout:90000},async()=>{
@@ -133,27 +134,22 @@ test("real local EVM and PostgreSQL: two agents share a relayer, exact verified 
  const head=await provider.getBlock("latest"),policy=await router.policy(4),vaultAgent=await vault.agents(4),gasPolicy=await router.gasPolicies(4);
  const c={chainId:4663,owner:owner4Address,vault:vaultAddress,router:routerAddress,routerCodeHash,verifier:verifier.address,gasWallet:gas4Address,jobId:standard.jobId,payer:"4",worker:"2",rewardWei:String(reward),maxGasWei:String(parseEther("0.005")),expiresAt:head.timestamp+300};
  const consent=await owner4.signMessage(standardAgentConsentMessage(c));
- const data=router.interface.encodeFunctionData("settle",[standard.typed.message,standard.signature]);
- const gas=await provider.estimateGas({from:gas4Address,to:routerAddress,data,value:0n}),fee=await provider.getFeeData();
- const nonce=await provider.getTransactionCount(gas4Address,"latest");
- const req={type:2,chainId:4663,to:routerAddress,value:0n,data,nonce,gasLimit:(gas*120n+99n)/100n,maxFeePerGas:fee.maxFeePerGas,maxPriorityFeePerGas:fee.maxPriorityFeePerGas,accessList:[]};
  const gasBefore=await provider.getBalance(gas4Address,head.number),ownerBefore=await provider.getBalance(owner4Address,head.number),platformRelayerBefore=await provider.getBalance(relayerAddress,head.number);
- // Local Anvil has no separate rollup L1 data fee. This zero bound is NOT
- // a mainnet fee assumption. Production observation loading is not exercised.
- const args={unsigned:Transaction.from(req).unsignedSerialized,consent:c,ownerSignature:consent,typed:standard.typed,verifierSignature:standard.signature,observed:{chainId:4663,now:head.timestamp,reviewedCode:true,signerBindingVerified:true,gasWalletCode:await provider.getCode(gas4Address),unresolvedOtherPayments:0,jobReserved:true,legacyBroadcastDisabled:true,owner:vaultAgent.owner,router:routerAddress,vault:await router.vault(),vaultOperator:vaultAgent.operator,verifier:policy.terms.verifier,gasWallet:gas4Address,routerCodeHash,gasBountyWei:gasPolicy.bounty,epoch:policy.epoch,voucherDigest:await router.checkVoucher(standard.typed.message,standard.signature),nonce,pendingNonce:await provider.getTransactionCount(gas4Address,"pending"),additionalFeeUpperBoundWei:0n,gasWalletBalanceWei:gasBefore}};
- const digest=standardAgentSigningDigest(args).digest;
- const proof=assembleStandardAgentSignature(args,der(gas4.signingKey.sign(digest)));
- assert.equal(proof.raw,await gas4.signTransaction(req));
- // Fixture persists exact signed bytes in the existing immutable journal
- // before local send. This is not a production staging worker.
- await pool.query("INSERT INTO nevo_robinhood.router_relay_attempts(job_id,relayer,nonce,tx_hash,raw_tx) VALUES($1,$2,$3,$4,$5)",[standard.jobId,gas4Address,nonce,proof.hash,proof.raw.toLowerCase()]);
+ let signCalls=0;
+ const staging={pool,provider,consent:c,ownerSignature:consent,signer:{signDigest:async d=>{signCalls++;return der(gas4.signingKey.sign(d));}},env:{...gasEnv,STANDARD_AGENT_LOCAL_TEST:"true"},mode:"isolated-test"};
+ await assert.rejects(stageStandardAgentLocal({...staging,mode:"disabled"}),/disabled/);
+ await assert.rejects(stageStandardAgentLocal({...staging,ownerSignature:standard.signature}));
+ assert.equal(signCalls,0);
+ const proof=await stageStandardAgentLocal(staging);
+ assert.equal(proof.status,"staged_local");assert.equal(proof.broadcast,false);assert.equal(signCalls,1);
+ await assert.rejects(stageStandardAgentLocal(staging),/reconciliation/);assert.equal(signCalls,1);
  const {rows:[journal]}=await pool.query("SELECT raw_tx,tx_hash FROM nevo_robinhood.router_relay_attempts WHERE job_id=$1",[standard.jobId]);
  const sent=await provider.broadcastTransaction(journal.raw_tx);assert.equal(sent.hash,journal.tx_hash);
  const receipt=await sent.wait();assert.equal(receipt.status,1);
- assert.equal((await reconcileRouterIntent({pool,provider,jobId:standard.jobId,txHash:proof.hash})).status,"pending");
+ assert.equal((await reconcileRouterIntent({pool,provider,jobId:standard.jobId,txHash:proof.txHash})).status,"pending");
  await provider.send("anvil_mine",["0xc"]);
  assert.equal((await recoverRouterByEvent({pool,provider,jobId:standard.jobId})).status,"confirmed");
- assert.equal((await reconcileRouterIntent({pool,provider,jobId:standard.jobId,txHash:proof.hash})).status,"confirmed");
+ assert.equal((await reconcileRouterIntent({pool,provider,jobId:standard.jobId,txHash:proof.txHash})).status,"confirmed");
  await assert.rejects(router.connect(gas4).settle.staticCall(standard.typed.message,standard.signature));
  const paidGas=gasBefore-(await provider.getBalance(gas4Address,receipt.blockNumber));
  assert.equal(paidGas,receipt.gasUsed*receipt.gasPrice);assert.ok(paidGas>0n&&paidGas<=proof.maximumGasWei);
