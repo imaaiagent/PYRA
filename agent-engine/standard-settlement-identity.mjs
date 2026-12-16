@@ -154,7 +154,14 @@ export async function prepareLockedPrivyProductionConsent({pool,provider,env=pro
  export async function reserveLockedPrivyProductionVoucher({pool,provider,env=process.env,sessionOwner,agentId}){
  return lockedPrivyProductionJob({pool,provider,env,sessionOwner,consent:{owner:sessionOwner,payer:agentId,jobId:env.STANDARD_PRIVY_TEST_JOB_ID}},false,false,false,true);
  }
- async function lockedPrivyProductionJob({pool,provider,env=process.env,sessionOwner,consent:c,epoch,evidenceDigest,signature,deadline},persist,prepare=false,preflight=false,reserve=false){
+ // Internal quote boundary: reload the proof and reservation from locked
+ // storage, recheck live facts and accept only an independently signed voucher.
+ // No signer callback, execution attempt, raw transaction or broadcast.
+ export async function reviewLockedPrivyMainnetEnvelope({pool,provider,env=process.env,sessionOwner,agentId,verifierSignature}){
+ return lockedPrivyProductionJob({pool,provider,env,sessionOwner,consent:{owner:sessionOwner,payer:agentId,jobId:env.STANDARD_PRIVY_TEST_JOB_ID},verifierSignature},false,false,false,false,true);
+ }
+ async function lockedPrivyProductionJob({pool,provider,env=process.env,sessionOwner,consent:c,epoch,evidenceDigest,signature,deadline,verifierSignature},persist,prepare=false,preflight=false,reserve=false,quote=false){
+ if(quote&&(persist||prepare||preflight||reserve||env.STANDARD_PRIVY_MAINNET_ENVELOPE_REVIEW_ENABLED!=="true"||env.STANDARD_PRIVY_EXACT_FEE_QUOTE_ENABLED!=="true"||!hash(env.STANDARD_PRIVY_RESERVATION_PROOF_DIGEST)||env.STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED==="true"||env.STANDARD_PRIVY_CONSENT_UI_ENABLED==="true"||env.STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ENABLED==="true"||!/^0x[0-9a-f]{130}$/i.test(verifierSignature||"")))throw Error("Locked envelope review disabled");
  if(reserve&&(persist||prepare||preflight||env.STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED!=="true"||env.STANDARD_PRIVY_VOUCHER_RESERVATION_ACK!=="reserve-only-v1"||!hash(env.STANDARD_PRIVY_RESERVATION_PROOF_DIGEST)||env.STANDARD_PRIVY_CONSENT_UI_ENABLED==="true"||env.STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ENABLED==="true"))throw Error("Voucher reservation disabled");
  if(preflight&&(persist||!prepare||env.STANDARD_PRIVY_CONSENT_PREFLIGHT_ENABLED!=="true"))throw Error("Invalid preflight");
  if(!preflight&&(persist||prepare)&&(env.STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ENABLED!=="true"||env.STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ACK!=="consent-evidence-only-v1"))throw Error("Production consent journal disabled");
@@ -174,18 +181,25 @@ export async function prepareLockedPrivyProductionConsent({pool,provider,env=pro
  const binding=await readSettlementIdentity({client,agentId:c.payer});
  if(binding?.provider!=="privy"||binding.appId!==env.STANDARD_PRIVY_APP_ID||binding.walletId!==env.STANDARD_PRIVY_TEST_WALLET_ID||binding.policyId!==env.STANDARD_PRIVY_TEST_POLICY_ID||binding.policyDigest!==env.STANDARD_PRIVY_REVIEWED_POLICY_DIGEST||binding.walletDigest!==env.STANDARD_PRIVY_REVIEWED_WALLET_DIGEST||binding.signerId!==env.STANDARD_PRIVY_EXPECTED_RUNTIME_SIGNER_ID||binding.policyOwnerId!==env.STANDARD_PRIVY_EXPECTED_POLICY_OWNER_ID||binding.routerCodeHash!==env.ROUTER_CODE_HASH||addr(binding.router)!==addr(env.ROUTER_ADDRESS)||addr(binding.vault)!==addr(env.ROBINHOOD_VAULT_ADDRESS)||addr(binding.gasWallet)!==addr(env.STANDARD_PRIVY_TEST_WALLET_ADDRESS))throw Error("Reviewed provider configuration mismatch");
  let priorConsent=null;
- let reservedProof=null;
- if(reserve){
+ let reservedProof=null,reservation=null;
+ if(reserve||quote){
  const {rows:[stored]}=await client.query("SELECT * FROM nevo_robinhood.privy_production_consents WHERE job_id=$1 ORDER BY reviewed_at DESC LIMIT 1",[c.jobId]);
  if(!stored||stored.proof_digest!==env.STANDARD_PRIVY_RESERVATION_PROOF_DIGEST||String(stored.payer_agent)!==c.payer||stored.policy_digest!==binding.policyDigest||stored.wallet_digest!==binding.walletDigest)throw Error("Reservation proof unavailable");
  const {rows:[busy]}=await client.query("SELECT EXISTS(SELECT 1 FROM nevo_robinhood.privy_voucher_reservations WHERE job_id=$1) OR EXISTS(SELECT 1 FROM nevo_robinhood.privy_execution_attempts WHERE job_id=$1) AS blocked",[c.jobId]);
- if(busy?.blocked!==false)throw Error("Voucher reservation unresolved; do not retry");
+ if(reserve&&busy?.blocked!==false)throw Error("Voucher reservation unresolved; do not retry");
+ if(quote){
+ const {rows:[r]}=await client.query("SELECT * FROM nevo_robinhood.privy_voucher_reservations WHERE job_id=$1",[c.jobId]);
+ const {rows:[attempt]}=await client.query("SELECT job_id FROM nevo_robinhood.privy_execution_attempts WHERE job_id=$1",[c.jobId]);
+ if(!r||r.proof_digest!==stored.proof_digest||attempt)throw Error("Unreserved or already attempted voucher");
+ reservation=r;
+ }
  const recorded=await provider.getBlock(Number(stored.reviewed_block));
  if(recorded?.hash!==stored.reviewed_block_hash||recorded.timestamp!==Number(stored.reviewed_at))throw Error("Recorded consent block changed");
  c=stored.consent;epoch=String(stored.epoch);evidenceDigest=stored.evidence_digest;signature=stored.signature;deadline=Number(stored.expires_at);
  const proof=verifyPrivyProductionConsent({binding,consent:c,epoch,evidenceDigest,signature,now:Number(stored.reviewed_at)});
  if(proof.digest!==stored.proof_digest||String(c.expiresAt)!==String(stored.expires_at)||!num(env.STANDARD_PRIVY_CONSENT_MAX_GAS_WEI)||BigInt(c.maxGasWei)>BigInt(env.STANDARD_PRIVY_CONSENT_MAX_GAS_WEI))throw Error("Stored consent proof mismatch");
  reservedProof=stored;
+ if(quote)deadline=Number(reservation.deadline);
  }
  if(prepare||persist){
  const cap=env.STANDARD_PRIVY_CONSENT_MAX_GAS_WEI;
@@ -253,6 +267,15 @@ export async function prepareLockedPrivyProductionConsent({pool,provider,env=pro
  return {status:"consent_available",consent:c,epoch,evidenceDigest,deadline,message,legacyEscrowRetainedWei:String(escrow),blockers:reviewed.blockers,paymentAuthorized:false,broadcast:false,executionReady:false};
  }
  const result=reviewPrivyProductionCandidate({...facts,signature});
+ if(quote){
+ if(result.proofDigest!==reservedProof.proof_digest||result.voucherDigest!==reservation.voucher_digest)throw Error("Reserved voucher changed");
+ const recorded=await provider.getBlock(Number(reservedProof.reviewed_block));
+ if(recorded?.hash!==reservedProof.reviewed_block_hash||recorded.timestamp!==Number(reservedProof.reviewed_at))throw Error("Recorded consent block changed");
+ const {reviewReservedPrivyMainnetEnvelope}=await import("./standard-privy-production-signing.mjs");
+ const checked=await reviewReservedPrivyMainnetEnvelope({provider,binding,journal:reservedProof,candidate,observation:{...observation,nonce,pendingNonce:pending,journalBlockCanonical:true,journalBlockHash:recorded.hash},verifierSignature,reservation,env});
+ await client.query("COMMIT");
+ return {...checked,status:"locked_mainnet_envelope_reviewed",retryAllowed:false};
+ }
  if(reserve){
  // Keep sufficient time to verify and stage later; never reserve on an
  // unfunded wallet or an unacknowledged retained legacy balance.
