@@ -1,5 +1,6 @@
 import {probeConfiguredBundler} from "./agent-aa-capability.mjs";
 import {auditStandardProduction} from "./standard-production-audit.mjs";
+import {applyStandardSchema} from "./standard-schema-migration.mjs";
 import {auditRouterPilot} from "./router-pilot-readiness.mjs";
 import {assertRouterServiceRole} from "./router-queue-config.mjs";
 import {runRouterRuntimeTick} from "./router-runtime-pilot.mjs";
@@ -61,6 +62,10 @@ try{
  // signer, job reservation, UserOperation submission or migration is started.
  if(process.env.AA_CAPABILITY_PROBE_ENABLED==="true"){
   console.log("VERION AA capability",JSON.stringify(await probeConfiguredBundler()));
+ }
+ if(process.env.STANDARD_SCHEMA_MIGRATION_ENABLED==="true"){
+  try{console.log("VERION standard schema migration",JSON.stringify(await applyStandardSchema({pool,provider})));}
+  catch{console.error("VERION standard schema migration blocked; no committed migration reported");}
  }
  if(process.env.STANDARD_PRODUCTION_AUDIT_ENABLED==="true"){
   console.log("VERION standard production audit",JSON.stringify(await auditStandardProduction({pool,provider})));

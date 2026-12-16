@@ -94,3 +94,15 @@ test("real PostgreSQL detects unresolved operator reuse across different payers 
 });
 
  test("standard gas wallet identity is separate and immutable in PostgreSQL",async()=>{const url=process.env.ROBINHOOD_DATABASE_URL,p=new pg.Pool({connectionString:url,max:2}),agent="987654399",owner="0x"+"11".repeat(20),vault="0x"+"22".repeat(20),router="0x"+"33".repeat(20),wallet="0x"+"44".repeat(20),ring="projects/verion-test/locations/us-east1/keyRings/gas",ref="verion-"+"a".repeat(43),resource=ring+"/cryptoKeys/"+ref+"/cryptoKeyVersions/1";try{await initializeRobinhoodSchema(p,{ROBINHOOD_SCHEMA_APPLY:"true",ROBINHOOD_DATABASE_URL:url});await p.query("INSERT INTO nevo_robinhood.standard_gas_wallets(agent_id,owner,vault,router,router_code_hash,request_id,key_ring,expires_at,signature) VALUES($1,$2,$3,$4,$5,$6,$7,123,$8)",[agent,owner,vault,router,"0x"+"11".repeat(32),"0x"+"22".repeat(32),ring,"0x"+"aa".repeat(65)]);await assert.rejects(p.query("UPDATE nevo_robinhood.standard_gas_wallets SET owner=$2 WHERE agent_id=$1",[agent,wallet]),/immutable/);await p.query("UPDATE nevo_robinhood.standard_gas_wallets SET state='provisioned',gas_wallet=$2,key_ref=$3,key_version_resource=$4 WHERE agent_id=$1",[agent,wallet,ref,resource]);await assert.rejects(p.query("UPDATE nevo_robinhood.standard_gas_wallets SET gas_wallet=$2 WHERE agent_id=$1",[agent,owner]),/immutable/);await assert.rejects(p.query("DELETE FROM nevo_robinhood.standard_gas_wallets WHERE agent_id=$1",[agent]),/immutable/);await initializeRobinhoodSchema(p,{ROBINHOOD_SCHEMA_APPLY:"true",ROBINHOOD_DATABASE_URL:url});assert.equal((await p.query("SELECT gas_wallet FROM nevo_robinhood.standard_gas_wallets WHERE agent_id=$1",[agent])).rows[0].gas_wallet,wallet);}finally{await p.end();}});
+
+import {applyStandardSchema} from "./standard-schema-migration.mjs";
+test("standard schema migration verifies existing real PostgreSQL guards without touching legacy rows",async()=>{
+ const url=process.env.ROBINHOOD_DATABASE_URL,pool=new pg.Pool({connectionString:url,max:2});
+ try{
+ await initializeRobinhoodSchema(pool,{ROBINHOOD_DATABASE_URL:url,ROBINHOOD_SCHEMA_APPLY:"true"});
+ const env={ROBINHOOD_DATABASE_URL:url,STANDARD_SCHEMA_MIGRATION_ENABLED:"true",STANDARD_SCHEMA_MIGRATION_ACK:"standard-agent-schema-v1",SETTLEMENT_PAUSED:"true"};
+ const result=await applyStandardSchema({pool,provider:{getNetwork:async()=>({chainId:4663n})},env});
+ assert.deepEqual(result,{status:"already_applied",tables:6,paymentAuthorized:false,broadcast:false});
+ assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_engine.legacy_sentinel WHERE id=7")).rows[0].n,1);
+ }finally{await pool.end();}
+});
