@@ -46,3 +46,41 @@ export async function stagePrivyJobConsentLocal({pool,provider,env={},consent,ep
  await c.query("COMMIT");return {status:"consent_rehearsed",...proof};
  }catch(e){await c.query("ROLLBACK").catch(()=>{});throw e;}finally{c.release();}
 }
+
+ // Review a fresh router candidate against a rehearsal proof. This is NOT
+ // production consent and must never be used to issue a voucher or sign.
+ // All observations must originate from trusted canonical reads under the
+ // settlement lock. Missing/unknown fee bounds remain explicit blockers.
+ export function reviewPrivyJobCandidate({binding,consent,epoch,evidenceDigest,signature,candidate,observation}){
+  const c=consent,o=observation,m=candidate?.typed?.message;
+  const proof=verifyPrivyJobConsent({binding,consent:c,epoch,evidenceDigest,signature,now:o?.now});
+  if(!m||candidate.jobId!==c.jobId||candidate.typed.domain.chainId!==4663||
+    addr(candidate.typed.domain.verifyingContract)!==addr(c.router)||
+    addr(candidate.owner)!==addr(c.owner)||addr(candidate.verifier)!==addr(c.verifier)||
+    m.jobId!==id("VERION_JOB_V1:"+c.jobId)||m.payer!==c.payer||m.worker!==c.worker||
+    m.reward!==c.rewardWei||m.evidenceDigest!==evidenceDigest||m.epoch!==epoch||
+    !num(m.deadline)||BigInt(m.deadline)<=BigInt(o.now)||BigInt(m.deadline)>BigInt(c.expiresAt))
+    throw Error("Exact job candidate mismatch");
+  if(o.chainId!==4663||!Number.isSafeInteger(o.block)||o.block<1||!hash(o.blockHash)||
+    candidate.head?.number!==o.block||candidate.head?.hash!==o.blockHash||
+    candidate.head?.timestamp!==o.now||o.canonical!==true||o.evidenceRechecked!==true||
+    o.noConflictingPayments!==true||o.providerSnapshotsMatch!==true||
+    o.policyDigest!==binding.policyDigest||o.walletDigest!==binding.walletDigest||
+    o.routerCodeHash!==c.routerCodeHash||o.epoch!==epoch||
+    !Number.isSafeInteger(o.policyExpiresAt)||o.policyExpiresAt<Number(m.deadline)||
+    o.recipientAllowed!==true||o.legacyGasDisabled!==true||
+    addr(o.owner)!==addr(c.owner)||addr(o.vaultOperator)!==addr(c.router)||
+    addr(o.gasWallet)!==addr(c.gasWallet)||addr(o.verifier)!==addr(c.verifier))
+    throw Error("Current settlement observations mismatch");
+  const uint=x=>typeof x==="string"&&/^(0|[1-9][0-9]{0,77})$/.test(x)&&BigInt(x)<2n**256n;
+  if(![o.remainingRewardWei,o.gasWalletBalanceWei].every(uint)||BigInt(o.remainingRewardWei)<BigInt(c.rewardWei))
+    throw Error("Insufficient reward capacity");
+  const blockers=["production_owner_consent_required","privy_execution_not_integrated","mainnet_full_fee_bound_not_verified"];
+  if(o.estimatedGasWei!=null){
+    if(!uint(o.estimatedGasWei))throw Error("Invalid gas estimate");
+    if(BigInt(o.estimatedGasWei)>BigInt(c.maxGasWei))throw Error("Gas estimate exceeds owner cap");
+    if(BigInt(o.estimatedGasWei)>BigInt(o.gasWalletBalanceWei))blockers.push("gas_wallet_insufficient");
+  }else blockers.push("gas_estimate_unavailable");
+  return {status:"rehearsal_candidate_reviewed",jobId:c.jobId,proofDigest:proof.digest,block:o.block,blockers,
+    paymentAuthorized:false,broadcast:false,executionReady:false,mainnetFeeBoundVerified:false};
+ }
