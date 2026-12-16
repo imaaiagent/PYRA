@@ -1,3 +1,4 @@
+import {inspectPrivyWorkerConfig} from "./standard-privy-worker-config-audit.mjs";
 import {executePrivyPaymentOnce,livePrivyPaymentGate} from "./standard-privy-payment-execution.mjs";
 import {reconcilePrivyAccounting} from "./standard-privy-accounting.mjs";
 import {probeConfiguredBundler} from "./agent-aa-capability.mjs";
@@ -66,6 +67,7 @@ async function runDryRun(){
 for(const s of ["SIGINT","SIGTERM"])process.on(s,()=>{stop=true;});
 try{
  if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
+ if(process.env.STANDARD_PRIVY_WORKER_CONFIG_AUDIT_ENABLED==="true")console.log("VERION Privy worker config",JSON.stringify(inspectPrivyWorkerConfig(process.env,"payment")));
  // Opt-in observational check using existing Railway credentials. No AA
  // signer, job reservation, UserOperation submission or migration is started.
  if(process.env.AA_CAPABILITY_PROBE_ENABLED==="true"){
