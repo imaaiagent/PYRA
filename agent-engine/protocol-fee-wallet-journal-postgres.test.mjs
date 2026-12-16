@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import pg from "pg";
 import {readFile} from "node:fs/promises";
-import {Wallet} from "ethers";
+import {Wallet,Transaction,Interface,keccak256} from "ethers";
+import {routerTypedData} from "./router-settlement.mjs";
+import {protocolFeeConsentMessage,verifyProtocolFeeConsent} from "./protocol-fee-consent.mjs";
 import {initializeRobinhoodSchema} from "./robinhood-schema.mjs";
 import {feeRouteIdentity as d} from "./protocol-fee-release.mjs";
 import {feeWalletReviewMessage,verifyFeeWalletReview} from "./protocol-fee-wallet-binding.mjs";
@@ -31,5 +33,42 @@ test("immutable fee wallet journal persists owner proof, rejects duplicate ident
  await assert.rejects(reviewJournaledFeeExecution({client:pool,jobId}),/envelope rejected/);
  await initializeRobinhoodSchema(pool,env);
  assert.equal((await readJournaledFeeIdentity({client:pool,jobId})).reviewDigest,proof.reviewDigest);
+ // Real owner and verifier signatures, disposable CI wallet and database.
+ // No provider signing request or mainnet submission.
+ const verifier=Wallet.createRandom(),evidenceDigest=h("ef"),epoch="3",deadline=1200,now=1050;
+ const consent={chainId:4663,owner:binding.owner,vault:d.vault,router:d.router,routerCodeHash:d.routerCodeHash,verifier:verifier.address,gasWallet:binding.gasWallet,jobId,payer:"2",worker:"1",rewardWei:binding.rewardWei,maxGasWei:"10000000000000",expiresAt:1300};
+ const feeTerms={routeAddress:d.routeAddress,routeCodeHash:d.routeCodeHash,treasuryAddress:d.treasury,feeBps:20,feeWei:binding.feeWei,maxTotalWei:"20020000000000"};
+ const feeEnv={VERION_PROTOCOL_TREASURY_ADDRESS:d.treasury,VERION_PROTOCOL_FEE_ROUTE_ADDRESS:d.routeAddress,VERION_PROTOCOL_FEE_ROUTE_CODE_HASH:d.routeCodeHash};
+ const auth={binding:proof.binding,consent,epoch,evidenceDigest,feeTerms,env:feeEnv,now};
+ const ownerSignature=await owner.signMessage(protocolFeeConsentMessage(auth));
+ const exact=verifyProtocolFeeConsent({...auth,signature:ownerSignature});
+ const job={id:jobId,payer_agent:"2",worker_agent:"1",reward_wei:binding.rewardWei,result_digest:evidenceDigest.slice(2)};
+ const typed=routerTypedData({routerAddress:d.router,job,epoch,deadline});
+ const signature=await verifier.signTypedData(typed.domain,typed.types,typed.message);
+ const abi=new Interface(["function settleWithFee((bytes32 jobId,uint256 payer,uint256 worker,uint256 reward,bytes32 evidenceDigest,uint256 epoch,uint256 deadline),bytes) payable"]);
+ const data=abi.encodeFunctionData("settleWithFee",[typed.message,signature]);
+ const tx={type:2,chainId:4663,to:d.routeAddress,value:BigInt(binding.feeWei),nonce:7,gasLimit:200000n,maxFeePerGas:20000000n,maxPriorityFeePerGas:1000000n,data,accessList:[]};
+ const unsigned=Transaction.from(tx).unsignedSerialized;
+ const obs={canonical:true,evidenceRechecked:true,noConflictingPayments:true,providerSnapshotsMatch:true,legacyGasDisabled:true,recipientAllowed:true,now,chainId:4663,routeCodeHash:d.routeCodeHash,routerCodeHash:d.routerCodeHash,epoch,gasWalletBalanceWei:"100000000000000",remainingRewardWei:binding.rewardWei,nonce:7,pendingNonce:7,policyExpiresAt:1300,owner:binding.owner,gasWallet:binding.gasWallet,vaultOperator:d.router,verifier:verifier.address,routeRouter:d.router,routeTreasury:d.treasury,routeFeeBps:20,policyDigest:binding.policyDigest,walletDigest:binding.walletDigest,feeWalletReviewDigest:proof.reviewDigest};
+ await pool.query("UPDATE nevo_robinhood.jobs SET result=$2 WHERE id=$1",[jobId,{digest:job.result_digest,paymentAuthorized:false}]);
+ await pool.query("INSERT INTO nevo_robinhood.native_job_evidence(job_id,task_type,result_digest,evidence) VALUES($1,'chain_snapshot',$2,$3)",[jobId,job.result_digest,{state:"evidence_verified",resultDigest:job.result_digest,taskType:"chain_snapshot",paymentAuthorized:false}]);
+ await pool.query("INSERT INTO nevo_robinhood.protocol_fee_reservations(job_id,proof_digest,voucher_digest,evidence_digest,consent,fee_terms,owner_signature,epoch,gas_wallet,policy_digest,wallet_digest,reward_wei,fee_wei,max_gas_wei,max_total_wei,reserved_at,deadline) VALUES($1,$2,$3,$4,$5,$6,$7,3,$8,$9,$10,$11,$12,$13,$14,1010,1200)",[jobId,exact.proofDigest,typed.digest,evidenceDigest,consent,feeTerms,ownerSignature.toLowerCase(),gas.address.toLowerCase(),binding.policyDigest,binding.walletDigest,binding.rewardWei,binding.feeWei,consent.maxGasWei,feeTerms.maxTotalWei]);
+ const client=await pool.connect();
+ try{
+ await client.query("BEGIN");await client.query("SELECT pg_advisory_xact_lock(4663,8135)");
+ const args={client,jobId,authorization:{now},verifierSignature:signature,deadline,unsigned,observation:obs};
+ const reviewed=await reviewJournaledFeeExecution(args);
+ assert.equal(reviewed.status,"fee_envelope_candidate_reviewed");assert.equal(reviewed.broadcast,false);assert.equal(reviewed.executionReady,false);assert.equal(reviewed.envelopeDigest,keccak256(unsigned));
+ for(const change of [{unsigned:Transaction.from({...tx,value:tx.value+1n}).unsignedSerialized},{unsigned:Transaction.from({...tx,to:d.router}).unsignedSerialized},{unsigned:Transaction.from({...tx,nonce:8}).unsignedSerialized},{observation:{...obs,policyDigest:h("99")}},{observation:{...obs,recipientAllowed:false}},{observation:{...obs,pendingNonce:8}}]){
+ await assert.rejects(reviewJournaledFeeExecution({...args,...change}));
+ }
+ await client.query("INSERT INTO nevo_robinhood.protocol_fee_attempts(job_id,gas_wallet,nonce,envelope_digest,maximum_network_fee_wei,transaction_value_wei,prepared_at) VALUES($1,$2,7,$3,$4,$5,1050)",[jobId,gas.address.toLowerCase(),reviewed.envelopeDigest,reviewed.maximumNetworkFeeWei,binding.feeWei]);
+ assert.equal((await reviewJournaledFeeExecution(args)).status,"fee_attempt_already_journaled");
+ await assert.rejects(reviewJournaledFeeExecution({...args,unsigned:Transaction.from({...tx,maxFeePerGas:21000000n}).unsignedSerialized}));
+ await client.query("COMMIT");
+ }catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}
+ assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_hashes WHERE job_id=$1",[jobId])).rows[0].n,0);
+ console.log("PASS integrated fee wallet, owner consent, verifier voucher, immutable envelope and no broadcast");
+
  }finally{await pool.end();}
 });
