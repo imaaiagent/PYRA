@@ -142,3 +142,27 @@ BEGIN
 END $guard$;
 DROP TRIGGER IF EXISTS guard_budget_revocation_insert ON nevo_robinhood.standard_budget_revocations;
 CREATE TRIGGER guard_budget_revocation_insert BEFORE INSERT ON nevo_robinhood.standard_budget_revocations FOR EACH ROW EXECUTE FUNCTION nevo_robinhood.guard_budget_revocation_insert();
+
+-- Distinguish derived budget envelopes from independent owner-signed jobs.
+ALTER TABLE nevo_robinhood.standard_job_consents ADD COLUMN IF NOT EXISTS budget_id text REFERENCES nevo_robinhood.standard_budgets(budget_id);
+CREATE OR REPLACE FUNCTION nevo_robinhood.guard_standard_budget_consent() RETURNS trigger LANGUAGE plpgsql AS $guard$
+DECLARE r nevo_robinhood.standard_budget_reservations%ROWTYPE; b nevo_robinhood.standard_budgets%ROWTYPE;
+BEGIN
+ SELECT * INTO r FROM nevo_robinhood.standard_budget_reservations WHERE job_id=NEW.job_id;
+ IF NOT FOUND THEN
+  IF NEW.budget_id IS NOT NULL THEN RAISE EXCEPTION 'budget reservation required'; END IF;
+  RETURN NEW;
+ END IF;
+ SELECT * INTO b FROM nevo_robinhood.standard_budgets WHERE budget_id=r.budget_id FOR UPDATE;
+ IF NOT FOUND OR NEW.budget_id IS DISTINCT FROM r.budget_id OR NEW.payer_agent<>b.payer_agent OR NEW.signature<>b.signature OR NEW.expires_at<>r.deadline OR NEW.consent->>'rewardWei' IS DISTINCT FROM r.reward_wei::text OR NEW.consent->>'maxGasWei' IS DISTINCT FROM r.maximum_gas_wei::text OR EXISTS(SELECT 1 FROM nevo_robinhood.standard_budget_revocations WHERE budget_id=r.budget_id) THEN RAISE EXCEPTION 'budget consent mismatch'; END IF;
+ RETURN NEW;
+END $guard$;
+DROP TRIGGER IF EXISTS guard_standard_budget_consent ON nevo_robinhood.standard_job_consents;
+CREATE TRIGGER guard_standard_budget_consent BEFORE INSERT ON nevo_robinhood.standard_job_consents FOR EACH ROW EXECUTE FUNCTION nevo_robinhood.guard_standard_budget_consent();
+CREATE OR REPLACE FUNCTION nevo_robinhood.guard_standard_budget_voucher() RETURNS trigger LANGUAGE plpgsql AS $guard$
+BEGIN
+ IF EXISTS(SELECT 1 FROM nevo_robinhood.standard_budget_reservations WHERE job_id=NEW.job_id) AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.standard_budget_reservations r JOIN nevo_robinhood.standard_job_consents c ON c.job_id=r.job_id AND c.budget_id=r.budget_id WHERE r.job_id=NEW.job_id AND r.voucher_digest=NEW.voucher_digest AND r.deadline=(NEW.typed->'message'->>'deadline')::bigint AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.standard_budget_revocations v WHERE v.budget_id=r.budget_id)) THEN RAISE EXCEPTION 'budget voucher mismatch'; END IF;
+ RETURN NEW;
+END $guard$;
+DROP TRIGGER IF EXISTS guard_standard_budget_voucher ON nevo_robinhood.router_intents;
+CREATE TRIGGER guard_standard_budget_voucher BEFORE INSERT ON nevo_robinhood.router_intents FOR EACH ROW EXECUTE FUNCTION nevo_robinhood.guard_standard_budget_voucher();

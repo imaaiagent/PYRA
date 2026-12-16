@@ -1,7 +1,7 @@
 import {Contract,getAddress,keccak256} from "ethers";
 import {ROUTER_ABI,prepareRouterCandidate} from "./router-settlement.mjs";
 import {readStandardGasWallet} from "./standard-gas-wallet.mjs";
-import {verifyStandardBudget,verifyStandardBudgetRevocation,assessBudgetReservation} from "./standard-agent-budget.mjs";
+import {verifyStandardBudget,verifyStandardBudgetRevocation,assessBudgetReservation,deriveBudgetJobConsent} from "./standard-agent-budget.mjs";
 const addr=x=>getAddress(x).toLowerCase();
 const vaultAbi=["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"];
 const gasAbi=["function gasPolicies(uint256) view returns(address relayer,uint256 bounty,uint256 totalLimit,uint256 spent)"];
@@ -57,4 +57,17 @@ export async function revokeStandardBudgetLocal({pool,provider,budgetId,signatur
  await client.query("INSERT INTO nevo_robinhood.standard_budget_revocations(budget_id,signature) VALUES($1,$2) ON CONFLICT DO NOTHING",[budgetId,signature.toLowerCase()]);
  return {status:"revoked_local",budgetId,paymentAuthorized:false,broadcast:false};
  });
+}
+
+// Called only inside the existing job/advisory lock. No new reservation or signing.
+export async function requireBudgetJobLocal({client,provider,jobId,env,deadline,voucherDigest}){
+ local(provider,env);
+ const {rows:[row]}=await client.query("SELECT r.budget_id,r.usage_day::text,r.reward_wei::text,r.maximum_gas_wei::text,r.deadline::text,r.voucher_digest,b.budget,b.signature,j.payer_agent::text,j.worker_agent::text,j.reward_wei::text AS job_reward,j.status FROM nevo_robinhood.standard_budget_reservations r JOIN nevo_robinhood.standard_budgets b USING(budget_id) JOIN nevo_robinhood.jobs j ON j.id=r.job_id WHERE r.job_id=$1 FOR UPDATE OF b,r",[jobId]);
+ if(!row)throw Error("Budget reservation required");
+ const {rows:[rev]}=await client.query("SELECT budget_id FROM nevo_robinhood.standard_budget_revocations WHERE budget_id=$1",[row.budget_id]);
+ if(rev)throw Error("Budget revoked");
+ const b=row.budget,{head,observed}=await observe({client,provider,b,env});
+ if(row.status!=="pending"||row.job_reward!==row.reward_wei||Number(row.deadline)!==deadline||row.voucher_digest!==voucherDigest||BigInt(row.reward_wei)>observed.vaultBalanceWei||BigInt(row.maximum_gas_wei)>observed.gasWalletBalanceWei)throw Error("Budget reservation changed");
+ const reservation={budgetId:row.budget_id,jobId,payer:row.payer_agent,worker:row.worker_agent,day:Number(row.usage_day),rewardWei:row.reward_wei,maximumGasWei:row.maximum_gas_wei,deadline:Number(row.deadline),voucherDigest:row.voucher_digest};
+ return {consent:deriveBudgetJobConsent({budget:b,signature:row.signature,reservation,now:head.timestamp}),signature:row.signature,budgetProof:{budget:b,reservation}};
 }

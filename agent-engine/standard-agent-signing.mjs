@@ -2,6 +2,7 @@ import {getAddress,ZeroAddress,Transaction,Interface,verifyMessage,verifyTypedDa
 import {ROUTER_ABI,routerTypedData} from "./router-settlement.mjs";
 import {assessStandardAgentGas} from "./standard-agent-settlement.mjs";
 import {decodeDerSignature} from "./isolated-signature.mjs";
+import {deriveBudgetJobConsent} from "./standard-agent-budget.mjs";
 const abi=new Interface(ROUTER_ABI);
 const addr=x=>{const a=getAddress(x).toLowerCase();if(a===ZeroAddress)throw Error("Zero address");return a;};
 const number=x=>{if(typeof x!=="string"||!/^[1-9][0-9]{0,77}$/.test(x)||BigInt(x)>=2n**256n)throw Error("Invalid quantity");return x;};
@@ -18,9 +19,12 @@ export function standardAgentConsentMessage(c){
 // Offline signing boundary; expected observation must originate from trusted
 // locked storage and canonical chain checks, not client data. No key access,
 // reservation, RPC submission or automatic signing is present here.
-function envelope({unsigned,consent:c,ownerSignature,typed,verifierSignature,observed:o}){
+function envelope({unsigned,consent:c,ownerSignature,budgetProof,typed,verifierSignature,observed:o}){
  const message=standardAgentConsentMessage(c);
- if(addr(verifyMessage(message,ownerSignature))!==addr(c.owner))throw Error("Owner authorization mismatch");
+ if(budgetProof){
+  const derived=deriveBudgetJobConsent({...budgetProof,signature:ownerSignature,now:o?.now});
+  if(standardAgentConsentMessage(derived)!==message||budgetProof.reservation.voucherDigest!==typed?.digest||budgetProof.budget.epoch!==String(o?.epoch))throw Error("Budget signing authorization mismatch");
+ }else if(addr(verifyMessage(message,ownerSignature))!==addr(c.owner))throw Error("Owner authorization mismatch");
  if(!o||o.chainId!==4663||!Number.isSafeInteger(o.now)||c.expiresAt<=o.now||c.expiresAt-o.now>604800||o.reviewedCode!==true||o.signerBindingVerified!==true||o.gasWalletCode!=="0x"||o.unresolvedOtherPayments!==0||o.jobReserved!==true||o.legacyBroadcastDisabled!==true)throw Error("Unverified settlement state");
  if(addr(o.owner)!==addr(c.owner)||addr(o.router)!==addr(c.router)||addr(o.vault)!==addr(c.vault)||addr(o.vaultOperator)!==addr(c.router)||addr(o.verifier)!==addr(c.verifier)||addr(o.gasWallet)!==addr(c.gasWallet)||o.routerCodeHash!==c.routerCodeHash||o.gasBountyWei!==0n)throw Error("Observed roles or gas policy mismatch");
  const m=typed?.message;

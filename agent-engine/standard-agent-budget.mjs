@@ -49,3 +49,12 @@ export function assessBudgetReservation({budget:b,signature,now,job,observed:o,r
  if(reservations.length>=b.maxJobs||totalR+reward>BigInt(b.totalRewardWei)||totalG+gas>BigInt(b.totalGasWei)||dailyR+reward>BigInt(b.dailyRewardWei)||dailyG+gas>BigInt(b.dailyGasWei))throw Error("Budget exhausted");
  return {budgetId,jobId:key,day,rewardWei:String(reward),maximumGasWei:String(gas),remainingRewardWei:String(BigInt(b.totalRewardWei)-totalR-reward),remainingGasWei:String(BigInt(b.totalGasWei)-totalG-gas),paymentAuthorized:false,broadcast:false};
 }
+
+// Derive an exact job envelope from a signed budget and a durable reservation.
+// A budget signature is never represented as an owner signature on a job.
+export function deriveBudgetJobConsent({budget:b,signature,reservation:r,now}){
+ const budgetId=verifyStandardBudget(b,signature,now);
+ if(!r||r.budgetId!==budgetId||!b.workers.includes(r.worker)||r.payer!==b.payer||r.day<Math.floor(b.startsAt/86400)||r.day>Math.floor(now/86400)||!Number.isSafeInteger(r.day)||!Number.isSafeInteger(r.deadline)||r.deadline<=now||r.deadline>b.expiresAt||qty(r.rewardWei)>qty(b.maxRewardWei)||qty(r.maximumGasWei)>qty(b.maxGasWei))throw Error("Budget job authorization mismatch");
+ hash(r.voucherDigest);
+ return {chainId:4663,owner:b.owner,vault:b.vault,router:b.router,routerCodeHash:b.routerCodeHash,verifier:b.verifier,gasWallet:b.gasWallet,jobId:jobId(r.jobId),payer:b.payer,worker:r.worker,rewardWei:r.rewardWei,maxGasWei:r.maximumGasWei,expiresAt:r.deadline};
+}

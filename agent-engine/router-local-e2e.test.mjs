@@ -209,12 +209,33 @@ test("real local EVM and PostgreSQL: two agents share a relayer, exact verified 
  const {rows:[totals]}=await pool.query("SELECT count(*)::int AS n,sum(reward_wei)::text AS reward,sum(maximum_gas_wei)::text AS gas FROM nevo_robinhood.standard_budget_reservations WHERE budget_id=$1",[budgetId]);
  assert.deepEqual(totals,{n:2,reward:String(reward*2n),gas:String(parseEther("0.002"))});
  await assert.rejects(pool.query("DELETE FROM nevo_robinhood.standard_budget_reservations WHERE budget_id=$1",[budgetId]),/immutable/);
+ // Execute one of the reserved jobs from the original budget signature only.
+ const chosen=attempts.find(x=>x.status==="fulfilled").value.jobId;
+ const issuerEnv={...localEnv,ROUTER_INTENT_PILOT_ENABLED:"true",ROUTER_VOUCHER_ISSUER_PILOT_ENABLED:"true",ROUTER_TEST_JOB_ID:chosen,ROUTER_TEST_PAYER_AGENT_ID:"4"};
+ let budgetIssues=0;
+ const budgetIssuer={getAddress:()=>verifier.getAddress(),signTypedData:async(...x)=>{budgetIssues++;return verifier.signTypedData(...x);}};
+ const issueBudget=()=>issueRouterIntent({pool,provider,jobId:chosen,sessionOwner:owner4Address,deadline,env:issuerEnv,issuer:budgetIssuer});
+ assert.equal((await issueBudget()).status,"reserved");
+ assert.equal(budgetIssues,1);
+ const {rows:[derived]}=await pool.query("SELECT consent,signature,budget_id FROM nevo_robinhood.standard_job_consents WHERE job_id=$1",[chosen]);
+ assert.equal(derived.budget_id,budgetId);assert.equal(derived.signature,budgetSig.toLowerCase());
+ const budgetStage=await stageStandardAgentLocal({pool,provider,consent:derived.consent,ownerSignature:budgetSig,signer:{signDigest:async d=>der(gas4.signingKey.sign(d))},env:localEnv,mode:"isolated-test"});
+ assert.equal(budgetStage.status,"staged_local");
+ const budgetDriver={pool,provider,jobId:chosen,env:localEnv,mode:"isolated-test"};
+ assert.equal((await driveStandardAgentLocal(budgetDriver)).status,"submitted");
+ await provider.waitForTransaction(budgetStage.txHash,1,10000);
+ await provider.send("anvil_mine",["0xc"]);
+ assert.equal((await driveStandardAgentLocal(budgetDriver)).status,"confirmed");
+ assert.equal((await vault.agents(2)).balance,4n*reward);
  const revokeSig=await owner4.signMessage(standardBudgetRevocationMessage(budget));
  assert.equal((await revokeStandardBudgetLocal({pool,provider,budgetId,signature:revokeSig,env:localEnv})).status,"revoked_local");
  await assert.rejects(reserve(jobs[2]),/revoked/);
  const {rows:[noVoucher]}=await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.router_intents WHERE job_id=ANY($1::uuid[])",[jobs]);
- assert.equal(noVoucher.n,0);
- console.log("PASS standard budget concurrent reservations: two allowed, one blocked, revocation durable, no voucher issued");
+ assert.equal(noVoucher.n,1);
+ const other=attempts.filter(x=>x.status==="fulfilled").map(x=>x.value.jobId).find(x=>x!==chosen);
+ await assert.rejects(issueRouterIntent({pool,provider,jobId:other,sessionOwner:owner4Address,deadline,env:{...issuerEnv,ROUTER_TEST_JOB_ID:other},issuer:budgetIssuer}),/Budget revoked/);
+ assert.equal(budgetIssues,1);
+ console.log("PASS standard budget: concurrent reservations, one budget-only settlement, revoked second voucher blocked");
 
 
  }finally{provider.destroy();child.kill();await pool.end();}

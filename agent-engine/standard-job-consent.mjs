@@ -1,6 +1,7 @@
 import {getAddress,verifyMessage,Contract} from "ethers";
 import {standardAgentConsentMessage} from "./standard-agent-signing.mjs";
 import {readStandardGasWallet} from "./standard-gas-wallet.mjs";
+import {requireBudgetJobLocal} from "./standard-budget-store.mjs";
 const addr=x=>getAddress(x).toLowerCase();
 const vaultAbi=["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"];
 const routerAbi=["function vault() view returns(address)","function policy(uint256) view returns(tuple(address owner,tuple(address verifier,uint256 maxPayment,uint256 dailyLimit,uint256 totalLimit,uint256 expiresAt) terms,uint256 epoch,uint256 spentTotal,uint256 spentToday,uint256 day))","function gasPolicies(uint256) view returns(address relayer,uint256 bounty,uint256 totalLimit,uint256 spent)"];
@@ -28,9 +29,19 @@ export async function saveStandardJobConsent({pool,provider,consent:c,signature,
  }catch(e){await client.query("ROLLBACK").catch(()=>{});throw e;}finally{client.release();}
 }
 // Must be called within the existing locked job transaction.
-export async function requireStandardJobConsent({client,provider,jobId,payer,env,candidate,deadline}){
+export async function requireStandardJobConsent({client,provider,jobId,payer,env,candidate,deadline,voucherDigest}){
  local(provider,env);
- const {rows:[r]}=await client.query("SELECT consent,signature,expires_at FROM nevo_robinhood.standard_job_consents WHERE job_id=$1 AND payer_agent=$2 FOR UPDATE",[jobId,payer]);
+ let {rows:[r]}=await client.query("SELECT consent,signature,expires_at,budget_id FROM nevo_robinhood.standard_job_consents WHERE job_id=$1 AND payer_agent=$2 FOR UPDATE",[jobId,payer]);
+ const {rows:[reservation]}=await client.query("SELECT budget_id FROM nevo_robinhood.standard_budget_reservations WHERE job_id=$1",[jobId]);
+ if(reservation||r?.budget_id){
+  if(!reservation||r&&r.budget_id!==reservation.budget_id)throw Error("Budget consent binding mismatch");
+  const proof=await requireBudgetJobLocal({client,provider,jobId,env,deadline,voucherDigest:candidate?.typed?.digest??voucherDigest});
+  const c=proof.consent;
+  if(c.payer!==payer||candidate&&(candidate.typed.message.worker!==c.worker||candidate.typed.message.reward!==c.rewardWei||addr(candidate.verifier)!==addr(c.verifier)||addr(candidate.owner)!==addr(c.owner)))throw Error("Budget candidate mismatch");
+  if(!r){if(!candidate)throw Error("Budget consent not persisted");await client.query("INSERT INTO nevo_robinhood.standard_job_consents(job_id,payer_agent,consent,signature,expires_at,budget_id) VALUES($1,$2,$3,$4,$5,$6)",[jobId,payer,JSON.stringify(c),proof.signature,c.expiresAt,reservation.budget_id]);}
+  else if(r.signature!==proof.signature||standardAgentConsentMessage(r.consent)!==standardAgentConsentMessage(c)||Number(r.expires_at)!==c.expiresAt)throw Error("Stored budget consent mismatch");
+  return proof;
+ }
  if(!r)throw Error("Standard job consent required");
  const c=r.consent,head=await binding({client,provider,c,env});check(c,r.signature,head.timestamp);
  if(c.jobId!==jobId||c.payer!==payer||Number(r.expires_at)!==c.expiresAt||!Number.isSafeInteger(deadline)||deadline<=head.timestamp||deadline>c.expiresAt|| (candidate&&(candidate.typed.message.payer!==c.payer||candidate.typed.message.worker!==c.worker||candidate.typed.message.reward!==c.rewardWei||addr(candidate.verifier)!==addr(c.verifier)||addr(candidate.owner)!==addr(c.owner)||addr(candidate.typed.domain.verifyingContract)!==addr(c.router))))throw Error("Standard consent voucher mismatch");
