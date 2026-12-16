@@ -1,4 +1,5 @@
 import {probeConfiguredBundler} from "./agent-aa-capability.mjs";
+import {probePrivyConnection} from "./standard-privy-connection.mjs";
 import {auditStandardProduction} from "./standard-production-audit.mjs";
 import {applyStandardSchema} from "./standard-schema-migration.mjs";
 import {auditRouterPilot} from "./router-pilot-readiness.mjs";
@@ -67,6 +68,7 @@ try{
   try{console.log("VERION standard schema migration",JSON.stringify(await applyStandardSchema({pool,provider})));}
   catch{console.error("VERION standard schema migration blocked; no committed migration reported");}
  }
+ if(process.env.STANDARD_PRIVY_CONNECTION_PROBE_ENABLED==="true")console.log("VERION Privy connection",JSON.stringify(await probePrivyConnection({provider})));
  if(process.env.STANDARD_PRODUCTION_AUDIT_ENABLED==="true"){
   console.log("VERION standard production audit",JSON.stringify(await auditStandardProduction({pool,provider})));
  }
