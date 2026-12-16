@@ -73,6 +73,26 @@ test("full paused consent challenge, owner signature and durable journal using P
  assert.equal(saved.status,"production_consent_recorded");assert.equal(saved.paymentAuthorized,false);assert.equal(saved.broadcast,false);assert.equal(saved.executionReady,false);
  const {rows:[row]}=await pool.query("SELECT * FROM nevo_robinhood.privy_production_consents WHERE job_id=$1",[jobId]);assert.equal(row.proof_digest,id(draft.message));
  await assert.rejects(prepareLockedPrivyProductionConsent(args),/already recorded/);
+ await pool.query(await readFile(new URL("./privy-execution-journal.sql",import.meta.url),"utf8"));
+ const attemptSql="INSERT INTO nevo_robinhood.privy_execution_attempts(job_id,proof_digest,gas_wallet,nonce,envelope_digest,maximum_fee_wei,prepared_at) VALUES($1,$2,$3,$4,$5,$6,$7)";
+ const attempt=[jobId,row.proof_digest,b.gasWallet,0,id("envelope"),500,1001];
+ await assert.rejects(pool.query(attemptSql,[...attempt.slice(0,5),501,1001]),/consent mismatch/);
+ await assert.rejects(pool.query(attemptSql,[...attempt.slice(0,6),draft.consent.expiresAt]),/consent mismatch/);
+ const attempts=await Promise.allSettled([pool.query(attemptSql,attempt),pool.query(attemptSql,attempt)]);
+ assert.equal(attempts.filter(x=>x.status==="fulfilled").length,1);
+ await assert.rejects(pool.query("UPDATE nevo_robinhood.privy_execution_attempts SET nonce=1 WHERE job_id=$1",[jobId]),/immutable/);
+ await assert.rejects(pool.query("DELETE FROM nevo_robinhood.privy_execution_attempts WHERE job_id=$1",[jobId]),/immutable/);
+ await assert.rejects(pool.query("UPDATE nevo_robinhood.jobs SET status='approved' WHERE id=$1",[jobId]),/immutable/);
+ const txHash=id("synthetic receipt hash");
+ await pool.query("INSERT INTO nevo_robinhood.privy_execution_hashes(job_id,tx_hash) VALUES($1,$2)",[jobId,txHash]);
+ await assert.rejects(pool.query("UPDATE nevo_robinhood.privy_execution_hashes SET tx_hash=$2 WHERE job_id=$1",[jobId,id("replacement")]),/immutable/);
+ const receiptSql="INSERT INTO nevo_robinhood.privy_execution_receipts(job_id,tx_hash,status,block_number,block_hash,actual_fee_wei) VALUES($1,$2,$3,$4,$5,$6)";
+ const receipt=[jobId,txHash,"reverted_receipt_observed",110,id("receipt block"),20];
+ await assert.rejects(pool.query(receiptSql,[...receipt.slice(0,5),501]),/receipt mismatch/);
+ await pool.query(receiptSql,receipt);
+ await assert.rejects(pool.query(receiptSql,receipt));
+ await assert.rejects(pool.query("DELETE FROM nevo_robinhood.privy_execution_receipts WHERE job_id=$1",[jobId]),/immutable/);
+ await assert.rejects(pool.query(attemptSql,[jobId,row.proof_digest,b.gasWallet,1,id("replacement"),500,1002]));
  const {rows:[counts]}=await pool.query("SELECT (SELECT count(*)::int FROM nevo_robinhood.router_intents) AS vouchers,(SELECT count(*)::int FROM nevo_robinhood.confirmed_job_payments) AS payments");assert.deepEqual(counts,{vouchers:0,payments:0});
  }finally{await pool.end();}
 });
