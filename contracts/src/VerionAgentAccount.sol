@@ -59,13 +59,13 @@ contract VerionAgentAccount {
 
     function validateUserOp(VerionPackedUserOperation calldata op,bytes32 userOpHash,uint256 missingAccountFunds) external returns(uint256) {
         require(msg.sender==entryPoint,"entrypoint only");
-        if(op.sender!=address(this)||op.paymasterAndData.length!=0||op.callData.length<4)return 1;
+        if(op.sender!=address(this)||op.paymasterAndData.length!=0||op.initCode.length!=0||op.callData.length<4)return 1;
         bytes4 selector=bytes4(op.callData[:4]);
         uint256 validationData;
         if(selector==this.execute.selector){
             if(!_validSignature(userOpHash,op.signature,owner))return 1;
         }else if(selector==this.executeSession.selector){
-            validationData=_reserveSession(op,userOpHash);
+            validationData=_reserveSession(op,userOpHash,missingAccountFunds);
             if(validationData==1)return 1;
         }else return 1;
         if(missingAccountFunds!=0){
@@ -75,22 +75,28 @@ contract VerionAgentAccount {
         return validationData;
     }
 
-    function _reserveSession(VerionPackedUserOperation calldata op,bytes32 digest) private returns(uint256) {
+    function _reserveSession(VerionPackedUserOperation calldata op,bytes32 digest,uint256 missingAccountFunds) private returns(uint256) {
         Session storage g=session;
-        if(g.key==address(0)||!_validSignature(digest,op.signature,g.key)||op.initCode.length!=0)return 1;
+        if(g.key==address(0)||!_validSignature(digest,op.signature,g.key)||op.callData.length!=420)return 1;
         (uint256 epoch,Voucher memory v,bytes memory proof)=abi.decode(op.callData[4:],(uint256,Voucher,bytes));
-        if(epoch!=g.epoch||v.payer!=g.payer||v.jobId==bytes32(0)||v.evidenceDigest==bytes32(0)||reservedJob[v.jobId]||!allowedRecipient[epoch][v.worker]||proof.length!=65||v.reward==0||v.reward>g.maxReward||v.reward>g.remainingReward||v.deadline==0||v.deadline>g.expiresAt)return 1;
-        uint256 fee=uint128(uint256(op.gasFees));
-        uint256 gasUnits=uint256(uint128(uint256(op.accountGasLimits)>>128))+uint128(uint256(op.accountGasLimits))+op.preVerificationGas;
-        if(fee==0||uint128(uint256(op.gasFees)>>128)>fee||gasUnits==0||gasUnits>g.maxGas/fee)return 1;
-        uint256 cap=gasUnits*fee;
-        if(cap>g.remainingGas)return 1;
+        if(epoch!=g.epoch||v.payer!=g.payer||v.jobId==bytes32(0)||v.evidenceDigest==bytes32(0)||reservedJob[v.jobId]||!allowedRecipient[epoch][v.worker]||proof.length!=65||v.reward==0||v.reward>g.maxReward||v.reward>g.remainingReward||v.deadline==0||v.deadline>=g.expiresAt)return 1;
+        if(keccak256(op.callData)!=keccak256(abi.encodeWithSelector(this.executeSession.selector,epoch,v,proof)))return 1;
+        uint256 cap=_sessionGasCap(op,g.maxGas,g.remainingGas);
+        if(cap==0||missingAccountFunds>cap)return 1;
         // Reserve the entire prefund ceiling during validation. A failed call
         // still consumes gas budget; no optimistic refund or automatic retry.
         g.remainingGas-=cap;g.remainingReward-=v.reward;reservedJob[v.jobId]=true;
         reservation[v.jobId]=keccak256(op.callData);
         emit SessionReserved(v.jobId,v.reward,cap);
         return uint256(v.deadline)<<160;
+    }
+    function _sessionGasCap(VerionPackedUserOperation calldata op,uint256 perJob,uint256 remaining) private pure returns(uint256) {
+        uint256 fee=uint128(uint256(op.gasFees));
+        if(fee==0||uint128(uint256(op.gasFees)>>128)>fee)return 0;
+        uint256 unitsLimit=(perJob<remaining?perJob:remaining)/fee;
+        uint256 baseUnits=uint256(uint128(uint256(op.accountGasLimits)>>128))+uint128(uint256(op.accountGasLimits));
+        if(baseUnits==0||baseUnits>unitsLimit||op.preVerificationGas>unitsLimit-baseUnits)return 0;
+        return (baseUnits+op.preVerificationGas)*fee;
     }
     function executeSession(uint256 epoch,Voucher calldata v,bytes calldata proof) external {
         require(msg.sender==entryPoint,"entrypoint only");

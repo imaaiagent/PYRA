@@ -4,7 +4,7 @@ const session={key,router,routerHash,payer:2n,maxReward:10n,remainingReward:10n,
 const policy={owner,epoch:1n,terms:{expiresAt:200n}},gasPolicy={relayer:ZeroAddress},voucher={payer:"2",epoch:"1",reward:"10",deadline:"199"};
 const base={session,policy,gasPolicy,voucher,router,routerHash,owner,allowed:true,reserved:false,now:100,maximumGasWei:100n};
 test("bounded self funded session accepted",()=>assert.doesNotThrow(()=>check(base)));
-test("expired or already reserved job denied",()=>{assert.throws(()=>check({...base,now:199}));assert.throws(()=>check({...base,reserved:true}));});
+test("expired or already reserved job denied",()=>{assert.throws(()=>check({...base,voucher:{...voucher,deadline:"200"}}));assert.throws(()=>check({...base,now:199}));assert.throws(()=>check({...base,reserved:true}));});
 test("old gas bounty cannot double charge agent",()=>assert.throws(()=>check({...base,gasPolicy:{relayer:key}})));
 test("revoked key and wrong router code denied",()=>{assert.throws(()=>check({...base,session:{...session,key:ZeroAddress}}));assert.throws(()=>check({...base,routerHash:"0x"+"55".repeat(32)}));});
 test("remaining gas and reward budgets enforced",()=>{assert.throws(()=>check({...base,maximumGasWei:101n}));assert.throws(()=>check({...base,session:{...session,remainingReward:9n}}));});
