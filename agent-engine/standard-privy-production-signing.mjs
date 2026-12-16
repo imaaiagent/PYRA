@@ -148,9 +148,9 @@ export async function reviewReservedPrivyMainnetEnvelope({provider,binding,journ
 // Verify a response against the original immutable attempt, not a new
 // price quote. This is offline reconciliation only: a valid signature
 // is NOT permission to submit, and an expired voucher stays unusable.
-export function reviewPinnedPrivySignedEnvelope({binding,journal,reservation,attempt,raw}){
+function reviewPinnedPrivyEnvelope({binding,journal,reservation,attempt,serialized,signed}){
  const c=journal?.consent;
- if(!c||!reservation||!attempt||typeof raw!=="string"||!/^0x02[0-9a-f]+$/.test(raw)||raw.length>4096||
+ if(!c||!reservation||!attempt||typeof serialized!=="string"||!/^0x02[0-9a-f]+$/.test(serialized)||serialized.length>4096||
  journal.job_id!==c.jobId||reservation.job_id!==c.jobId||attempt.job_id!==c.jobId||
  reservation.proof_digest!==journal.proof_digest||attempt.proof_digest!==journal.proof_digest||
  String(journal.payer_agent)!==c.payer||journal.policy_digest!==binding?.policyDigest||journal.wallet_digest!==binding?.walletDigest||
@@ -162,9 +162,10 @@ export function reviewPinnedPrivySignedEnvelope({binding,journal,reservation,att
  Number(reservation.deadline)-Number(reservation.reserved_at)>300)throw deny();
  const proof=verifyPrivyProductionConsent({binding,consent:c,epoch:String(journal.epoch),evidenceDigest:journal.evidence_digest,signature:journal.signature,now:Number(journal.reviewed_at)});
  if(proof.digest!==journal.proof_digest)throw deny();
- const tx=Transaction.from(raw);
- if(!tx.isSigned()||tx.type!==2||tx.chainId!==4663n||tx.serialized!==raw||!tx.hash||tx.value!==0n||
- addr(tx.from)!==addr(c.gasWallet)||addr(attempt.gas_wallet)!==addr(c.gasWallet)||addr(tx.to)!==addr(c.router)||
+ const tx=Transaction.from(serialized);
+ if(tx.isSigned()!==signed||tx.type!==2||tx.chainId!==4663n||
+ (signed?(tx.serialized!==serialized||!tx.hash||addr(tx.from)!==addr(c.gasWallet)):tx.unsignedSerialized!==serialized)||tx.value!==0n||
+ addr(attempt.gas_wallet)!==addr(c.gasWallet)||addr(tx.to)!==addr(c.router)||
  tx.accessList?.length!==0||String(tx.nonce)!==String(attempt.nonce)||tx.unsignedHash!==attempt.envelope_digest||
  tx.gasLimit<=0n||tx.maxFeePerGas<=0n||tx.maxPriorityFeePerGas<0n||tx.maxPriorityFeePerGas>tx.maxFeePerGas||
  String(tx.gasLimit*tx.maxFeePerGas)!==String(attempt.maximum_fee_wei)||tx.gasLimit*tx.maxFeePerGas>BigInt(c.maxGasWei))throw deny();
@@ -173,7 +174,27 @@ export function reviewPinnedPrivySignedEnvelope({binding,journal,reservation,att
  if(String(voucher.deadline)!==String(reservation.deadline)||expected.digest!==reservation.voucher_digest||
  addr(verifyTypedData(expected.domain,expected.types,expected.message,signature))!==addr(c.verifier)||
  tx.data!==abi.encodeFunctionData("settle",[expected.message,signature]))throw deny();
- return {status:"pinned_signature_verified",jobId:c.jobId,proofDigest:proof.digest,voucherDigest:expected.digest,
+ return {tx,proofDigest:proof.digest,voucherDigest:expected.digest};
+}
+export function reviewPinnedPrivySignedEnvelope({binding,journal,reservation,attempt,raw}){
+ const {tx,proofDigest,voucherDigest}=reviewPinnedPrivyEnvelope({binding,journal,reservation,attempt,serialized:raw,signed:true});
+ return {status:"pinned_signature_verified",jobId:journal.job_id,proofDigest,voucherDigest,
  envelopeDigest:tx.unsignedHash,txHash:tx.hash,nonce:tx.nonce,maximumGasWei:String(attempt.maximum_fee_wei),signatureVerified:true,
  paymentAuthorized:false,broadcast:false,executionReady:false,retryAllowed:false,mainnetFeeBoundVerified:false};
+}
+// Prepare only the exact pinned request, never call a signer. The request
+// is internal and must not be logged or served to a browser. Validity here
+// is not live authorization: current policy, chain, deadline and release
+// controls must independently be checked by a future execution worker.
+export function preparePinnedPrivyRequest({binding,journal,reservation,attempt,unsigned,env={}}){
+ if(env.STANDARD_PRIVY_PINNED_REQUEST_REVIEW_ENABLED!=="true"||env.SETTLEMENT_PAUSED!=="true"||
+ env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||env.STANDARD_PRIVY_RESERVATION_PROOF_DIGEST!==journal?.proof_digest||
+ env.STANDARD_PRIVY_TEST_JOB_ID!==journal?.job_id||env.STANDARD_PRIVY_TEST_AGENT_ID!==String(journal?.payer_agent)||
+ binding?.provider!=="privy"||binding.state!=="identity_reviewed"||binding.walletId!==env.STANDARD_PRIVY_TEST_WALLET_ID||
+ binding.appId!==env.STANDARD_PRIVY_APP_ID||binding.policyId!==env.STANDARD_PRIVY_TEST_POLICY_ID||
+ ["PAYMENT_EXECUTION_ENABLED","SETTLEMENT_EXECUTION_ENABLED","STANDARD_AGENT_EXECUTION_ENABLED","ROUTER_RUNTIME_ENABLED","ROUTER_BROADCAST_PILOT_ENABLED","ROUTER_ISSUER_WORKER_ENABLED","ROUTER_RELAYER_WORKER_ENABLED","STANDARD_PRIVY_AUTH_TRANSPORT_ENABLED","STANDARD_PRIVY_SIGN_ONLY_PILOT_ENABLED","NATIVE_SETTLEMENT_EXECUTION_ENABLED","NATIVE_AUTONOMOUS_EXECUTION_ENABLED","ROBINHOOD_SETTLEMENT_RELEASE","LOCAL_SETTLEMENT_PILOT_ENABLED","SETTLEMENT_AUTO_APPROVAL_ENABLED","STANDARD_KMS_SIGNING_PILOT_ENABLED","STANDARD_PRIVY_ENFORCEMENT_PROBE_ENABLED"].some(k=>env[k]==="true"))throw deny();
+ const {tx,proofDigest,voucherDigest}=reviewPinnedPrivyEnvelope({binding,journal,reservation,attempt,serialized:unsigned,signed:false});
+ return {status:"pinned_request_prepared",walletId:binding.walletId,proofDigest,voucherDigest,envelopeDigest:tx.unsignedHash,
+ body:{method:"eth_signTransaction",params:{transaction:{type:2,chain_id:4663,to:tx.to,data:tx.data,value:toQuantity(tx.value),nonce:toQuantity(tx.nonce),gas_limit:toQuantity(tx.gasLimit),max_fee_per_gas:toQuantity(tx.maxFeePerGas),max_priority_fee_per_gas:toQuantity(tx.maxPriorityFeePerGas)}}},
+ paymentAuthorized:false,broadcast:false,executionReady:false,mainnetFeeBoundVerified:false,retryAllowed:false};
 }
