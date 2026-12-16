@@ -1,3 +1,4 @@
+import {runCoordinatedPrivyPilot,reviewPrivyPilotBudget} from "./standard-privy-coordinated-pilot.mjs";
 import {inspectPrivyWorkerConfig} from "./standard-privy-worker-config-audit.mjs";
 import {executePrivyPaymentOnce,livePrivyPaymentGate} from "./standard-privy-payment-execution.mjs";
 import {reconcilePrivyAccounting} from "./standard-privy-accounting.mjs";
@@ -129,7 +130,16 @@ try{
  }
  }
  let nextPrivyAccounting=0,lastPrivyAccountingStatus="";
+
+ let nextCoordinatedPrivy=0,lastCoordinatedPrivyStatus="";
+ if(process.env.STANDARD_PRIVY_PILOT_BUDGET_REVIEW_ENABLED==="true")console.log("VERION Privy pilot budget",JSON.stringify(await reviewPrivyPilotBudget({provider})));
  while(!stop){
+ if(process.env.STANDARD_PRIVY_COORDINATED_PILOT_ENABLED==="true"&&Date.now()>=nextCoordinatedPrivy){
+ nextCoordinatedPrivy=Date.now()+5000;
+ const result=await runCoordinatedPrivyPilot({pool,provider:provider,role:"payment"});
+ if(result.status!==lastCoordinatedPrivyStatus){console.log("VERION Privy coordinated pilot",JSON.stringify(result));lastCoordinatedPrivyStatus=result.status;}
+ }
+
  if(process.env.STANDARD_PRIVY_ACCOUNTING_ENABLED==="true"&&Date.now()>=nextPrivyAccounting){
  nextPrivyAccounting=Date.now()+30000;
  try{
