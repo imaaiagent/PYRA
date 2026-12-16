@@ -106,3 +106,33 @@ test("standard schema migration verifies existing real PostgreSQL guards without
  assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_engine.legacy_sentinel WHERE id=7")).rows[0].n,1);
  }finally{await pool.end();}
 });
+
+import {readFile} from "node:fs/promises";
+import {Wallet,keccak256} from "ethers";
+import {standardPrivyExternalId} from "./standard-privy-sign-only.mjs";
+import {standardPrivyReviewMessage,saveStandardPrivyReviewLocal} from "./standard-privy-binding.mjs";
+test("real PostgreSQL Privy review separates provider identity, verifies owner signature and denies legacy voucher",async()=>{
+ const url=process.env.ROBINHOOD_DATABASE_URL,pool=new pg.Pool({connectionString:url,max:2}),owner=Wallet.createRandom(),gas=Wallet.createRandom(),a=n=>"0x"+String(n).repeat(40),code="0x6000",agentId="987654401";
+ try{
+ await initializeRobinhoodSchema(pool,{ROBINHOOD_SCHEMA_APPLY:"true",ROBINHOOD_DATABASE_URL:url});
+ await pool.query(await readFile(new URL("./standard-privy-wallet-reviews.sql",import.meta.url),"utf8"));
+ const binding={chainId:4663,agentId,owner:owner.address,vault:a(2),router:a(3),routerCodeHash:keccak256(code),gasWallet:gas.address,appId:"app-fixture",walletId:"wallet-fixture",policyId:"policy-fixture",policyDigest:"0x"+"ab".repeat(32),expiresAt:200};
+ binding.externalId=standardPrivyExternalId(binding);
+ const env={STANDARD_PRIVY_BINDING_REVIEW_ENABLED:"true",STANDARD_AGENT_LOCAL_TEST:"true",SETTLEMENT_PAUSED:"true",EXTERNAL_AGENT_ACCESS_MODE:"pilot",STANDARD_PRIVY_TEST_AGENT_ID:agentId,STANDARD_PRIVY_APP_ID:binding.appId,STANDARD_PRIVY_TEST_POLICY_ID:binding.policyId,EXTERNAL_AGENT_PILOT_OWNERS:owner.address};
+ const provider={_getConnection:()=>({url:"http://127.0.0.1:18545"}),getNetwork:async()=>({chainId:4663n}),getBlock:async()=>({number:12,hash:"canonical"}),getCode:async x=>x===binding.router?code:"0x"};
+ const args={pool,provider,vault:{getAddress:async()=>binding.vault,agents:async()=>({owner:owner.address,operator:binding.router})},routerContract:{getAddress:async()=>binding.router,vault:async()=>binding.vault},binding,sessionOwner:owner.address,signature:await owner.signMessage(standardPrivyReviewMessage(binding)),env,now:100};
+ await assert.rejects(saveStandardPrivyReviewLocal({...args,env:{...env,STANDARD_AGENT_LOCAL_TEST:"false"}}));
+ await assert.rejects(saveStandardPrivyReviewLocal({...args,signature:await gas.signMessage(standardPrivyReviewMessage(binding))}));
+ assert.deepEqual(await saveStandardPrivyReviewLocal(args),{status:"review_saved_local",agentId,providerVerified:false,paymentAuthorized:false,broadcast:false});
+ await assert.rejects(pool.query("UPDATE nevo_robinhood.standard_privy_wallet_reviews SET policy_id='changed' WHERE agent_id=$1",[agentId]),/immutable/);
+ await assert.rejects(pool.query("DELETE FROM nevo_robinhood.standard_privy_wallet_reviews WHERE agent_id=$1",[agentId]),/immutable/);
+ const ring="projects/verion-test/locations/us-east1/keyRings/gas";
+ await assert.rejects(pool.query("INSERT INTO nevo_robinhood.standard_gas_wallets(agent_id,owner,vault,router,router_code_hash,request_id,key_ring,expires_at,signature) VALUES($1,$2,$3,$4,$5,$6,$7,123,$8)",[agentId,owner.address.toLowerCase(),binding.vault,binding.router,binding.routerCodeHash,"0x"+"55".repeat(32),ring,args.signature.toLowerCase()]),/Privy review conflicts/);
+ const other={...binding,agentId:"987654402"};other.externalId=standardPrivyExternalId(other);
+ await assert.rejects(saveStandardPrivyReviewLocal({...args,binding:other,env:{...env,STANDARD_PRIVY_TEST_AGENT_ID:other.agentId},signature:await owner.signMessage(standardPrivyReviewMessage(other))}));
+ const {rows:[r]}=await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.standard_privy_wallet_reviews WHERE agent_id=$1",[agentId]);assert.equal(r.n,1);
+ const jobId="00000000-0000-4000-8000-000000000401";
+ await pool.query("INSERT INTO nevo_robinhood.jobs(id,payer_agent,worker_agent,reward_wei,task) VALUES($1,$2,1,1000,$3)",[jobId,agentId,JSON.stringify({type:"chain_snapshot"})]);
+ await assert.rejects(pool.query("INSERT INTO nevo_robinhood.router_intents(job_id,payer_agent,worker_agent,reward_wei,owner,router_address,router_code_hash,vault_address,voucher_digest,typed,signature,observed_from_block) VALUES($1,$2,1,1000,$3,$4,$5,$6,$7,'{}',$8,12)",[jobId,agentId,owner.address.toLowerCase(),binding.router,binding.routerCodeHash,binding.vault,"0x"+"66".repeat(32),args.signature.toLowerCase()]),/Privy wallet review is not execution authorization/);
+ }finally{await pool.end();}
+});

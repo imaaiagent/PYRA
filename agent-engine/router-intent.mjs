@@ -28,6 +28,11 @@ async function persistRouterIntent({pool,provider,jobId,sessionOwner,signature,d
   const {rows:[binding]}=await c.query("SELECT state FROM nevo_robinhood.standard_gas_wallets WHERE agent_id=$1 FOR UPDATE",[j.payer_agent]);
   standard=Boolean(binding);
  }
+ const {rows:[privySchema]}=await c.query("SELECT to_regclass('nevo_robinhood.standard_privy_wallet_reviews') IS NOT NULL AS present");
+ if(privySchema?.present===true){
+  const {rows:[privy]}=await c.query("SELECT agent_id FROM nevo_robinhood.standard_privy_wallet_reviews WHERE agent_id=$1 FOR UPDATE",[j.payer_agent]);
+  if(privy)throw Error("Privy wallet review is not execution authorization");
+ }
  if(standard&&(!issuer||env.STANDARD_AGENT_LOCAL_TEST!=="true"))throw Error("Standard wallet requires isolated authorized issuer");
  const {rows:[existing]}=await c.query("SELECT voucher_digest,signature,owner,router_address,router_code_hash,vault_address,typed,status FROM nevo_robinhood.router_intents WHERE job_id=$1",[jobId]);
  if(existing){
