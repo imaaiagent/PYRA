@@ -16,7 +16,7 @@ test(forkMode?"Robinhood mainnet fork: canonical EntryPoint and self-funded sett
  const args=["--host","127.0.0.1","--port","18547","--chain-id","4663","--silent"];
  if(forkMode)args.push("--fork-url",forkUrl,"--fork-block-number","139133011");
  const child=spawn("anvil",args,{stdio:"ignore"});
- const p=new JsonRpcProvider("http://127.0.0.1:18547",4663,{cacheTimeout:-1});
+ const p=new JsonRpcProvider("http://127.0.0.1:18547",4663,{cacheTimeout:-1,batchMaxCount:1});
  try{
   let ready=false;
   for(let i=0;i<(forkMode?120:40);i++){try{await p.send("eth_chainId",[]);ready=true;break;}catch{await new Promise(r=>setTimeout(r,250));}}
@@ -32,9 +32,19 @@ test(forkMode?"Robinhood mainnet fork: canonical EntryPoint and self-funded sett
    ep=new Contract(ENTRYPOINT_V08,epArtifact.abi,deployer);
   }else{ep=await new ContractFactory(epArtifact.abi,epArtifact.bytecode,deployer).deploy();await ep.waitForDeployment();}
   assert.equal((await p.getNetwork()).chainId,4663n);
-  const factory=await new ContractFactory(local.abi,local.bytecode.object,deployer).deploy(await ep.getAddress());await factory.waitForDeployment();
-  const sender=await factory.predict(owner.address,2);
-  await (await factory.createAccount(owner.address,2)).wait();
+  const factory=await new ContractFactory(local.abi,local.bytecode.object,deployer).deploy(await ep.getAddress(),{gasLimit:4000000});
+  const factoryReceipt=await factory.deploymentTransaction().wait();
+  assert.equal(factoryReceipt.status,1);
+  assert.notEqual(await p.getCode(await factory.getAddress(),factoryReceipt.blockNumber),"0x");
+  const sender=await factory.predict(owner.address,2,{blockTag:factoryReceipt.blockNumber});
+  // The fork estimator can fail on freshly created state. Use a bounded local
+  // gas limit and require actual execution and resulting account identity.
+  const creationReceipt=await (await factory.createAccount(owner.address,2,{gasLimit:3000000})).wait();
+  assert.equal(creationReceipt.status,1);
+  assert.notEqual(await p.getCode(sender,creationReceipt.blockNumber),"0x");
+  const createdAccount=new Contract(sender,accountArtifact.abi,p);
+  assert.equal((await createdAccount.owner({blockTag:creationReceipt.blockNumber})).toLowerCase(),owner.address.toLowerCase());
+  assert.equal((await createdAccount.entryPoint({blockTag:creationReceipt.blockNumber})).toLowerCase(),(await ep.getAddress()).toLowerCase());
   await (await deployer.sendTransaction({to:sender,value:parseEther("1")})).wait();
   const account=new (await import("ethers")).Contract(sender,accountArtifact.abi,p);
   const recipient=Wallet.createRandom().address,value=parseEther("0.001");
