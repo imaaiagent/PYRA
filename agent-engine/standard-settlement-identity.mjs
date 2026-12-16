@@ -1,4 +1,5 @@
-import {getAddress,verifyMessage,id} from "ethers";
+import {getAddress,verifyMessage,id,TypedDataEncoder} from "ethers";
+import {routerTypedData} from "./router-settlement.mjs";
 import {standardAgentConsentMessage} from "./standard-agent-signing.mjs";
 import {manualPrivyReviewMessage} from "./standard-privy-manual-review.mjs";
 import {standardPrivyExternalId} from "./standard-privy-sign-only.mjs";
@@ -52,8 +53,11 @@ export async function stagePrivyJobConsentLocal({pool,provider,env={},consent,ep
  // All observations must originate from trusted canonical reads under the
  // settlement lock. Missing/unknown fee bounds remain explicit blockers.
  export function reviewPrivyJobCandidate({binding,consent,epoch,evidenceDigest,signature,candidate,observation}){
+  const proof=verifyPrivyJobConsent({binding,consent,epoch,evidenceDigest,signature,now:observation?.now});
+  return reviewCandidateFacts({binding,consent,epoch,evidenceDigest,candidate,observation,proof});
+ }
+ function reviewCandidateFacts({binding,consent,epoch,evidenceDigest,candidate,observation,proof}){
   const c=consent,o=observation,m=candidate?.typed?.message;
-  const proof=verifyPrivyJobConsent({binding,consent:c,epoch,evidenceDigest,signature,now:o?.now});
   if(!m||candidate.jobId!==c.jobId||candidate.typed.domain.chainId!==4663||
     addr(candidate.typed.domain.verifyingContract)!==addr(c.router)||
     addr(candidate.owner)!==addr(c.owner)||addr(candidate.verifier)!==addr(c.verifier)||
@@ -84,3 +88,34 @@ export async function stagePrivyJobConsentLocal({pool,provider,env={},consent,ep
   return {status:"rehearsal_candidate_reviewed",jobId:c.jobId,proofDigest:proof.digest,block:o.block,blockers,
     paymentAuthorized:false,broadcast:false,executionReady:false,mainnetFeeBoundVerified:false};
  }
+
+// A separate owner message for one production job. Not a release flag,
+// budget approval, signed transaction, or permission to spend other jobs.
+export function privyProductionConsentMessage(args){
+ const lines=privyJobConsentMessage(args).split("\n");
+ lines[0]="VERION Privy production exact-job authorization v1";
+ lines[lines.length-1]="Authorize only this verified job reward and maximum total network fee, subject to current policy and separate execution safeguards. No other jobs, direct transfers, protocol fees or unlimited spending.";
+ return lines.join("\n");
+}
+export function verifyPrivyProductionConsent({binding,consent,epoch,evidenceDigest,signature,now}){
+ const message=privyProductionConsentMessage({binding,consent,epoch,evidenceDigest});
+ if(!Number.isSafeInteger(now)||now<1||consent.expiresAt<=now||consent.expiresAt-now>604800||
+ !/^0x[0-9a-f]{130}$/i.test(signature||"")||addr(verifyMessage(message,signature))!==addr(binding.owner))
+ throw Error("Invalid production exact-job consent");
+ return {digest:id(message),paymentAuthorized:false,broadcast:false};
+}
+// Offline verification only. Independently reconstruct EIP-712 data;
+// rehearsal signatures cannot satisfy this distinct production domain.
+// No database write, voucher, provider signing or broadcast.
+export function reviewPrivyProductionCandidate({binding,consent,epoch,evidenceDigest,signature,candidate,observation}){
+ const proof=verifyPrivyProductionConsent({binding,consent,epoch,evidenceDigest,signature,now:observation?.now});
+ const reviewed=reviewCandidateFacts({binding,consent,epoch,evidenceDigest,candidate,observation,proof});
+ const t=candidate.typed,expected=routerTypedData({routerAddress:consent.router,job:{
+ id:consent.jobId,payer_agent:consent.payer,worker_agent:consent.worker,reward_wei:consent.rewardWei,
+ result_digest:evidenceDigest.slice(2)},epoch,deadline:Number(t.message.deadline)});
+ if(t.digest!==expected.digest||TypedDataEncoder.hash(t.domain,t.types,t.message)!==expected.digest)
+ throw Error("Production voucher domain mismatch");
+ return {...reviewed,status:"production_consent_reviewed",voucherDigest:expected.digest,
+ blockers:[...reviewed.blockers.filter(x=>x!=="production_owner_consent_required"),"locked_production_consent_journal_required","provider_enforcement_required"],
+ paymentAuthorized:false,broadcast:false,executionReady:false};
+}
