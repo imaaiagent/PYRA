@@ -72,14 +72,7 @@ export async function verifySubmittedActivation({provider,plan,step,expectedEpoc
  if(keccak256(await provider.getCode(plan.router,receipt.blockNumber))!==codeHash.toLowerCase())throw Error("Receipt router identity mismatch");
  verifyActivationEvents({receipt,plan,step,expectedEpoch});
  if(plan.mode==="existing_router_renewal"){
-  const head=await provider.getBlock("latest"),at={blockTag:head.number},v=new Contract(plan.vault,VAULT_ABI,provider),r=new Contract(plan.router,routerAbi,provider);
-  const [a,p,g,escrow]=await Promise.all([v.agents(plan.agentId,at),r.policy(plan.agentId,at),r.gasPolicies(plan.agentId,at),r.gasBalances(plan.agentId,at)]);
-  const t=p.terms,amount=parseEther(plan.max);
-  if(addr(a.owner)!==addr(plan.owner)||addr(a.operator)!==addr(plan.router)||a.maxPayment<amount||a.dailyLimit<amount||
-   p.epoch!==BigInt(expectedEpoch)+1n||addr(p.owner)!==addr(plan.owner)||addr(t.verifier)!==addr(plan.verifier)||
-   t.maxPayment!==amount||t.dailyLimit!==parseEther(plan.daily)||t.totalLimit!==parseEther(plan.total)||t.expiresAt!==BigInt(plan.expiresAt)||
-   p.spentTotal!==0n||addr(g.relayer)!==ZeroAddress||g.bounty!==0n||g.totalLimit!==0n||g.spent!==0n||escrow!==BigInt(plan.gasBalanceWei)||
-   !await r.recipientAllowed(plan.agentId,p.epoch,"1",at)||(await provider.getBlock(head.number))?.hash!==head.hash)throw Error("Renewal state differs from review");
+  await verifyRenewalState({provider,plan,expectedEpoch,codeHash});
  }else if(step+1<plan.transactions.length)await checkActivation({provider,plan,codeHash,step:step+1,expectedEpoch});
  else{
   const v=new Contract(plan.vault,VAULT_ABI,provider),agent=await v.agents(plan.agentId);
@@ -97,4 +90,32 @@ export async function sendActivationStep({provider,eth,plan,codeHash,step,expect
  onSubmitted?.(hash);
  await provider.waitForTransaction(hash,12,180000);
  return verifySubmittedActivation({provider,plan,step,expectedEpoch,hash,codeHash});
+}
+
+async function verifyRenewalState({provider,plan,expectedEpoch,codeHash}){
+  const head=await provider.getBlock("latest"),at={blockTag:head.number},v=new Contract(plan.vault,VAULT_ABI,provider),r=new Contract(plan.router,routerAbi,provider);
+  if(!head?.hash||head.timestamp>=plan.expiresAt||keccak256(await provider.getCode(plan.router,head.number))!==codeHash.toLowerCase()||addr(await r.vault(at))!==addr(plan.vault))throw Error("Renewal no longer active or router changed");
+  const [a,p,g,escrow]=await Promise.all([v.agents(plan.agentId,at),r.policy(plan.agentId,at),r.gasPolicies(plan.agentId,at),r.gasBalances(plan.agentId,at)]);
+  const t=p.terms,amount=parseEther(plan.max);
+  if(addr(a.owner)!==addr(plan.owner)||addr(a.operator)!==addr(plan.router)||a.maxPayment<amount||a.dailyLimit<amount||
+   p.epoch!==BigInt(expectedEpoch)+1n||addr(p.owner)!==addr(plan.owner)||addr(t.verifier)!==addr(plan.verifier)||
+   t.maxPayment!==amount||t.dailyLimit!==parseEther(plan.daily)||t.totalLimit!==parseEther(plan.total)||t.expiresAt!==BigInt(plan.expiresAt)||
+   p.spentTotal!==0n||addr(g.relayer)!==ZeroAddress||g.bounty!==0n||g.totalLimit!==0n||g.spent!==0n||escrow!==BigInt(plan.gasBalanceWei)||
+   !await r.recipientAllowed(plan.agentId,p.epoch,"1",at)||(await provider.getBlock(head.number))?.hash!==head.hash)throw Error("Renewal state differs from review");
+}
+// Explicit read-only recovery of an observed router effect, not verification
+// of an intermediary's calldata. Never grants permission to submit another step.
+export function verifyRenewalReceiptEffect({plan,expectedEpoch,hash,actual,receipt}){
+ if(plan.mode!=="existing_router_renewal"||plan.agentId!=="2"||plan.transactions.length!==1||plan.gasPlan||plan.workers.length!==1||plan.workers[0]!=="1"||
+ !actual||receipt?.status!==1||actual.hash!==hash||receipt.hash!==hash||actual.blockHash!==receipt.blockHash||actual.chainId!==4663n||addr(actual.from)!==addr(plan.owner)||actual.value!==0n)throw Error("Renewal receipt identity mismatch");
+ verifyActivationEvents({receipt,plan,step:0,expectedEpoch});
+ return {status:"router_effect_observed",directTransactionMatches:addr(actual.to)===addr(plan.router)&&actual.data===plan.transactions[0].data,paymentAuthorized:false};
+}
+export async function recoverObservedRenewal({provider,plan,expectedEpoch,hash,codeHash}){
+ const receipt=await confirmedActivationReceipt(provider,hash),actual=await provider.getTransaction(hash);
+ const observed=verifyRenewalReceiptEffect({plan,expectedEpoch,hash,actual,receipt});
+ if(keccak256(await provider.getCode(plan.router,receipt.blockNumber))!==codeHash.toLowerCase())throw Error("Receipt router identity mismatch");
+ await verifyRenewalState({provider,plan,expectedEpoch,codeHash});
+ if((await provider.getBlock(receipt.blockNumber))?.hash!==receipt.blockHash)throw Error("Receipt block changed");
+ return observed;
 }
