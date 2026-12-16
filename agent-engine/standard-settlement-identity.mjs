@@ -132,15 +132,27 @@ export function reviewPrivyProductionCandidate({binding,consent,epoch,evidenceDi
 // In particular, no estimated fee is promoted into a guaranteed mainnet bound.
 const previewExecutionFlags=["ROBINHOOD_SETTLEMENT_RELEASE","PAYMENT_EXECUTION_ENABLED","SETTLEMENT_EXECUTION_ENABLED","SETTLEMENT_AUTO_APPROVAL_ENABLED","NATIVE_SETTLEMENT_EXECUTION_ENABLED","NATIVE_AUTONOMOUS_EXECUTION_ENABLED","LOCAL_SETTLEMENT_PILOT_ENABLED","RESEARCH_MANUAL_SETTLEMENT_ENABLED","WALLET_REPORT_MANUAL_SETTLEMENT_ENABLED","ROUTER_RUNTIME_ENABLED","ROUTER_BROADCAST_PILOT_ENABLED","ROUTER_ISSUER_WORKER_ENABLED","ROUTER_RELAYER_WORKER_ENABLED","STANDARD_AGENT_EXECUTION_ENABLED","STANDARD_KMS_SIGNING_PILOT_ENABLED","STANDARD_PRIVY_SIGN_ONLY_PILOT_ENABLED","STANDARD_PRIVY_AUTH_TRANSPORT_ENABLED","STANDARD_PRIVY_ENFORCEMENT_PROBE_ENABLED","STANDARD_GAS_WALLET_PROVISIONING_ENABLED","SIGNER_PROVISIONING_PILOT_ENABLED"];
 export async function reviewLockedPrivyProductionJob(args){return lockedPrivyProductionJob(args,false);}
+// Private startup diagnostic, not a public endpoint or consent challenge.
+// The proposed gas cap is a review input only, never owner authorization.
+export async function preflightPrivyProductionConsent({pool,provider,env=process.env}){
+ const base={paymentAuthorized:false,broadcast:false,executionReady:false,mainnetFeeBoundVerified:false};
+ if(env.STANDARD_PRIVY_CONSENT_PREFLIGHT_ENABLED!=="true"||env.STANDARD_PRIVY_CONSENT_UI_ENABLED==="true"||
+ env.STANDARD_PRIVY_PRODUCTION_CONSENT_PREVIEW_ENABLED==="true"||env.STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ENABLED==="true")return {...base,status:"disabled"};
+ try{
+ const result=await lockedPrivyProductionJob({pool,provider,env:{...env,STANDARD_PRIVY_CONSENT_MAX_GAS_WEI:env.STANDARD_PRIVY_PREFLIGHT_GAS_CAP_WEI},sessionOwner:env.ROUTER_TEST_OWNER,consent:{owner:env.ROUTER_TEST_OWNER,payer:env.STANDARD_PRIVY_TEST_AGENT_ID,jobId:env.STANDARD_PRIVY_TEST_JOB_ID}},false,true,true);
+ return {...base,status:"consent_preflight_passed",jobId:result.consent.jobId,payer:result.consent.payer,worker:result.consent.worker,rewardWei:result.consent.rewardWei,proposedGasCapWei:result.consent.maxGasWei,epoch:result.epoch,legacyEscrowRetainedWei:result.legacyEscrowRetainedWei,blockers:result.blockers};
+ }catch{return {...base,status:"consent_preflight_unavailable"};}
+}
 export async function prepareLockedPrivyProductionConsent({pool,provider,env=process.env,sessionOwner,agentId}){
  return lockedPrivyProductionJob({pool,provider,env,sessionOwner,consent:{owner:sessionOwner,payer:agentId,jobId:env.STANDARD_PRIVY_TEST_JOB_ID}},false,true);
 }
  // The journal records evidence, not permission to issue or sign a voucher.
  // Explicit opt-in and a separately installed schema are required.
  export async function saveLockedPrivyProductionConsent(args){return lockedPrivyProductionJob(args,true);}
- async function lockedPrivyProductionJob({pool,provider,env=process.env,sessionOwner,consent:c,epoch,evidenceDigest,signature,deadline},persist,prepare=false){
- if((persist||prepare)&&(env.STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ENABLED!=="true"||env.STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ACK!=="consent-evidence-only-v1"))throw Error("Production consent journal disabled");
- if(env.STANDARD_PRIVY_PRODUCTION_CONSENT_PREVIEW_ENABLED!=="true"||env.SETTLEMENT_PAUSED!=="true"||
+ async function lockedPrivyProductionJob({pool,provider,env=process.env,sessionOwner,consent:c,epoch,evidenceDigest,signature,deadline},persist,prepare=false,preflight=false){
+ if(preflight&&(persist||!prepare||env.STANDARD_PRIVY_CONSENT_PREFLIGHT_ENABLED!=="true"))throw Error("Invalid preflight");
+ if(!preflight&&(persist||prepare)&&(env.STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ENABLED!=="true"||env.STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ACK!=="consent-evidence-only-v1"))throw Error("Production consent journal disabled");
+ if((!preflight&&env.STANDARD_PRIVY_PRODUCTION_CONSENT_PREVIEW_ENABLED!=="true")||env.SETTLEMENT_PAUSED!=="true"||
  env.STANDARD_AGENT_LOCAL_TEST==="true"||env.EXTERNAL_AGENT_ACCESS_MODE!=="pilot"||
  env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||previewExecutionFlags.some(k=>env[k]==="true")||
  c?.payer!==env.STANDARD_PRIVY_TEST_AGENT_ID||c?.payer!==env.ROUTER_TEST_PAYER_AGENT_ID||
