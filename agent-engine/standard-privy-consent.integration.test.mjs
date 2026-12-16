@@ -215,6 +215,27 @@ test("full paused consent challenge, owner signature and durable journal using P
  assert.equal(quote.proofDigest,generations[1].proof_digest);assert.equal(quote.voucherDigest,newTyped.digest);assert.equal(quote.maximumGasWei,"240");assert.equal(quote.nonce,1);
  for(const field of ["paymentAuthorized","broadcast","executionReady","mainnetFeeBoundVerified","retryAllowed","signatureVerified"])assert.equal(quote[field],false);
  assert.equal(quote.raw,undefined);assert.equal(quote.signature,undefined);
+ // Regression: the chain may advance between observation and quote.
+ // Keep the observed block canonical, use its tag, and reject stale/reorged observations.
+ function advancingFeeProvider({seconds=2,reorg=false}={}){
+ let latestReads=0;
+ const observed={...renewHead},advanced={number:observed.number+2,timestamp:observed.timestamp+seconds,hash:id("advanced fee head")};
+ const tags=[];
+ return {...feeProvider,tags,getBlock:async n=>{
+ if(n==="latest")return ++latestReads>=3?advanced:observed;
+ if(n===observed.number)return reorg&&latestReads>=3?{...observed,hash:id("reorged fee head")}:observed;
+ if(n===advanced.number)return advanced;
+ return feeProvider.getBlock(n);
+ },send:async(method,params)=>{tags.push(params?.[1]);return feeProvider.send(method,params);}};
+ }
+ const advancing=advancingFeeProvider();
+ const movingQuote=await reviewLockedPrivyMainnetEnvelope({...quoteArgs,provider:advancing});
+ assert.equal(movingQuote.envelopeDigest,quote.envelopeDigest);
+ assert.deepEqual(advancing.tags,Array(2).fill("0x"+renewHead.number.toString(16)));
+ await assert.rejects(reviewLockedPrivyMainnetEnvelope({...quoteArgs,provider:advancingFeeProvider({seconds:16})}));
+ await assert.rejects(reviewLockedPrivyMainnetEnvelope({...quoteArgs,provider:advancingFeeProvider({reorg:true})}));
+ console.log("PASS moving-head regression: canonical pinned fee quote, stale and reorged blocks rejected");
+
  await assert.rejects(reviewLockedPrivyMainnetEnvelope({...quoteArgs,verifierSignature:await owner.signTypedData(newTyped.domain,newTyped.types,newTyped.message)}));
  await assert.rejects(reviewLockedPrivyMainnetEnvelope({...quoteArgs,env:{...quoteArgs.env,STANDARD_PRIVY_RESERVATION_PROOF_DIGEST:generations[0].proof_digest}}),/proof unavailable/);
  await assert.rejects(reviewLockedPrivyMainnetEnvelope({...quoteArgs,env:{...quoteArgs.env,STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED:"true"}}),/disabled/);
