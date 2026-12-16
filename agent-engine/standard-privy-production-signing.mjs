@@ -1,4 +1,4 @@
-import {getAddress,Transaction,Interface,verifyTypedData,id} from "ethers";
+import {getAddress,Transaction,Interface,verifyTypedData,id,toQuantity} from "ethers";
 import {ROUTER_ABI} from "./router-settlement.mjs";
 import {reviewPrivyProductionCandidate,verifyPrivyProductionConsent,privyProductionConsentMessage} from "./standard-settlement-identity.mjs";
 import {assessStandardAgentGas} from "./standard-agent-settlement.mjs";
@@ -50,4 +50,20 @@ export function reviewPrivySignedFixture(args,raw){
  if(!parsed.isSigned()||parsed.type!==2||parsed.chainId!==4663n||parsed.unsignedSerialized!==args.unsigned||
  addr(parsed.from)!==addr(args.journal.consent.gasWallet)||parsed.serialized!==raw||!parsed.hash)throw deny();
  return {...reviewed,status:"isolated_signed_fixture_verified",signatureVerified:true};
+}
+
+// Local fixture only. Exercise the provider request/response boundary with an
+// ephemeral signer supplied by tests. No network, runtime credentials or raw
+// signature output. A reviewed production identity is not a live signer.
+export async function rehearsePrivyProductionRequest({signing,fixtureSigner}){
+ if(typeof fixtureSigner?.signTransaction!=="function"||typeof fixtureSigner?.getAddress!=="function"||
+ signing?.env?.STANDARD_PRIVY_REQUEST_FIXTURE_ENABLED!=="true")throw deny();
+ const args=structuredClone(signing);
+ const reviewed=reviewPrivySigningEnvelope(args),tx=Transaction.from(args.unsigned);
+ if(addr(await fixtureSigner.getAddress())!==addr(args.journal.consent.gasWallet))throw deny();
+ const request={method:"eth_signTransaction",params:{transaction:{type:2,chain_id:4663,to:tx.to,data:tx.data,value:toQuantity(tx.value),nonce:toQuantity(tx.nonce),gas_limit:toQuantity(tx.gasLimit),max_fee_per_gas:toQuantity(tx.maxFeePerGas),max_priority_fee_per_gas:toQuantity(tx.maxPriorityFeePerGas)}}};
+ const p=request.params.transaction;
+ const raw=await fixtureSigner.signTransaction({type:p.type,chainId:p.chain_id,to:p.to,data:p.data,value:BigInt(p.value),nonce:Number(BigInt(p.nonce)),gasLimit:BigInt(p.gas_limit),maxFeePerGas:BigInt(p.max_fee_per_gas),maxPriorityFeePerGas:BigInt(p.max_priority_fee_per_gas),accessList:[]});
+ const checked=reviewPrivySignedFixture(args,raw);
+ return {...checked,status:"isolated_privy_request_roundtrip_verified",requestMethod:request.method,maximumGasWei:reviewed.maximumGasWei};
 }
