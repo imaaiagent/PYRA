@@ -285,7 +285,32 @@ test("full paused consent challenge, owner signature and durable journal using P
  await pool.query("INSERT INTO nevo_robinhood.native_job_evidence(job_id,task_type,result_digest,evidence,checked_at) SELECT $1,task_type,result_digest,evidence,checked_at FROM nevo_robinhood.native_job_evidence WHERE job_id=$2",[workerJob,jobId]);
  await pool.query("INSERT INTO nevo_robinhood.open_listings(id,payer_agent,reward_wei,task_type,status,expires_at,matched_job) VALUES($1,$2,1000,'chain_snapshot','matched',now()+interval '1 hour',$3)",[workerListing,agentId,workerJob]);
  await pool.query("INSERT INTO nevo_robinhood.market_bids(listing_id,worker_agent,ask_wei) VALUES($1,$2,1000)",[workerListing,worker]);
- const workerProvider={...feeProvider,getTransactionCount:async()=>3};
+ const workerHead={...renewHead,number:130,baseFeePerGas:1n};
+ let submissions=0,signRequests=0;
+ const workerProvider={...feeProvider,getTransactionCount:async()=>3,
+ getBlock:async n=>n===110?chain.getBlock(110):n===80?snapshot:n===100?head:workerHead,
+ getTransaction:async()=>null,
+ call:async request=>{
+ const parsed=abi.parseTransaction({data:request.data});
+ if(parsed.name==="checkVoucher"){
+ const typed=routerTypedData({routerAddress:b.router,job:{id:workerJob,payer_agent:agentId,worker_agent:worker,reward_wei:"1000",result_digest:digest},epoch:String(epoch),deadline:Number(parsed.args[0].deadline)});
+ return abi.encodeFunctionResult("checkVoucher",[typed.digest]);
+ }
+ return provider.call(request);
+ },
+ send:async(method,params)=>{
+ if(method==="eth_getTransactionByHash"||method==="eth_getTransactionReceipt")return chain.send(method);
+ if(method==="eth_call"&&params[0].to.toLowerCase()===b.router)return abi.encodeFunctionResult("vault",[b.vault]);
+ if(method==="eth_sendRawTransaction"){
+ submissions++;
+ const tx=Transaction.from(params[0]);
+ const {rows:[pin]}=await pool.query("SELECT h.tx_hash,a.envelope_digest FROM nevo_robinhood.privy_execution_hashes h JOIN nevo_robinhood.privy_execution_attempts a USING(job_id) WHERE h.job_id=$1",[workerJob]);
+ assert.equal(pin.tx_hash,tx.hash);assert.equal(pin.envelope_digest,tx.unsignedHash);
+ return tx.hash;
+ }
+ return feeProvider.send(method,params);
+ }};
+
  const draftArgs={...renewArgs,provider:workerProvider,env:{...renewArgs.env,STANDARD_PRIVY_TEST_JOB_ID:workerJob}};
  const draft=await prepareLockedPrivyProductionConsent(draftArgs);
  const proof=await owner.signMessage(draft.message);
@@ -298,9 +323,27 @@ test("full paused consent challenge, owner signature and durable journal using P
  assert.deepEqual(results.map(x=>x.status).sort(),["worker_handoff_blocked","worker_handoff_recorded"]);
  const {rows:[count]}=await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.privy_voucher_handoffs WHERE job_id=$1",[workerJob]);assert.equal(count.n,1);
  const stageEnv={...handoffEnv,STANDARD_PRIVY_TEST_JOB_ID:workerJob,STANDARD_PRIVY_RESERVATION_PROOF_DIGEST:proofDigest,STANDARD_PRIVY_HANDOFF_ROLE:"payment",STANDARD_PRIVY_ATTEMPT_STAGE_ENABLED:"true",STANDARD_PRIVY_ATTEMPT_STAGE_ACK:"journal-only-v1"};
- const stage=await stageFromPrivyHandoff({pool,provider:workerProvider,env:stageEnv,privateKey:priv});
- assert.equal(stage.status,"mainnet_attempt_staged_unsigned");assert.equal(stage.nonce,3);assert.equal(stage.broadcast,false);
- console.log("PASS actual verifier worker: exact approval, durable encrypted handoff, separate payment worker attempt");
+ const runtimeAuth=generateKeyPairSync("ec",{namedCurve:"prime256v1"});
+ const liveEnv={...stageEnv,ROBINHOOD_DATABASE_URL:url,STANDARD_PRIVY_CREDENTIAL_SCOPE:"full_access",STANDARD_PRIVY_LIVE_PAYMENT_WORKER_ENABLED:"true",STANDARD_PRIVY_LIVE_PAYMENT_WORKER_ACK:"exact-job-sign-and-submit-v1",STANDARD_PRIVY_LIVE_BROADCAST_ENABLED:"true",STANDARD_PRIVY_LIVE_FEE_MODEL_ACK:"nitro-total-gas-v1",STANDARD_PRIVY_LIVE_JOB_APPROVAL_PROOF_DIGEST:proofDigest,STANDARD_PRIVY_LIVE_JOB_APPROVAL_ID:workerJob,STANDARD_PRIVY_LIVE_REWARD_WEI:"1000",STANDARD_PRIVY_LIVE_MAX_GAS_WEI:"500",STANDARD_PRIVY_LIVE_REVERT_FEE_ACK:"true",STANDARD_PRIVY_FEE_REFERENCE_TX_HASH:txHash,STANDARD_PRIVY_HANDOFF_PRIVATE_KEY:priv,STANDARD_PRIVY_RUNTIME_APP_SECRET:"mock-runtime-only",STANDARD_PRIVY_RUNTIME_AUTH_KEY:runtimeAuth.privateKey.export({format:"der",type:"pkcs8"}).toString("base64")};
+ const fetchImpl=async(url,opts)=>{
+ signRequests++;
+ assert.equal(url,"https://api.privy.io/v1/wallets/"+b.walletId+"/rpc");
+ assert.equal(opts.method,"POST");assert.ok(opts.headers["privy-authorization-signature"]);assert.ok(opts.headers["privy-idempotency-key"]);
+ const body=JSON.parse(opts.body),p=body.params.transaction;
+ assert.equal(body.method,"eth_signTransaction");
+ const raw=await gasSigner.signTransaction({type:p.type,chainId:p.chain_id,to:p.to,data:p.data,value:BigInt(p.value),nonce:Number(BigInt(p.nonce)),gasLimit:BigInt(p.gas_limit),maxFeePerGas:BigInt(p.max_fee_per_gas),maxPriorityFeePerGas:BigInt(p.max_priority_fee_per_gas),accessList:[]});
+ return {ok:true,text:async()=>JSON.stringify({method:"eth_signTransaction",data:{signed_transaction:raw}})};
+ };
+ const liveArgs={pool,provider:workerProvider,env:liveEnv,fetchImpl};
+ assert.equal((await executePrivyPaymentOnce({...liveArgs,env:{...liveEnv,STANDARD_PRIVY_LIVE_BROADCAST_ENABLED:"false"}})).status,"disabled");
+ assert.equal((await executePrivyPaymentOnce({...liveArgs,env:{...liveEnv,STANDARD_PRIVY_LIVE_JOB_APPROVAL_ID:jobId}})).status,"disabled");
+ const executed=await executePrivyPaymentOnce(liveArgs);
+ assert.equal(executed.status,"payment_submitted",JSON.stringify(executed));
+ assert.equal(executed.broadcast,true);assert.equal(executed.paymentConfirmed,false);assert.equal(executed.raw,undefined);
+ assert.equal(signRequests,1);assert.equal(submissions,1);
+ assert.equal((await executePrivyPaymentOnce(liveArgs)).status,"payment_execution_blocked");
+ assert.equal(signRequests,1);assert.equal(submissions,1);
+ console.log("PASS actual verifier-to-payment worker: exact approval, encrypted handoff, one authenticated mock signature, durable hash before one mock submission");
  }
  renewHead={number:140,timestamp:secondDraft.consent.expiresAt+1,hash:id("post reservation head")};
  await assert.rejects(prepareLockedPrivyProductionConsent(renewArgs),/blocked by reservation/);
@@ -345,3 +388,5 @@ import {reconcilePrivyAccounting} from "./standard-privy-accounting.mjs";
 
 import {generateKeyPairSync} from "node:crypto";
 import {storePrivyHandoff,readPrivyHandoff,stageFromPrivyHandoff,issuePrivyWorkerHandoff} from "./standard-privy-handoff.mjs";
+
+import {executePrivyPaymentOnce} from "./standard-privy-payment-execution.mjs";
