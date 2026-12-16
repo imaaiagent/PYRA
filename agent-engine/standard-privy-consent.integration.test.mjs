@@ -135,7 +135,15 @@ test("full paused consent challenge, owner signature and durable journal using P
  const blocked=await rehearsePrivyAccounting({...accountingArgs,env:{...accountingArgs.env,ROBINHOOD_PRIVY_TEST_DATABASE_URL:"postgresql://verion:fixture@127.0.0.1:5432/production"}});assert.equal(blocked.status,"disabled");
  const wrongPool=await rehearsePrivyAccounting({...accountingArgs,pool:{options:{connectionString:"postgresql://verion:fixture@127.0.0.1:5432/production"},connect:async()=>{throw Error("Unexpected connection");}}});assert.equal(wrongPool.status,"disabled");
  const {rows:[stillPending]}=await pool.query("SELECT status FROM nevo_robinhood.jobs WHERE id=$1",[jobId]);assert.equal(stillPending.status,"pending");
- const accounting=await rehearsePrivyAccounting(accountingArgs);assert.equal(accounting.status,"fixture_accounting_recorded");assert.equal(accounting.jobCompleted,true);assert.equal(accounting.broadcast,false);
+ const productionAccountingArgs={pool,provider:chain,env:{...recoveryEnv,ROBINHOOD_DATABASE_URL:url,STANDARD_PRIVY_ACCOUNTING_ENABLED:"true",STANDARD_PRIVY_ACCOUNTING_ACK:"canonical-receipt-only-v1",STANDARD_PRIVY_RESERVATION_PROOF_DIGEST:row.proof_digest}};
+ const disabledAccounting=await reconcilePrivyAccounting({...productionAccountingArgs,env:{...productionAccountingArgs.env,STANDARD_PRIVY_ACCOUNTING_ACK:""}});assert.equal(disabledAccounting.status,"disabled");
+ const wrongProofAccounting=await reconcilePrivyAccounting({...productionAccountingArgs,env:{...productionAccountingArgs.env,STANDARD_PRIVY_RESERVATION_PROOF_DIGEST:id("wrong proof")}});assert.equal(wrongProofAccounting.status,"accounting_blocked");
+ const wrongDBAccounting=await reconcilePrivyAccounting({...productionAccountingArgs,env:{...productionAccountingArgs.env,ROBINHOOD_DATABASE_URL:"postgresql://invalid@127.0.0.1:5432/production"}});assert.equal(wrongDBAccounting.status,"disabled");
+ const unsafeAccounting=await reconcilePrivyAccounting({...productionAccountingArgs,env:{...productionAccountingArgs.env,PAYMENT_EXECUTION_ENABLED:"true"}});assert.equal(unsafeAccounting.status,"disabled");
+ const accountingResults=await Promise.all([reconcilePrivyAccounting(productionAccountingArgs),reconcilePrivyAccounting(productionAccountingArgs)]);
+ assert.deepEqual(accountingResults.map(r=>r.status).sort(),["accounting_already_recorded","accounting_recorded"]);
+ for(const accounting of accountingResults){assert.equal(accounting.jobCompleted,true);assert.equal(accounting.broadcast,false);assert.equal(accounting.retryAllowed,false);}
+ console.log("PASS production-shaped payment worker accounting: exact proof, canonical receipt, one ledger entry, idempotent concurrent reconciliation");
  const repeat=await rehearsePrivyAccounting(accountingArgs);assert.equal(repeat.status,"fixture_already_recorded");assert.equal(repeat.accountingUpdated,false);
  await assert.rejects(pool.query(receiptSql,receipt));
  await assert.rejects(pool.query("DELETE FROM nevo_robinhood.privy_execution_receipts WHERE job_id=$1",[jobId]),/immutable/);
@@ -289,3 +297,5 @@ import {stageLockedPrivyMainnetAttempt} from "./standard-settlement-identity.mjs
 import {recordPinnedPrivyHash} from "./standard-privy-hash-reconciliation.mjs";
 
 import {runPrivySigningPipelineFixture} from "./standard-privy-signing-pipeline.mjs";
+
+import {reconcilePrivyAccounting} from "./standard-privy-accounting.mjs";
