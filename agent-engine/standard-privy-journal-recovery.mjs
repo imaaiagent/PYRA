@@ -18,7 +18,9 @@ export async function reviewJournaledPrivyReceipt({pool,provider,env=process.env
  await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
  await client.query("SET LOCAL statement_timeout='5000ms'");
  const {rows:[a]}=await client.query("SELECT a.*,h.tx_hash FROM nevo_robinhood.privy_execution_attempts a LEFT JOIN nevo_robinhood.privy_execution_hashes h USING(job_id) WHERE a.job_id=$1",[jobId]);
- if(!a){await client.query("COMMIT");return {...base,status:"no_attempt",jobId};}
+ const {rows:[reservation]}=await client.query("SELECT * FROM nevo_robinhood.privy_voucher_reservations WHERE job_id=$1",[jobId]);
+ if(!a){await client.query("COMMIT");return {...base,status:reservation?"voucher_reserved_unresolved":"no_attempt",jobId};}
+ if(!reservation||reservation.proof_digest!==a.proof_digest||BigInt(a.maximum_fee_wei)>BigInt(reservation.maximum_fee_wei)||Number(a.prepared_at)<Number(reservation.reserved_at)||Number(a.prepared_at)>=Number(reservation.deadline))throw Error("Voucher reservation mismatch");
  const {rows:[journal]}=await client.query("SELECT * FROM nevo_robinhood.privy_production_consents WHERE job_id=$1",[jobId]);
  if(!journal||String(journal.payer_agent)!==env.STANDARD_PRIVY_TEST_AGENT_ID||journal.proof_digest!==a.proof_digest||a.gas_wallet!==addr(journal.consent.gasWallet)||BigInt(a.maximum_fee_wei)>BigInt(journal.consent.maxGasWei))throw Error("Journal mismatch");
  const binding=await readSettlementIdentity({client,agentId:String(journal.payer_agent)});
@@ -33,6 +35,7 @@ export async function reviewJournaledPrivyReceipt({pool,provider,env=process.env
  if(keccak256(unsigned)!==a.envelope_digest||tx.gasLimit*tx.maxFeePerGas!==BigInt(a.maximum_fee_wei))throw Error("Envelope digest mismatch");
  const [voucher,verifierSignature]=abi.decodeFunctionData("settle",tx.data),deadline=Number(voucher.deadline);
  const typed=routerTypedData({routerAddress:journal.consent.router,job:{id:jobId,payer_agent:journal.consent.payer,worker_agent:journal.consent.worker,reward_wei:journal.consent.rewardWei,result_digest:journal.evidence_digest.slice(2)},epoch:String(journal.epoch),deadline});
+ if(typed.digest!==reservation.voucher_digest||deadline!==Number(reservation.deadline))throw Error("Reserved voucher digest mismatch");
  const attempt={jobId,proofDigest:a.proof_digest,preparedAt:Number(a.prepared_at),deadline,voucherDigest:typed.digest,verifierSignature,unsigned,txHash:a.tx_hash};
  return await inspectPrivySettlementReceipt({provider,binding,journal,attempt,env});
  }catch{await client.query("ROLLBACK").catch(()=>{});return {...base,status:"journal_recovery_blocked",jobId};}finally{client.release();}
