@@ -1,7 +1,7 @@
 import {createPublicKey,createPrivateKey,publicEncrypt,privateDecrypt,createHash,constants} from "node:crypto";
-import {verifyTypedData,getAddress} from "ethers";
+import {verifyTypedData,getAddress,Wallet} from "ethers";
 import {routerTypedData} from "./router-settlement.mjs";
-import {verifyPrivyProductionConsent,readSettlementIdentity,stageLockedPrivyMainnetAttempt} from "./standard-settlement-identity.mjs";
+import {verifyPrivyProductionConsent,readSettlementIdentity,stageLockedPrivyMainnetAttempt,reserveLockedPrivyProductionVoucher} from "./standard-settlement-identity.mjs";
 const addr=x=>getAddress(x).toLowerCase();
 const digest=x=>"0x"+createHash("sha256").update(x).digest("hex");
 const deny=()=>Error("Privy encrypted handoff rejected");
@@ -80,4 +80,42 @@ export async function readPrivyHandoff({pool,provider,env={},privateKey}){
 export async function stageFromPrivyHandoff({pool,provider,env={},privateKey}){
  const received=await readPrivyHandoff({pool,provider,env,privateKey});
  return stageLockedPrivyMainnetAttempt({pool,provider,env,sessionOwner:env.ROUTER_TEST_OWNER,agentId:env.STANDARD_PRIVY_TEST_AGENT_ID,verifierSignature:received.verifierSignature});
+}
+
+// Dedicated verifier worker. An owner proof alone does not enable this:
+// require an independently selected exact-job release digest and explicit
+// role-specific opt-in. Reserve durably before producing any signature.
+// A reservation with no handoff is deliberately terminal for automation.
+export async function issuePrivyWorkerHandoff({pool,provider,env=process.env}){
+ if(!gate(env,"verifier")||env.STANDARD_PRIVY_VERIFIER_HANDOFF_WORKER_ENABLED!=="true"||
+ env.STANDARD_PRIVY_VERIFIER_HANDOFF_WORKER_ACK!=="exact-job-verifier-v1"||
+ env.STANDARD_PRIVY_LIVE_JOB_APPROVAL_PROOF_DIGEST!==env.STANDARD_PRIVY_RESERVATION_PROOF_DIGEST||
+ env.STANDARD_PRIVY_RUNTIME_AUTH_KEY||env.STANDARD_PRIVY_RUNTIME_APP_SECRET||env.STANDARD_PRIVY_HANDOFF_PRIVATE_KEY||
+ env.ROUTER_RELAYER_PRIVATE_KEY||env.STANDARD_PRIVY_ACCOUNTING_ENABLED==="true")return {...base,status:"disabled"};
+ try{
+ const key=keyInfo(createPublicKey(env.STANDARD_PRIVY_HANDOFF_PUBLIC_KEY),env.STANDARD_PRIVY_HANDOFF_KEY_DIGEST);
+ const verifier=new Wallet(env.ROUTER_VERIFIER_PRIVATE_KEY);
+ if(addr(verifier.address)!==addr(env.ROUTER_VERIFIER_ADDRESS))throw deny();
+ const {rows:[prior]}=await pool.query("SELECT consent FROM nevo_robinhood.privy_production_consents WHERE job_id=$1 AND proof_digest=$2",[env.STANDARD_PRIVY_TEST_JOB_ID,env.STANDARD_PRIVY_RESERVATION_PROOF_DIGEST]);
+ if(!prior||addr(prior.consent.verifier)!==addr(verifier.address))throw deny();
+ const reserved=await reserveLockedPrivyProductionVoucher({pool,provider,env,sessionOwner:env.ROUTER_TEST_OWNER,agentId:env.STANDARD_PRIVY_TEST_AGENT_ID});
+ if(reserved.status!=="production_voucher_reserved_unsigned")throw deny();
+ const client=await pool.connect();
+ let signature;
+ try{
+ await client.query("BEGIN");
+ await client.query("SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='10s'");
+ await client.query("SELECT pg_advisory_xact_lock(4663,8135)");
+ const {r,j,typed}=await load({c:client,provider,env});
+ const {rows:[existing]}=await client.query("SELECT job_id FROM nevo_robinhood.privy_voucher_handoffs WHERE job_id=$1",[r.job_id]);
+ if(existing||addr(j.consent.verifier)!==addr(verifier.address)||r.voucher_digest!==reserved.voucherDigest)throw deny();
+ signature=await verifier.signTypedData(typed.domain,typed.types,typed.message);
+ verifySignature(j,typed,signature);
+ const encrypted=publicEncrypt(options(key,r,env.STANDARD_PRIVY_HANDOFF_KEY_DIGEST),Buffer.from(signature.slice(2),"hex"));
+ const inserted=await client.query("INSERT INTO nevo_robinhood.privy_voucher_handoffs(job_id,proof_digest,voucher_digest,key_digest,ciphertext) VALUES($1,$2,$3,$4,$5)",[r.job_id,r.proof_digest,r.voucher_digest,env.STANDARD_PRIVY_HANDOFF_KEY_DIGEST,encrypted]);
+ if(inserted.rowCount!==1)throw deny();
+ await client.query("COMMIT");
+ return {...base,status:"worker_handoff_recorded",jobId:r.job_id};
+ }catch{await client.query("ROLLBACK").catch(()=>{});throw deny();}finally{signature=undefined;client.release();}
+ }catch{return {...base,status:"worker_handoff_blocked"};}
 }
