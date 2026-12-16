@@ -21,6 +21,7 @@ export function bindAgentOperation({intent,operation,userOpHash,account,sessionK
 }
 export async function persistAgentOperation({pool,jobId,operation,review}){
  if(!uuid.test(jobId)||typeof review!=="function")throw Error("Exact review required");
+ packSelfFundedOperation(operation);
  const c=await pool.connect();
  try{
   await c.query("BEGIN");
@@ -33,7 +34,7 @@ export async function persistAgentOperation({pool,jobId,operation,review}){
    if(stable(existing.operation)!==stable(operation))throw Error("Existing operation is immutable");
    await c.query("COMMIT");return {status:"reserved",jobId,userOpHash:existing.user_op_hash};
   }
-  const binding=bindAgentOperation({intent,operation,...await review({intent,operation})});
+  const binding=bindAgentOperation({...await review({intent,operation}),intent,operation});
   await c.query("INSERT INTO nevo_robinhood.agent_aa_attempts(job_id,sender,nonce,user_op_hash,operation,maximum_gas_wei) VALUES($1,$2,$3,$4,$5,$6)",[jobId,binding.sender,binding.nonce,binding.userOpHash,JSON.stringify(binding.operation),binding.maximumGasWei]);
   await c.query("COMMIT");return {status:"reserved",jobId,userOpHash:binding.userOpHash};
  }catch(e){await c.query("ROLLBACK").catch(()=>{});throw e;}finally{c.release();}
