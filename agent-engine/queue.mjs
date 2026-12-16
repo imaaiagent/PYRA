@@ -1,3 +1,4 @@
+import {runCoordinatedPrivyPilot,reviewPrivyPilotBudget} from "./standard-privy-coordinated-pilot.mjs";
 import {inspectPrivyWorkerConfig} from "./standard-privy-worker-config-audit.mjs";
 import {issuePrivyWorkerHandoff} from "./standard-privy-handoff.mjs";
 import {auditRouterPilot} from "./router-pilot-readiness.mjs";
@@ -94,7 +95,16 @@ try{
  console.log("VERION Privy verifier handoff",JSON.stringify(result));
  }
  if(process.env.ROUTER_READINESS_AUDIT_ENABLED==="true")await auditRouterPilot({pool,provider:rpc,role:"verifier"});
+
+ let nextCoordinatedPrivy=0,lastCoordinatedPrivyStatus="";
+ 
  while(!stopping){
+ if(process.env.STANDARD_PRIVY_COORDINATED_PILOT_ENABLED==="true"&&Date.now()>=nextCoordinatedPrivy){
+ nextCoordinatedPrivy=Date.now()+5000;
+ const result=await runCoordinatedPrivyPilot({pool,provider:rpc,role:"verifier"});
+ if(result.status!==lastCoordinatedPrivyStatus){console.log("VERION Privy coordinated pilot",JSON.stringify(result));lastCoordinatedPrivyStatus=result.status;}
+ }
+
   if(process.env.ROUTER_RUNTIME_ENABLED==="true"&&Math.floor(Date.now()/15000)!==routerSlot){
    routerSlot=Math.floor(Date.now()/15000);
    try{
