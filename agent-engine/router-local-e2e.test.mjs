@@ -1,3 +1,6 @@
+import {protocolFeeConsentMessage,reviewProtocolFeeEnvelope} from "./protocol-fee-consent.mjs";
+import {inspectProtocolFeeReceipt} from "./protocol-fee-receipt.mjs";
+import {VERION_APPROVED_TREASURY} from "./protocol-fee-quote.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {spawn} from "node:child_process";
@@ -406,6 +409,60 @@ test("real local EVM and PostgreSQL: two agents share a relayer, exact verified 
 
 
 
+
+ // Real local EVM paid-route round trip, using ephemeral keys only.
+ // This exercises consent, exact value, local signing and canonical receipts,
+ // not a live Privy policy, transport, execution journal or accounting release.
+ {
+ const feeOwner=Wallet.createRandom().connect(provider),feeGas=Wallet.createRandom().connect(provider);
+ await mined(alice.sendTransaction({to:feeOwner.address,value:parseEther("1")}));
+ await mined(alice.sendTransaction({to:feeGas.address,value:parseEther("1")}));
+ await mined(vault.connect(feeOwner).register());const payer=String(await vault.count());
+ await mined(vault.connect(feeOwner).deposit(payer,{value:deposit}));
+ const current=(await provider.getBlock("latest")).timestamp;
+ await mined(router.connect(feeOwner).configure(payer,[verifier.address,reward,reward*2n,reward*2n,current+3600],[2]));
+ await mined(vault.connect(feeOwner).setPolicy(payer,routerAddress,reward*2n,reward));
+ const fa=await artifact("VerionProtocolFeeRoute");
+ const route=await new ContractFactory(fa.abi,fa.bytecode.object,alice).deploy(routerAddress,routerCodeHash);await route.waitForDeployment();
+ const routeAddress=await route.getAddress(),routeCodeHash=keccak256(await provider.getCode(routeAddress));
+ const owner=feeOwner.address.toLowerCase(),gasWallet=feeGas.address.toLowerCase(),jobId=randomUUID(),epoch=String((await router.policy(payer)).epoch);
+ const result=await executeRegisteredTask(task,provider);await verifyRegisteredTask(task,result,provider);
+ await provider.send("anvil_mine",["0xc"]);
+ const head=await provider.getBlock("latest"),now=head.timestamp,deadline=now+180;
+ const maxGasWei=String(parseEther("0.01")),fee=reward/500n;
+ const binding={provider:"privy",state:"identity_reviewed",agentId:payer,owner,vault:vaultAddress.toLowerCase(),router:routerAddress.toLowerCase(),gasWallet,routerCodeHash,appId:"local-app",walletId:"local-wallet",policyId:"local-fee-policy",policyDigest:id("local-fee-policy"),walletDigest:id("local-fee-wallet"),signerId:"local-runtime",policyOwnerId:"local-admin"};
+ binding.internalReference=standardPrivyExternalId(binding);
+ const consent={chainId:4663,owner,vault:binding.vault,router:binding.router,gasWallet,routerCodeHash,verifier:verifier.address.toLowerCase(),payer,worker:"2",jobId,rewardWei:String(reward),maxGasWei,expiresAt:now+240};
+ const feeTerms={routeAddress,routeCodeHash,treasuryAddress:VERION_APPROVED_TREASURY,feeBps:20,feeWei:String(fee),maxTotalWei:String(reward+BigInt(maxGasWei)+fee)};
+ const env={VERION_PROTOCOL_TREASURY_ADDRESS:VERION_APPROVED_TREASURY,VERION_PROTOCOL_FEE_ROUTE_ADDRESS:routeAddress,VERION_PROTOCOL_FEE_ROUTE_CODE_HASH:routeCodeHash};
+ const job={id:jobId,payer_agent:payer,worker_agent:"2",reward_wei:String(reward),result_digest:result.digest};
+ const evidenceDigest="0x"+result.digest,authorization={binding,consent,epoch,evidenceDigest,feeTerms,env,now};
+ authorization.signature=await feeOwner.signMessage(protocolFeeConsentMessage(authorization));
+ const typed=routerTypedData({routerAddress,job,epoch,deadline}),verifierSignature=await verifier.signTypedData(typed.domain,typed.types,typed.message);
+ const data=route.interface.encodeFunctionData("settleWithFee",[typed.message,verifierSignature]);
+ const gasUnits=await provider.estimateGas({from:feeGas.address,to:routeAddress,data,value:fee});
+ const price=await provider.getFeeData(),nonce=await provider.getTransactionCount(feeGas.address,"latest");
+ const tx={type:2,chainId:4663,to:routeAddress,data,value:fee,nonce,gasLimit:(gasUnits*120n+99n)/100n,maxFeePerGas:price.maxFeePerGas,maxPriorityFeePerGas:price.maxPriorityFeePerGas,accessList:[]};
+ const unsigned=Transaction.from(tx).unsignedSerialized;
+ const observation={canonical:true,evidenceRechecked:true,noConflictingPayments:true,providerSnapshotsMatch:true,legacyGasDisabled:true,recipientAllowed:true,now,chainId:4663,routeCodeHash,routerCodeHash,epoch,gasWalletBalanceWei:String(await provider.getBalance(feeGas.address)),remainingRewardWei:String((await vault.agents(payer)).balance),nonce,pendingNonce:await provider.getTransactionCount(feeGas.address,"pending"),policyExpiresAt:current+3600,owner,gasWallet,vaultOperator:routerAddress,verifier:verifier.address,routeRouter:await route.router(),routeTreasury:await route.TREASURY(),routeFeeBps:Number(await route.FEE_BPS())};
+ const envelope=reviewProtocolFeeEnvelope({authorization,verifierSignature,deadline,unsigned,observation});
+ assert.equal(envelope.status,"fee_envelope_reviewed");assert.equal(envelope.paymentAuthorized,false);
+ // Local mock signer round-trip: no Privy credentials or public RPC.
+ const raw=await feeGas.signTransaction(tx),signed=Transaction.from(raw);
+ assert.equal(signed.unsignedSerialized,unsigned);assert.equal(signed.from,feeGas.address);
+ const treasuryBefore=await provider.getBalance(VERION_APPROVED_TREASURY),workerBefore=(await vault.agents(2)).balance;
+ const submitted=await provider.broadcastTransaction(raw);await submitted.wait();
+ const args={provider,routeAddress,routeCodeHash,routerAddress,routerCodeHash,vaultAddress,verifierAddress:verifier.address,feePayerAddress:feeGas.address,job,epoch,deadline,signature:verifierSignature,txHash:submitted.hash};
+ assert.equal((await inspectProtocolFeeReceipt(args)).status,"receipt_unconfirmed");
+ await provider.send("anvil_mine",["0xc"]);
+ const verified=await inspectProtocolFeeReceipt(args);
+ assert.equal(verified.status,"protocol_fee_receipt_observed");assert.equal(verified.amountWei,String(fee));
+ assert.equal(await provider.getBalance(VERION_APPROVED_TREASURY),treasuryBefore+fee);
+ assert.equal((await vault.agents(2)).balance,workerBefore+reward);assert.equal((await vault.agents(payer)).balance,deposit-reward);
+ await assert.rejects(route.connect(feeGas).settleWithFee.staticCall(typed.message,verifierSignature,{value:fee}));
+ assert.equal(await provider.getBalance(VERION_APPROVED_TREASURY),treasuryBefore+fee);
+ console.log("PASS real local paid route: distinct consent, pinned signed envelope, full reward, exact treasury fee, canonical receipt, no replay");
+ }
  }finally{provider.destroy();child.kill();await pool.end();}
 });
 
