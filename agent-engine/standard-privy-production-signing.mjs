@@ -142,7 +142,7 @@ export async function reviewReservedPrivyMainnetEnvelope({provider,binding,journ
  if(attempt&&(attempt.job_id!==c.jobId||attempt.proof_digest!==journal.proof_digest||addr(attempt.gas_wallet)!==addr(c.gasWallet)||
  String(attempt.nonce)!==String(tx.nonce)||attempt.envelope_digest!==envelopeDigest||String(attempt.maximum_fee_wei)!==maximumGasWei||
  Number(attempt.prepared_at)<Number(reservation.reserved_at)||Number(attempt.prepared_at)>observation.now||Number(attempt.prepared_at)>=Number(reservation.deadline)))throw deny();
- return {status:"mainnet_unsigned_envelope_reviewed",jobId:c.jobId,proofDigest:journal.proof_digest,voucherDigest:t.digest,envelopeDigest,nonce:tx.nonce,maximumGasWei,signatureVerified:false,paymentAuthorized:false,broadcast:false,executionReady:false,mainnetFeeBoundVerified:false};
+ return {status:"mainnet_unsigned_envelope_reviewed",jobId:c.jobId,proofDigest:journal.proof_digest,voucherDigest:t.digest,envelopeDigest,nonce:tx.nonce,maximumGasWei,gasLimit:String(tx.gasLimit),maxFeePerGasWei:String(tx.maxFeePerGas),maxPriorityFeePerGasWei:String(tx.maxPriorityFeePerGas),signatureVerified:false,paymentAuthorized:false,broadcast:false,executionReady:false,mainnetFeeBoundVerified:false};
 }
 
 // Verify a response against the original immutable attempt, not a new
