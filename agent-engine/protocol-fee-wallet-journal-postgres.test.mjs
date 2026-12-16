@@ -10,6 +10,7 @@ import {feeRouteIdentity as d} from "./protocol-fee-release.mjs";
 import {feeWalletReviewMessage,verifyFeeWalletReview} from "./protocol-fee-wallet-binding.mjs";
 import {readJournaledFeeIdentity} from "./protocol-fee-wallet-journal.mjs";
 import {reviewJournaledFeeExecution} from "./protocol-fee-execution-review.mjs";
+import {rehearseFeeSigning} from "./protocol-fee-signing-fixture.mjs";
 const h=n=>"0x"+n.repeat(32);
 test("immutable fee wallet journal persists owner proof, rejects duplicate identities and survives restart",async()=>{
  const url=process.env.ROBINHOOD_DATABASE_URL;assert.ok(url);
@@ -69,6 +70,19 @@ test("immutable fee wallet journal persists owner proof, rejects duplicate ident
  }
  await client.query("INSERT INTO nevo_robinhood.protocol_fee_attempts(job_id,gas_wallet,nonce,envelope_digest,maximum_network_fee_wei,transaction_value_wei,prepared_at) VALUES($1,$2,7,$3,$4,$5,1050)",[jobId,gas.address.toLowerCase(),reviewed.envelopeDigest,reviewed.maximumNetworkFeeWei,binding.feeWei]);
  assert.equal((await reviewJournaledFeeExecution(args)).status,"fee_attempt_already_journaled");
+ const signingArgs={...args,fixtureKey:gas.privateKey,env:{ROBINHOOD_DATABASE_URL:url,VERION_PROTOCOL_FEE_SIGNING_FIXTURE:"isolated-ci-only",SETTLEMENT_PAUSED:"true"}};
+ const signedFixture=await rehearseFeeSigning(signingArgs);
+ assert.equal(signedFixture.status,"isolated_fee_signing_verified");
+ assert.equal(signedFixture.signatureVerified,true);
+ assert.equal(signedFixture.broadcast,false);
+ assert.equal(signedFixture.paymentAuthorized,false);
+ assert.equal(signedFixture.feeWei,binding.feeWei);
+ assert.equal(signedFixture.envelopeDigest,keccak256(unsigned));
+ assert.equal(Object.hasOwn(signedFixture,"raw"),false);
+ await assert.rejects(rehearseFeeSigning({...signingArgs,fixtureKey:legacyGas.privateKey}));
+ await assert.rejects(rehearseFeeSigning({...signingArgs,env:{...signingArgs.env,VERION_PROTOCOL_FEE_BROADCAST_ENABLED:"true"}}));
+ await assert.rejects(rehearseFeeSigning({...signingArgs,unsigned:Transaction.from({...tx,value:tx.value+1n}).unsignedSerialized}));
+ await assert.rejects(rehearseFeeSigning({...signingArgs,env:{...signingArgs.env,ROBINHOOD_DATABASE_URL:"postgresql://localhost/production"}}));
  await assert.rejects(reviewJournaledFeeExecution({...args,unsigned:Transaction.from({...tx,maxFeePerGas:21000000n}).unsignedSerialized}));
  await client.query("COMMIT");
  }catch(e){await client.query("ROLLBACK");throw e;}finally{client.release();}
