@@ -1,3 +1,4 @@
+import {executePrivyPaymentOnce,livePrivyPaymentGate} from "./standard-privy-payment-execution.mjs";
 import {reconcilePrivyAccounting} from "./standard-privy-accounting.mjs";
 import {probeConfiguredBundler} from "./agent-aa-capability.mjs";
 import {probePrivyConnection} from "./standard-privy-connection.mjs";
@@ -113,12 +114,24 @@ try{
  }catch{console.error("Pilot signer configuration or readiness rejected; read-only recovery");}
  }
  console.log(delegated&&operators.size>0?"Pilot settlement execution enabled":native&&operators.size>0?"Native pilot settlement execution enabled":enabled?"Test payment execution enabled":"Read-only payment monitoring");
+ // A one-shot exact-job execution. Restart may inspect the journal but
+ // cannot acquire a second execution attempt or issue a new transaction.
+ let privyAccountingEnv=process.env;
+ if(process.env.STANDARD_PRIVY_LIVE_PAYMENT_WORKER_ENABLED==="true"){
+ const allowed=livePrivyPaymentGate(process.env);
+ const result=await executePrivyPaymentOnce({pool,provider});
+ console.log("VERION Privy payment execution",JSON.stringify(result));
+ if(allowed){
+ const {STANDARD_PRIVY_RUNTIME_AUTH_KEY,STANDARD_PRIVY_RUNTIME_APP_SECRET,STANDARD_PRIVY_HANDOFF_PRIVATE_KEY,...observations}=process.env;
+ privyAccountingEnv={...observations,STANDARD_PRIVY_CREDENTIAL_SCOPE:"read_only",STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED:"false",STANDARD_PRIVY_ATTEMPT_STAGE_ENABLED:"false",STANDARD_PRIVY_HASH_RECONCILIATION_ENABLED:"false"};
+ }
+ }
  let nextPrivyAccounting=0,lastPrivyAccountingStatus="";
  while(!stop){
  if(process.env.STANDARD_PRIVY_ACCOUNTING_ENABLED==="true"&&Date.now()>=nextPrivyAccounting){
  nextPrivyAccounting=Date.now()+30000;
  try{
- const result=await reconcilePrivyAccounting({pool,provider});
+ const result=await reconcilePrivyAccounting({pool,provider,env:privyAccountingEnv});
  if(result.status!==lastPrivyAccountingStatus){console.log("VERION Privy accounting",JSON.stringify(result));lastPrivyAccountingStatus=result.status;}
  }catch{console.warn("VERION Privy accounting unavailable");}
  }
