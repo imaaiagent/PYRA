@@ -1,4 +1,3 @@
-import {readFile} from "node:fs/promises";
 import {recordVerifiedProtocolFee} from "./protocol-fee-ledger.mjs";
 import {protocolReceiptFixture} from "./protocol-fee-receipt-fixture.mjs";
 import {VERION_APPROVED_TREASURY} from "./protocol-fee-quote.mjs";
