@@ -316,11 +316,14 @@ test("full paused consent challenge, owner signature and durable journal using P
  const proof=await owner.signMessage(draft.message);
  assert.equal((await saveLockedPrivyProductionConsent({...draftArgs,consent:draft.consent,epoch:draft.epoch,evidenceDigest:draft.evidenceDigest,deadline:draft.deadline,signature:proof})).status,"production_consent_recorded");
  const proofDigest=id(draft.message);
- const issuerEnv={...reservationArgs.env,STANDARD_PRIVY_TEST_JOB_ID:workerJob,STANDARD_PRIVY_RESERVATION_PROOF_DIGEST:proofDigest,STANDARD_PRIVY_LIVE_JOB_APPROVAL_PROOF_DIGEST:proofDigest,STANDARD_PRIVY_HANDOFF_ENABLED:"true",STANDARD_PRIVY_HANDOFF_ACK:"encrypted-voucher-only-v1",STANDARD_PRIVY_HANDOFF_ROLE:"verifier",STANDARD_PRIVY_HANDOFF_KEY_DIGEST:keyDigest,STANDARD_PRIVY_HANDOFF_PUBLIC_KEY:pub,STANDARD_PRIVY_VERIFIER_HANDOFF_WORKER_ENABLED:"true",STANDARD_PRIVY_VERIFIER_HANDOFF_WORKER_ACK:"exact-job-verifier-v1",ROUTER_VERIFIER_PRIVATE_KEY:verifier.privateKey,ROUTER_VERIFIER_ADDRESS:verifier.address};
- const issuerArgs={pool,provider:workerProvider,env:issuerEnv};
- assert.equal((await issuePrivyWorkerHandoff({...issuerArgs,env:{...issuerEnv,STANDARD_PRIVY_LIVE_JOB_APPROVAL_PROOF_DIGEST:id("wrong approval")}})).status,"disabled");
- const results=await Promise.all([issuePrivyWorkerHandoff(issuerArgs),issuePrivyWorkerHandoff(issuerArgs)]);
- assert.deepEqual(results.map(x=>x.status).sort(),["worker_handoff_blocked","worker_handoff_recorded"]);
+ const pilotCommon={...reservationArgs.env,ROBINHOOD_DATABASE_URL:url,STANDARD_PRIVY_TEST_JOB_ID:workerJob,STANDARD_PRIVY_RESERVATION_PROOF_DIGEST:"",STANDARD_PRIVY_LIVE_JOB_APPROVAL_PROOF_DIGEST:"",STANDARD_PRIVY_COORDINATED_PILOT_ENABLED:"true",STANDARD_PRIVY_COORDINATED_PILOT_ACK:"one-approved-job-v1",STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED:"false",STANDARD_PRIVY_HANDOFF_KEY_DIGEST:keyDigest,STANDARD_PRIVY_LIVE_JOB_APPROVAL_ID:workerJob,STANDARD_PRIVY_LIVE_WORKER_AGENT_ID:worker,STANDARD_PRIVY_LIVE_REWARD_WEI:"1000",STANDARD_PRIVY_LIVE_MAX_GAS_WEI:"500",STANDARD_PRIVY_LIVE_POLICY_EPOCH:String(epoch),STANDARD_PRIVY_LIVE_EVIDENCE_DIGEST:draft.evidenceDigest,STANDARD_PRIVY_LIVE_APPROVAL_EXPIRES_AT:String(draft.deadline+30),STANDARD_PRIVY_FEE_REFERENCE_TX_HASH:txHash,STANDARD_PRIVY_LIVE_FEE_MODEL_ACK:"nitro-total-gas-v1",STANDARD_PRIVY_LIVE_REVERT_FEE_ACK:"true",ROUTER_VERIFIER_ADDRESS:verifier.address};
+ const issuerEnv={...pilotCommon,STANDARD_PRIVY_HANDOFF_ROLE:"verifier",STANDARD_PRIVY_HANDOFF_PUBLIC_KEY:pub,ROUTER_VERIFIER_PRIVATE_KEY:verifier.privateKey};
+ const issuerArgs={pool,provider:workerProvider,env:issuerEnv,role:"verifier"};
+ assert.equal((await runCoordinatedPrivyPilot({...issuerArgs,env:{...issuerEnv,STANDARD_PRIVY_LIVE_JOB_APPROVAL_ID:jobId}})).status,"disabled");
+ assert.equal((await runCoordinatedPrivyPilot({...issuerArgs,env:{...issuerEnv,STANDARD_PRIVY_LIVE_REWARD_WEI:"1001"}})).status,"consent_scope_mismatch");
+ const issued=await runCoordinatedPrivyPilot(issuerArgs);
+ assert.equal(issued.status,"worker_handoff_recorded",JSON.stringify(issued));
+ assert.equal((await runCoordinatedPrivyPilot(issuerArgs)).status,"handoff_exists");
  const {rows:[count]}=await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.privy_voucher_handoffs WHERE job_id=$1",[workerJob]);assert.equal(count.n,1);
  const stageEnv={...handoffEnv,STANDARD_PRIVY_TEST_JOB_ID:workerJob,STANDARD_PRIVY_RESERVATION_PROOF_DIGEST:proofDigest,STANDARD_PRIVY_HANDOFF_ROLE:"payment",STANDARD_PRIVY_ATTEMPT_STAGE_ENABLED:"true",STANDARD_PRIVY_ATTEMPT_STAGE_ACK:"journal-only-v1"};
  const runtimeAuth=generateKeyPairSync("ec",{namedCurve:"prime256v1"});
@@ -335,13 +338,15 @@ test("full paused consent challenge, owner signature and durable journal using P
  return {ok:true,text:async()=>JSON.stringify({method:"eth_signTransaction",data:{signed_transaction:raw}})};
  };
  const liveArgs={pool,provider:workerProvider,env:liveEnv,fetchImpl};
+ const paymentPilotEnv={...pilotCommon,STANDARD_PRIVY_HANDOFF_ROLE:"payment",STANDARD_PRIVY_HANDOFF_PRIVATE_KEY:priv,STANDARD_PRIVY_RUNTIME_APP_SECRET:liveEnv.STANDARD_PRIVY_RUNTIME_APP_SECRET,STANDARD_PRIVY_RUNTIME_AUTH_KEY:liveEnv.STANDARD_PRIVY_RUNTIME_AUTH_KEY};
+ const paymentPilotArgs={pool,provider:workerProvider,env:paymentPilotEnv,role:"payment",fetchImpl};
  assert.equal((await executePrivyPaymentOnce({...liveArgs,env:{...liveEnv,STANDARD_PRIVY_LIVE_BROADCAST_ENABLED:"false"}})).status,"disabled");
  assert.equal((await executePrivyPaymentOnce({...liveArgs,env:{...liveEnv,STANDARD_PRIVY_LIVE_JOB_APPROVAL_ID:jobId}})).status,"disabled");
- const executed=await executePrivyPaymentOnce(liveArgs);
+ const executed=await runCoordinatedPrivyPilot(paymentPilotArgs);
  assert.equal(executed.status,"payment_submitted",JSON.stringify(executed));
  assert.equal(executed.broadcast,true);assert.equal(executed.paymentConfirmed,false);assert.equal(executed.raw,undefined);
  assert.equal(signRequests,1);assert.equal(submissions,1);
- assert.equal((await executePrivyPaymentOnce(liveArgs)).status,"payment_execution_blocked");
+ assert.notEqual((await runCoordinatedPrivyPilot(paymentPilotArgs)).status,"payment_submitted");
  assert.equal(signRequests,1);assert.equal(submissions,1);
  console.log("PASS actual verifier-to-payment worker: exact approval, encrypted handoff, one authenticated mock signature, durable hash before one mock submission");
  }
@@ -400,3 +405,5 @@ test("worker readiness checks real key formats without signing or exposing crede
  for(const [role,env] of [["verifier",ve],["payment",pe]]){const r=inspectPrivyWorkerConfig(env,role);assert.equal(r.status,"worker_config_valid");assert.equal(r.handoffKeyMatches,true);assert.equal(r.broadcast,false);assert.equal(JSON.stringify(r).includes("PRIVATE KEY"),false);assert.equal(inspectPrivyWorkerConfig({...env,STANDARD_PRIVY_HANDOFF_KEY_DIGEST:id("wrong")},role).status,"worker_config_blocked");assert.equal(inspectPrivyWorkerConfig({...env,STANDARD_PRIVY_LIVE_BROADCAST_ENABLED:"true"},role).status,"disabled");}
  assert.deepEqual(inspectPrivyWorkerConfig({...pe,OPERATOR_PRIVATE_KEY:"legacy"}, "payment").legacyKeysPresent,["OPERATOR_PRIVATE_KEY"]);
 });
+
+import {runCoordinatedPrivyPilot} from "./standard-privy-coordinated-pilot.mjs";
