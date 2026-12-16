@@ -19,3 +19,8 @@ export const VERION_PROTOCOL_FEE_BPS=20;
 export function quoteVerionProtocolFee({rewardWei,maxNetworkFeeWei,treasuryAddress,maxTotalWei}){
  return quoteProtocolFee({rewardWei,maxNetworkFeeWei,treasuryAddress,maxTotalWei,feeBps:VERION_PROTOCOL_FEE_BPS});
 }
+
+// Public configuration, not a receipt or a claim of revenue.
+export function protocolFeePolicy(){
+ return {feeBps:VERION_PROTOCOL_FEE_BPS,feePercent:"0.2",basis:"worker_reward",chargedTo:"payer",workerRewardDeduction:false,collectionEnabled:false,treasuryConfigured:false,mode:"quote_only"};
+}
