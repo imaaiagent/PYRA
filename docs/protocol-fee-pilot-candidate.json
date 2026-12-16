@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "jobId": "03cdefa7-c96b-47c7-aa89-5ec5915d4a4a",
+  "payerAgent": "2",
+  "workerAgent": "1",
+  "rewardWei": "10000000000000",
+  "feeBps": 20,
+  "feeWei": "20000000000",
+  "rewardPlusFeeWei": "10020000000000",
+  "chainId": 4663,
+  "routeAddress": "0xdab8ed2a468e6e6317e63151eb5e84c41a6592c6",
+  "routeCodeHash": "0xbf17198278fd2a068ec1edca1d524926bdbb0bf4c915da446995b4f18aba7ae1",
+  "treasury": "0x5eBC4D1fb9dF0018174AcdA8Ce61fB5102227644",
+  "source": "Owner-provided job details screenshot (evidence verified; payment not confirmed).",
+  "evidenceDigest": null,
+  "backendJournalVerified": false,
+  "providerEnforcementVerified": false,
+  "productionActivated": false,
+  "paymentAuthorized": false,
+  "broadcast": false,
+  "blockers": [
+    "Full evidence digest and canonical backend job/attempt verification",
+    "Separate Privy policy/wallet/signer configuration and enforcement",
+    "Trusted production worker integration and full gas quote",
+    "Fresh exact-job owner payment authorization"
+  ]
+}
