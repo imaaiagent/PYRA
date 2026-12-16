@@ -1,7 +1,7 @@
 import test from "node:test";import assert from "node:assert/strict";
 import {Wallet,Transaction,Interface,toBeHex,id} from "ethers";
 import {ROUTER_ABI,routerTypedData} from "./router-settlement.mjs";
-import {standardAgentConsentMessage,standardAgentSigningDigest,assembleStandardAgentSignature} from "./standard-agent-signing.mjs";
+import {standardAgentConsentMessage,standardAgentSigningDigest,assembleStandardAgentSignature,verifyStandardSignedTransaction} from "./standard-agent-signing.mjs";
 const addr=n=>"0x"+String(n).repeat(40),abi=new Interface(ROUTER_ABI);
 function der(sig){const int=v=>{let b=Buffer.from(toBeHex(BigInt(v)).slice(2),"hex");if(b[0]&128)b=Buffer.concat([Buffer.from([0]),b]);return Buffer.concat([Buffer.from([2,b.length]),b]);};const b=Buffer.concat([int(sig.r),int(sig.s)]);return Buffer.concat([Buffer.from([48,b.length]),b]);}
 async function fixture(){
@@ -43,4 +43,16 @@ test("KMS transport disabled by default; scoped mock request verifies response a
  await assert.rejects(requestStandardKmsSignature({...args,signing:{...f.args,unsigned:Transaction.from({...f.tx,value:1n}).unsignedSerialized}}));assert.equal(tokens,0);assert.equal(calls,0);
  const p=await requestStandardKmsSignature(args);assert.equal(p.raw,await f.wallet.signTransaction(f.tx));assert.equal(p.broadcast,false);assert.equal(calls,1);
  let failed=0;await assert.rejects(requestStandardKmsSignature({...args,fetchImpl:async()=>{failed++;throw Error("credential should not leak");}}),{message:"Standard KMS signer unavailable or disabled"});assert.equal(failed,1);
+});
+
+test("provider-neutral sign-only response must preserve every reviewed transaction field and dedicated wallet",async()=>{
+ const f=await fixture(),raw=await f.wallet.signTransaction(f.tx);
+ const checked=verifyStandardSignedTransaction(f.args,raw);
+ assert.equal(checked.raw,raw);assert.equal(checked.hash,Transaction.from(raw).hash);assert.equal(checked.maximumGasWei,500100n);assert.equal(checked.signer,f.wallet.address.toLowerCase());assert.equal(checked.paymentAuthorized,false);assert.equal(checked.broadcast,false);
+ for(const change of [{chainId:1},{to:addr(3)},{value:1n},{nonce:1},{gasLimit:50001n},{maxFeePerGas:11n},{maxPriorityFeePerGas:2n},{data:"0x"},{accessList:[{address:addr(1),storageKeys:[]}]}]){
+  const altered=await f.wallet.signTransaction({...f.tx,...change});assert.throws(()=>verifyStandardSignedTransaction(f.args,altered));
+ }
+ const wrong=await Wallet.createRandom().signTransaction(f.tx);
+ for(const bad of [wrong,f.args.unsigned,"0x",raw+"00",raw.toUpperCase()])assert.throws(()=>verifyStandardSignedTransaction(f.args,bad));
+ for(const change of [{now:1000},{jobReserved:false},{signerBindingVerified:false},{gasWalletBalanceWei:1n},{pendingNonce:1},{additionalFeeUpperBoundWei:undefined}])assert.throws(()=>verifyStandardSignedTransaction({...f.args,observed:{...f.args.observed,...change}},raw));
 });

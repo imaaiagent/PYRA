@@ -51,3 +51,14 @@ export function assembleStandardAgentSignature(args,der){
  }
  throw Error("Signature does not match dedicated gas wallet");
 }
+
+// Provider-neutral validation for a sign-only wallet API returning raw EIP-1559 bytes.
+// The caller must obtain args from trusted locked state. No transport, private
+// key, generic signing endpoint, journal write or broadcasting is introduced.
+export function verifyStandardSignedTransaction(args,raw){
+ const {tx,signer,maximumGasWei}=envelope(args);
+ if(typeof raw!=="string"||!/^0x02[0-9a-f]+$/.test(raw)||raw.length>4096)throw Error("Invalid signed transaction");
+ const parsed=Transaction.from(raw);
+ if(!parsed.isSigned()||parsed.type!==2||parsed.chainId!==4663n||parsed.unsignedSerialized!==tx.unsignedSerialized||parsed.unsignedHash!==tx.unsignedHash||addr(parsed.from)!==signer||parsed.serialized!==raw||!parsed.hash)throw Error("Signed envelope mismatch");
+ return {raw:parsed.serialized,hash:parsed.hash,signer,nonce:parsed.nonce,maximumGasWei,paymentAuthorized:false,broadcast:false};
+}
