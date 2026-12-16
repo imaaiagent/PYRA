@@ -44,7 +44,8 @@ export async function inspectLegacyEscrowWithdrawal(args){
  const transaction={to:addr(router),value:"0x0",data:abi.encodeFunctionData("withdrawGas",[agentId,amount])};
  const [gas,fee]=await Promise.all([provider.estimateGas({...transaction,from:addr(owner)}),provider.getFeeData()]);
  if(typeof gas!=="bigint"||gas<=0n||typeof fee.maxFeePerGas!=="bigint"||fee.maxFeePerGas<=0n)throw Error("Network fee unavailable");
- return {status:"withdrawal_available",agentId,owner:addr(owner),router:addr(router),vault:addr(vault),gasWallet:addr(gasWallet),codeHash,epoch:before.epoch,amountWei:String(amount),estimatedFeeWei:String(gas*fee.maxFeePerGas),transaction,paymentAuthorized:false};
+ const expected=typeof fee.gasPrice==="bigint"&&fee.gasPrice>0n?gas*fee.gasPrice:null,ceiling=gas*fee.maxFeePerGas;
+ return {status:"withdrawal_available",agentId,owner:addr(owner),router:addr(router),vault:addr(vault),gasWallet:addr(gasWallet),codeHash,epoch:before.epoch,amountWei:String(amount),gasEstimate:String(gas),gasPriceWei:expected===null?null:String(fee.gasPrice),suggestedMaxFeePerGasWei:String(fee.maxFeePerGas),estimatedFeeWei:expected===null?null:String(expected),suggestedFeeEnvelopeWei:String(ceiling),economical:expected!==null&&expected<amount&&ceiling<amount,transaction,paymentAuthorized:false};
 }
 export function verifyEscrowWithdrawalEvent({plan,receipt,actual}){
  if(receipt?.status!==1||actual?.chainId!==4663n||addr(actual.from)!==plan.owner||addr(actual.to)!==plan.router||actual.value!==0n||actual.data!==plan.transaction.data||
