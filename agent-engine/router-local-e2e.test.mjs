@@ -337,6 +337,73 @@ test("real local EVM and PostgreSQL: two agents share a relayer, exact verified 
  await assert.rejects(router.connect(gas5).settle.staticCall(pcandidate.typed.message,pv));
  console.log("PASS Privy isolated EVM: owner consent, one attempt, ephemeral signer, real vault reward, retained escrow unchanged, canonical receipt, one ledger entry");
 
+ // Separate exact job on a fresh local policy epoch. Simulate a signer that
+ // creates a valid transaction but loses its response before the hash is saved.
+ // Nothing is broadcast. A restarted worker must not request another signature.
+ {
+ await mined(router.connect(owner5).configure(5,[verifier.address,reward,reward*2n,reward*2n,(await clock())+600],[2]));
+ await mined(vault.connect(owner5).setPolicy(5,routerAddress,reward*3n,reward));
+ const pjob=randomUUID(),plisting=randomUUID(),phead=await provider.getBlock("latest");
+ const presult=await executeRegisteredTask(task,provider),pevidence=await verifyRegisteredTask(task,presult,provider);
+ await pool.query("INSERT INTO nevo_robinhood.jobs(id,payer_agent,worker_agent,reward_wei,task,result,created_at) VALUES($1,5,2,$2,$3,$4,$5)",[pjob,String(reward),task,presult,new Date((phead.timestamp-1)*1000)]);
+ await pool.query("INSERT INTO nevo_robinhood.native_job_evidence(job_id,task_type,result_digest,evidence,checked_at) VALUES($1,'chain_snapshot',$2,$3,$4)",[pjob,presult.digest,pevidence,new Date(presult.result.timestamp*1000)]);
+ await pool.query("INSERT INTO nevo_robinhood.open_listings(id,payer_agent,reward_wei,task_type,status,expires_at,matched_job) VALUES($1,5,$2,'chain_snapshot','matched',now()+interval '1 hour',$3)",[plisting,String(reward),pjob]);
+ await pool.query("INSERT INTO nevo_robinhood.market_bids(listing_id,worker_agent,ask_wei) VALUES($1,2,$2)",[plisting,String(reward)]);
+ await provider.send("anvil_mine",["0xc"]);
+ const pdeadline=(await clock())+180;
+ const pcandidate=await prepareRouterCandidate({pool,provider,routerAddress,vaultAddress,routerCodeHash,jobId:pjob,sessionOwner:b5.owner,deadline:pdeadline});
+ const pbinding=await readSettlementIdentity({client:pool,agentId:"5"});
+ const pc={chainId:4663,owner:b5.owner,vault:b5.vault,router:b5.router,routerCodeHash,gasWallet:b5.gasWallet,verifier:verifier.address,payer:"5",worker:"2",jobId:pjob,rewardWei:String(reward),maxGasWei:String(parseEther("0.005")),expiresAt:pdeadline};
+ const pargs={binding:pbinding,consent:pc,epoch:pcandidate.typed.message.epoch,evidenceDigest:"0x"+presult.digest};
+ const psig=await owner5.signMessage(privyProductionConsentMessage(pargs)),ph=pcandidate.head;
+ const pproof=verifyPrivyProductionConsent({...pargs,signature:psig,now:ph.timestamp});
+ await pool.query("INSERT INTO nevo_robinhood.privy_production_consents(job_id,payer_agent,epoch,evidence_digest,consent,signature,proof_digest,policy_digest,wallet_digest,reviewed_block,reviewed_block_hash,reviewed_at,expires_at) VALUES($1,5,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",[pjob,pargs.epoch,pargs.evidenceDigest,pc,psig,pproof.digest,b5.policyDigest,b5.walletDigest,ph.number,ph.hash,ph.timestamp,pc.expiresAt]);
+ const {rows:[pjournal]}=await pool.query("SELECT * FROM nevo_robinhood.privy_production_consents WHERE job_id=$1",[pjob]);
+ const reserveSql="INSERT INTO nevo_robinhood.privy_voucher_reservations(job_id,proof_digest,voucher_digest,reserved_at,deadline,maximum_fee_wei) VALUES($1,$2,$3,$4,$5,$6)";
+ const reservation=[pjob,pproof.digest,pcandidate.typed.digest,ph.timestamp,pdeadline,pc.maxGasWei];
+ await assert.rejects(pool.query(reserveSql,[...reservation.slice(0,4),pdeadline+1,pc.maxGasWei]),/consent mismatch/);
+ await assert.rejects(pool.query("INSERT INTO nevo_robinhood.privy_execution_attempts(job_id,proof_digest,gas_wallet,nonce,envelope_digest,maximum_fee_wei,prepared_at) VALUES($1,$2,$3,0,$4,1,$5)",[pjob,pproof.digest,b5.gasWallet,id("unreserved envelope"),ph.timestamp]),/pre-voucher reservation required/);
+ const reserved=await Promise.allSettled([pool.query(reserveSql,reservation),pool.query(reserveSql,reservation)]);
+ assert.equal(reserved.filter(x=>x.status==="fulfilled").length,1);
+ await assert.rejects(pool.query("DELETE FROM nevo_robinhood.privy_voucher_reservations WHERE job_id=$1",[pjob]),/immutable/);
+ await assert.rejects(pool.query("UPDATE nevo_robinhood.jobs SET reward_wei=reward_wei+1 WHERE id=$1",[pjob]),/immutable/);
+ const pv=await verifier.signTypedData(pcandidate.typed.domain,pcandidate.typed.types,pcandidate.typed.message);
+ assert.equal((await checkSignedRouterCandidate({provider,candidate:pcandidate,signature:pv})).status,"router_simulation_passed");
+ const ppolicy=await router.policy(5,{blockTag:ph.number}),pagent=await vault.agents(5,{blockTag:ph.number}),pgas=await router.gasPolicies(5,{blockTag:ph.number});
+ assert.equal(pgas.relayer,ZeroAddress);assert.equal(pgas.bounty,0n);assert.equal(pgas.totalLimit,0n);assert.equal(pgas.spent,0n);
+ const pdata=router.interface.encodeFunctionData("settle",[pcandidate.typed.message,pv]),pestimate=await provider.estimateGas({from:b5.gasWallet,to:b5.router,data:pdata,value:0n}),pfees=await provider.getFeeData();
+ const pnonce=await provider.getTransactionCount(b5.gasWallet,"latest"),ppending=await provider.getTransactionCount(b5.gasWallet,"pending"),pbalance=await provider.getBalance(b5.gasWallet,ph.number);
+ const ptx={type:2,chainId:4663,to:b5.router,value:0n,nonce:pnonce,gasLimit:(pestimate*120n+99n)/100n,maxFeePerGas:pfees.maxFeePerGas,maxPriorityFeePerGas:pfees.maxPriorityFeePerGas,data:pdata,accessList:[]};
+ const pmaximum=ptx.gasLimit*ptx.maxFeePerGas,punsigned=Transaction.from(ptx).unsignedSerialized;
+ const pobservation={now:ph.timestamp,chainId:4663,block:ph.number,blockHash:ph.hash,canonical:(await provider.getBlock(ph.number)).hash===ph.hash,evidenceRechecked:true,noConflictingPayments:true,providerSnapshotsMatch:true,policyDigest:b5.policyDigest,walletDigest:b5.walletDigest,routerCodeHash,epoch:pargs.epoch,policyExpiresAt:Number(ppolicy.terms.expiresAt),recipientAllowed:await router.recipientAllowed(5,ppolicy.epoch,2,{blockTag:ph.number}),legacyGasDisabled:true,legacyEscrowRetainedWei:String(await router.gasBalances(5,{blockTag:ph.number})),owner:pagent.owner,vaultOperator:pagent.operator,gasWallet:b5.gasWallet,verifier:ppolicy.terms.verifier,remainingRewardWei:String(reward),gasWalletBalanceWei:String(pbalance),estimatedGasWei:String(pmaximum),isolatedFixture:true,gasWalletCode:await provider.getCode(b5.gasWallet,ph.number),nonce:pnonce,pendingNonce:ppending,journalBlockCanonical:true,journalBlockHash:ph.hash};
+ const signing={binding:pbinding,journal:pjournal,candidate:pcandidate,observation:pobservation,unsigned:punsigned,verifierSignature:pv,fee:{model:"isolated_fixture",additionalFeeUpperBoundWei:0n},env:{STANDARD_AGENT_LOCAL_TEST:"true",STANDARD_PRIVY_SIGNING_REHEARSAL_ENABLED:"true",SETTLEMENT_PAUSED:"true"}};
+ assert.equal(reviewPrivySigningEnvelope(signing).maximumGasWei,String(pmaximum));
+
+ const fixtureSigner=new Wallet(gas5.privateKey,provider);
+ const signOnce=fixtureSigner.signTransaction.bind(fixtureSigner);
+ let calls=0;
+ fixtureSigner.signTransaction=async request=>{
+ calls++;
+ const raw=await signOnce(request);
+ assert.equal(reviewPrivySignedFixture(signing,raw).signatureVerified,true);
+ throw Error("simulated signer response lost");
+ };
+ const stageArgs={pool,provider,fixtureSigner,signing:{...signing,env:{...signing.env,STANDARD_PRIVY_STAGE_FIXTURE_ENABLED:"true"}}};
+ const beforeNonce=await provider.getTransactionCount(gas5.address,"pending"),beforeReward=(await vault.agents(2)).balance;
+ const failed=await stagePrivySigningFixture(stageArgs);
+ assert.equal(failed.status,"fixture_signature_unresolved");assert.equal(failed.retryAllowed,false);assert.equal(failed.broadcast,false);
+ assert.equal((await stagePrivySigningFixture(stageArgs)).status,"fixture_attempt_exists");assert.equal(calls,1);
+ const recovery={pool,provider,env:{STANDARD_PRIVY_JOURNAL_RECOVERY_ENABLED:"true",STANDARD_PRIVY_RECEIPT_REVIEW_ENABLED:"true",SETTLEMENT_PAUSED:"true",STANDARD_PRIVY_CREDENTIAL_SCOPE:"read_only",STANDARD_PRIVY_TEST_JOB_ID:pjob,STANDARD_PRIVY_TEST_AGENT_ID:"5",ROUTER_TEST_OWNER:b5.owner}};
+ const unresolved=await reviewJournaledPrivyReceipt(recovery);
+ assert.equal(unresolved.status,"hash_unresolved");assert.equal(unresolved.retryAllowed,false);
+ const {rows:[state]}=await pool.query("SELECT (SELECT count(*)::int FROM nevo_robinhood.privy_execution_attempts WHERE job_id=$1) AS attempts,(SELECT count(*)::int FROM nevo_robinhood.privy_execution_hashes WHERE job_id=$1) AS hashes,(SELECT count(*)::int FROM nevo_robinhood.confirmed_job_payments WHERE job_id=$1) AS payments,(SELECT status FROM nevo_robinhood.jobs WHERE id=$1) AS status",[pjob]);
+ assert.deepEqual(state,{attempts:1,hashes:0,payments:0,status:"pending"});
+ assert.equal(await provider.getTransactionCount(gas5.address,"pending"),beforeNonce);
+ assert.equal((await vault.agents(2)).balance,beforeReward);
+ console.log("PASS Privy lost signer response: no retry, no hash, no broadcast, no reward, durable unresolved attempt");
+ }
+
+
 
 
  }finally{provider.destroy();child.kill();await pool.end();}
