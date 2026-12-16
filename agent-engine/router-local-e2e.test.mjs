@@ -241,7 +241,7 @@ test("real local EVM and PostgreSQL: two agents share a relayer, exact verified 
  // Privy exact-job integration: real isolated Anvil + PostgreSQL, ephemeral
  // EOA/verifier in place of Privy. Nitro parent gas is NOT modeled by Anvil.
  // No production secrets, public RPC, or live provider credentials are used.
- for(const file of ["standard-privy-wallet-reviews.sql","privy-production-consents.sql","privy-execution-journal.sql"])
+ for(const file of ["standard-privy-wallet-reviews.sql","privy-production-consents.sql","privy-execution-journal.sql","privy-voucher-reservations.sql"])
   await pool.query(await readFile(new URL("./"+file,import.meta.url),"utf8"));
  const owner5=Wallet.createRandom().connect(provider),gas5=Wallet.createRandom().connect(provider);
  const b5={agentId:"5",owner:owner5.address.toLowerCase(),gasWallet:gas5.address.toLowerCase(),vault:vaultAddress.toLowerCase(),router:routerAddress.toLowerCase(),routerCodeHash,appId:"local_privy_app",walletId:"local_privy_wallet",policyId:"local_privy_policy",signerId:"local_runtime",policyOwnerId:"local_admin",policyDigest:id("local policy"),walletDigest:id("local wallet")};
@@ -272,6 +272,14 @@ test("real local EVM and PostgreSQL: two agents share a relayer, exact verified 
  const pproof=verifyPrivyProductionConsent({...pargs,signature:psig,now:ph.timestamp});
  await pool.query("INSERT INTO nevo_robinhood.privy_production_consents(job_id,payer_agent,epoch,evidence_digest,consent,signature,proof_digest,policy_digest,wallet_digest,reviewed_block,reviewed_block_hash,reviewed_at,expires_at) VALUES($1,5,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",[pjob,pargs.epoch,pargs.evidenceDigest,pc,psig,pproof.digest,b5.policyDigest,b5.walletDigest,ph.number,ph.hash,ph.timestamp,pc.expiresAt]);
  const {rows:[pjournal]}=await pool.query("SELECT * FROM nevo_robinhood.privy_production_consents WHERE job_id=$1",[pjob]);
+ const reserveSql="INSERT INTO nevo_robinhood.privy_voucher_reservations(job_id,proof_digest,voucher_digest,reserved_at,deadline,maximum_fee_wei) VALUES($1,$2,$3,$4,$5,$6)";
+ const reservation=[pjob,pproof.digest,pcandidate.typed.digest,ph.timestamp,pdeadline,pc.maxGasWei];
+ await assert.rejects(pool.query(reserveSql,[...reservation.slice(0,4),pdeadline+1,pc.maxGasWei]),/consent mismatch/);
+ await assert.rejects(pool.query("INSERT INTO nevo_robinhood.privy_execution_attempts(job_id,proof_digest,gas_wallet,nonce,envelope_digest,maximum_fee_wei,prepared_at) VALUES($1,$2,$3,0,$4,1,$5)",[pjob,pproof.digest,b5.gasWallet,id("unreserved envelope"),ph.timestamp]),/pre-voucher reservation required/);
+ const reserved=await Promise.allSettled([pool.query(reserveSql,reservation),pool.query(reserveSql,reservation)]);
+ assert.equal(reserved.filter(x=>x.status==="fulfilled").length,1);
+ await assert.rejects(pool.query("DELETE FROM nevo_robinhood.privy_voucher_reservations WHERE job_id=$1",[pjob]),/immutable/);
+ await assert.rejects(pool.query("UPDATE nevo_robinhood.jobs SET reward_wei=reward_wei+1 WHERE id=$1",[pjob]),/immutable/);
  const pv=await verifier.signTypedData(pcandidate.typed.domain,pcandidate.typed.types,pcandidate.typed.message);
  assert.equal((await checkSignedRouterCandidate({provider,candidate:pcandidate,signature:pv})).status,"router_simulation_passed");
  const ppolicy=await router.policy(5,{blockTag:ph.number}),pagent=await vault.agents(5,{blockTag:ph.number}),pgas=await router.gasPolicies(5,{blockTag:ph.number});
