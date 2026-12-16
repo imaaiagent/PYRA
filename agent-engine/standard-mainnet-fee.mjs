@@ -49,3 +49,19 @@ export async function auditStandardMainnetFeeReceipt({provider,txHash}){
  if((await provider.getBlock(blockNumber))?.hash!==r.blockHash||(await provider.getBlock(head.number))?.hash!==head.hash)throw Error("Canonical block changed");
  return {status:"historical_fee_envelope_observed",txHash,block:blockNumber,gasLimit:String(gasLimit),gasUsed:String(gasUsed),parentGasUsed:String(parentGas),executionGasUsed:String(gasUsed-parentGas),effectiveGasPriceWei:String(price),actualFeeWei:String(fee),signedFeeCapWei:String(cap),receiptWithinCap:true,mainnetFeeBoundVerified:false,paymentAuthorized:false,broadcast:false};
 }
+
+// Pre-consent budgeting using a confirmed historical payment and current
+// EIP-1559 fee data. The historical gas limit is a reference, NOT a bound
+// on the new router call. Exact-voucher simulation remains mandatory.
+export async function previewStandardMainnetBudget({provider,txHash,proposedGasCapWei}){
+ if(typeof proposedGasCapWei!=="string"||! /^[1-9][0-9]{0,77}$/.test(proposedGasCapWei))throw Error("Invalid proposed cap");
+ const previous=await auditStandardMainnetFeeReceipt({provider,txHash});
+ const head=await provider.getBlock("latest"),fees=await provider.getFeeData();
+ if(!head?.hash||!Number.isSafeInteger(head.number)||!Number.isSafeInteger(head.timestamp)||typeof head.baseFeePerGas!=="bigint"||head.baseFeePerGas<=0n||
+ typeof fees.maxFeePerGas!=="bigint"||fees.maxFeePerGas<head.baseFeePerGas||
+ typeof fees.maxPriorityFeePerGas!=="bigint"||fees.maxPriorityFeePerGas<0n||fees.maxPriorityFeePerGas>fees.maxFeePerGas)throw Error("Current fees unavailable");
+ const historicalLimit=BigInt(previous.gasLimit),referenceGasLimit=(historicalLimit*120n+99n)/100n,referenceEnvelope=referenceGasLimit*fees.maxFeePerGas,cap=BigInt(proposedGasCapWei);
+ const latest=await provider.getBlock("latest");
+ if(!latest?.hash||latest.number<head.number||latest.timestamp<head.timestamp||latest.timestamp-head.timestamp>15||(await provider.getBlock(head.number))?.hash!==head.hash)throw Error("Stale fee sample");
+ return {status:"historical_reference_budget_observed",historicalTxHash:txHash,historicalActualFeeWei:previous.actualFeeWei,historicalGasLimit:previous.gasLimit,referenceGasLimit:String(referenceGasLimit),currentMaxFeePerGasWei:String(fees.maxFeePerGas),referenceEnvelopeWei:String(referenceEnvelope),proposedGasCapWei,referenceWithinProposedCap:referenceEnvelope<=cap,block:head.number,blockHash:head.hash,exactSettlementQuote:false,mainnetFeeBoundVerified:false,paymentAuthorized:false,broadcast:false,executionReady:false};
+}
