@@ -4,11 +4,17 @@ const hash=x=>typeof x==="string"&&/^[0-9a-f]{64}$/.test(x);
 // verifies the exact result before either result or evidence is persisted.
 export async function publishNativeResult(client,job,output,provider,verify=verifyRegisteredTask){
  if(!job?.id||!job.task?.type||!hash(output?.digest)||output.paymentAuthorized!==false)throw Error("Invalid native result");
+ // A native snapshot must be produced within the job window. A cached
+ // pre-job block is not payable evidence; leave the job queued for new work.
+ if(job.task.type==="chain_snapshot"&&job.created_at!=null){
+ const created=new Date(job.created_at).getTime(),timestamp=output.result?.timestamp;
+ if(!Number.isFinite(created)||!Number.isSafeInteger(timestamp)||timestamp<Math.ceil(created/1000))throw Error("Snapshot predates job");
+ }
  const evidence=await verify(job.task,output,provider);
  if(evidence?.state!=="evidence_verified"||evidence.taskType!==job.task.type||evidence.resultDigest!==output.digest||evidence.paymentAuthorized!==false)throw Error("Native evidence mismatch");
  const written=await client.query("UPDATE nevo_robinhood.jobs SET result=$1::jsonb WHERE id=$2 AND status='pending' AND result IS NULL",[JSON.stringify(output),job.id]);
  if(written.rowCount!==1)throw Error("Native result claim lost");
- const recorded=await client.query("INSERT INTO nevo_robinhood.native_job_evidence(job_id,task_type,result_digest,evidence) VALUES($1,$2,$3,$4::jsonb)",[job.id,job.task.type,output.digest,JSON.stringify(evidence)]);
+ const recorded=await client.query("INSERT INTO nevo_robinhood.native_job_evidence(job_id,task_type,result_digest,evidence,checked_at) VALUES($1,$2,$3,$4::jsonb,clock_timestamp())",[job.id,job.task.type,output.digest,JSON.stringify(evidence)]);
  if(recorded.rowCount!==1)throw Error("Native evidence write failed");
  return evidence;
 }
