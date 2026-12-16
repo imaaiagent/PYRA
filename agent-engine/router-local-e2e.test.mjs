@@ -291,13 +291,26 @@ test("real local EVM and PostgreSQL: two agents share a relayer, exact verified 
  const pobservation={now:ph.timestamp,chainId:4663,block:ph.number,blockHash:ph.hash,canonical:(await provider.getBlock(ph.number)).hash===ph.hash,evidenceRechecked:true,noConflictingPayments:true,providerSnapshotsMatch:true,policyDigest:b5.policyDigest,walletDigest:b5.walletDigest,routerCodeHash,epoch:pargs.epoch,policyExpiresAt:Number(ppolicy.terms.expiresAt),recipientAllowed:await router.recipientAllowed(5,ppolicy.epoch,2,{blockTag:ph.number}),legacyGasDisabled:true,legacyEscrowRetainedWei:String(await router.gasBalances(5,{blockTag:ph.number})),owner:pagent.owner,vaultOperator:pagent.operator,gasWallet:b5.gasWallet,verifier:ppolicy.terms.verifier,remainingRewardWei:String(reward),gasWalletBalanceWei:String(pbalance),estimatedGasWei:String(pmaximum),isolatedFixture:true,gasWalletCode:await provider.getCode(b5.gasWallet,ph.number),nonce:pnonce,pendingNonce:ppending,journalBlockCanonical:true,journalBlockHash:ph.hash};
  const signing={binding:pbinding,journal:pjournal,candidate:pcandidate,observation:pobservation,unsigned:punsigned,verifierSignature:pv,fee:{model:"isolated_fixture",additionalFeeUpperBoundWei:0n},env:{STANDARD_AGENT_LOCAL_TEST:"true",STANDARD_PRIVY_SIGNING_REHEARSAL_ENABLED:"true",SETTLEMENT_PAUSED:"true"}};
  assert.equal(reviewPrivySigningEnvelope(signing).maximumGasWei,String(pmaximum));
- const pins=[pjob,pproof.digest,b5.gasWallet,pnonce,keccak256(punsigned),String(pmaximum),ph.timestamp];
- await pool.query("INSERT INTO nevo_robinhood.privy_execution_attempts(job_id,proof_digest,gas_wallet,nonce,envelope_digest,maximum_fee_wei,prepared_at) VALUES($1,$2,$3,$4,$5,$6,$7)",pins);
- await assert.rejects(pool.query("INSERT INTO nevo_robinhood.privy_execution_attempts(job_id,proof_digest,gas_wallet,nonce,envelope_digest,maximum_fee_wei,prepared_at) VALUES($1,$2,$3,$4,$5,$6,$7)",pins));
- const praw=await gas5.signTransaction(ptx);
- assert.equal(reviewPrivySignedFixture(signing,praw).signatureVerified,true);
- const phash=Transaction.from(praw).hash;
- await pool.query("INSERT INTO nevo_robinhood.privy_execution_hashes(job_id,tx_hash) VALUES($1,$2)",[pjob,phash]);
+ // Only one stage may invoke the ephemeral signer. Observe the durable
+ // attempt before signing and capture bytes in the test harness only.
+ const fixtureSigner=new Wallet(gas5.privateKey,provider);
+ const signOnce=fixtureSigner.signTransaction.bind(fixtureSigner);
+ let praw,fixtureCalls=0;
+ fixtureSigner.signTransaction=async request=>{
+ fixtureCalls++;
+ const {rows:[pin]}=await pool.query("SELECT envelope_digest FROM nevo_robinhood.privy_execution_attempts WHERE job_id=$1",[pjob]);
+ assert.equal(pin.envelope_digest,keccak256(punsigned));
+ praw=await signOnce(request);return praw;
+ };
+ const stageArgs={pool,provider,fixtureSigner,signing:{...signing,env:{...signing.env,STANDARD_PRIVY_STAGE_FIXTURE_ENABLED:"true"}}};
+ assert.equal((await stagePrivySigningFixture({...stageArgs,signing})).status,"disabled");
+ const stages=await Promise.all([stagePrivySigningFixture(stageArgs),stagePrivySigningFixture(stageArgs)]);
+ assert.deepEqual(stages.map(s=>s.status).sort(),["fixture_attempt_exists","fixture_hash_persisted"]);
+ assert.equal(fixtureCalls,1);
+ const staged=stages.find(s=>s.status==="fixture_hash_persisted"),phash=Transaction.from(praw).hash;
+ assert.equal(staged.txHash,phash);assert.equal(staged.signatureVerified,true);assert.equal(staged.broadcast,false);assert.equal(staged.raw,undefined);
+ const {rows:[pin]}=await pool.query("SELECT tx_hash FROM nevo_robinhood.privy_execution_hashes WHERE job_id=$1",[pjob]);assert.equal(pin.tx_hash,phash);
+ assert.equal((await stagePrivySigningFixture(stageArgs)).status,"fixture_attempt_exists");assert.equal(fixtureCalls,1);
  // Anvil receipt lacks Nitro's gasUsedForL1. Add a LOCAL zero-parent-fee
  // fixture field only; all transaction and event data comes from real Anvil.
  const localReceiptProvider={getNetwork:()=>provider.getNetwork(),getBlock:n=>provider.getBlock(n),getCode:(a,n)=>provider.getCode(a,n),getTransaction:h=>provider.getTransaction(h),getTransactionReceipt:h=>provider.getTransactionReceipt(h),send:async(method,params)=>{const r=await provider.send(method,params);return method==="eth_getTransactionReceipt"&&r?{...r,gasUsedForL1:"0x0"}:r;}};
@@ -334,3 +347,5 @@ import {standardPrivyExternalId} from "./standard-privy-sign-only.mjs";
 import {readSettlementIdentity,privyProductionConsentMessage,verifyPrivyProductionConsent} from "./standard-settlement-identity.mjs";
 import {reviewPrivySigningEnvelope,reviewPrivySignedFixture} from "./standard-privy-production-signing.mjs";
 import {reviewJournaledPrivyReceipt} from "./standard-privy-journal-recovery.mjs";
+
+import {stagePrivySigningFixture} from "./standard-privy-signing-stage-fixture.mjs";
