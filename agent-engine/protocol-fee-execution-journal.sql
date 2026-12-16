@@ -93,10 +93,18 @@ BEGIN
  RETURN NEW;
 END; $guard$;
 CREATE OR REPLACE FUNCTION nevo_robinhood.guard_protocol_fee_job() RETURNS trigger LANGUAGE plpgsql AS $guard$
+DECLARE confirmed boolean:=false;
 BEGIN
- IF EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_reservations WHERE job_id=OLD.id)
- AND (TG_OP='DELETE' OR to_jsonb(NEW) IS DISTINCT FROM to_jsonb(OLD))
- THEN RAISE EXCEPTION 'Fee reserved job immutable pending canonical accounting integration'; END IF;
+ IF EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_reservations WHERE job_id=OLD.id) THEN
+  IF TG_OP='DELETE' THEN RAISE EXCEPTION 'Fee reserved job immutable'; END IF;
+  IF to_jsonb(NEW) IS DISTINCT FROM to_jsonb(OLD) THEN
+   IF OLD.status='pending' AND NEW.status='completed' AND (to_jsonb(NEW)-'status')=(to_jsonb(OLD)-'status')
+    AND to_regclass('nevo_robinhood.protocol_fee_outcomes') IS NOT NULL THEN
+    EXECUTE 'SELECT EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_outcomes WHERE job_id=$1 AND status=''confirmed'')' INTO confirmed USING OLD.id;
+   END IF;
+   IF NOT confirmed THEN RAISE EXCEPTION 'Fee reserved job immutable without canonical accounting receipt'; END IF;
+  END IF;
+ END IF;
  IF TG_OP='DELETE' THEN RETURN OLD; END IF;
  RETURN NEW;
 END; $guard$;
