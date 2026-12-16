@@ -390,3 +390,13 @@ import {generateKeyPairSync} from "node:crypto";
 import {storePrivyHandoff,readPrivyHandoff,stageFromPrivyHandoff,issuePrivyWorkerHandoff} from "./standard-privy-handoff.mjs";
 
 import {executePrivyPaymentOnce} from "./standard-privy-payment-execution.mjs";
+
+import {inspectPrivyWorkerConfig} from "./standard-privy-worker-config-audit.mjs";
+test("worker readiness checks real key formats without signing or exposing credentials",()=>{
+ const k=generateKeyPairSync("rsa",{modulusLength:3072,publicExponent:65537}),auth=generateKeyPairSync("ec",{namedCurve:"prime256v1"}),verifier=Wallet.createRandom();
+ const shared={STANDARD_PRIVY_WORKER_CONFIG_AUDIT_ENABLED:"true",SETTLEMENT_PAUSED:"true",STANDARD_PRIVY_CREDENTIAL_SCOPE:"read_only",STANDARD_PRIVY_HANDOFF_KEY_DIGEST:"0x"+createHash("sha256").update(k.publicKey.export({format:"der",type:"spki"})).digest("hex")};
+ const ve={...shared,STANDARD_PRIVY_HANDOFF_ROLE:"verifier",STANDARD_PRIVY_HANDOFF_PUBLIC_KEY:k.publicKey.export({format:"pem",type:"spki"}),ROUTER_VERIFIER_PRIVATE_KEY:verifier.privateKey,ROUTER_VERIFIER_ADDRESS:verifier.address};
+ const pe={...shared,STANDARD_PRIVY_HANDOFF_ROLE:"payment",STANDARD_PRIVY_HANDOFF_PRIVATE_KEY:k.privateKey.export({format:"pem",type:"pkcs8"}),STANDARD_PRIVY_RUNTIME_AUTH_KEY:auth.privateKey.export({format:"der",type:"pkcs8"}).toString("base64"),STANDARD_PRIVY_RUNTIME_APP_SECRET:"fixture-runtime",STANDARD_PRIVY_READONLY_APP_SECRET:"fixture-readonly"};
+ for(const [role,env] of [["verifier",ve],["payment",pe]]){const r=inspectPrivyWorkerConfig(env,role);assert.equal(r.status,"worker_config_valid");assert.equal(r.handoffKeyMatches,true);assert.equal(r.broadcast,false);assert.equal(JSON.stringify(r).includes("PRIVATE KEY"),false);assert.equal(inspectPrivyWorkerConfig({...env,STANDARD_PRIVY_HANDOFF_KEY_DIGEST:id("wrong")},role).status,"worker_config_blocked");assert.equal(inspectPrivyWorkerConfig({...env,STANDARD_PRIVY_LIVE_BROADCAST_ENABLED:"true"},role).status,"disabled");}
+ assert.deepEqual(inspectPrivyWorkerConfig({...pe,OPERATOR_PRIVATE_KEY:"legacy"}, "payment").legacyKeysPresent,["OPERATOR_PRIVATE_KEY"]);
+});
