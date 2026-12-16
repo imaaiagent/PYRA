@@ -1,6 +1,6 @@
 import {economySummary} from "./economy.mjs";
 import {treasurySummary} from "./treasury.mjs";
-import {quoteProtocolFee,quoteVerionProtocolFee,VERION_PROTOCOL_FEE_BPS} from "./protocol-fee-quote.mjs";
+import {quoteProtocolFee,quoteVerionProtocolFee,VERION_PROTOCOL_FEE_BPS,quoteConfiguredVerionProtocolFee,protocolFeePolicy,VERION_APPROVED_TREASURY} from "./protocol-fee-quote.mjs";
 import test from "node:test";import assert from "node:assert/strict";import {Interface,keccak256} from "ethers";
 import {probeStandardMainnetFee,auditStandardMainnetFeeReceipt,previewStandardMainnetBudget,reviewDynamicGasBudget,selectBudgetedFee} from "./standard-mainnet-fee.mjs";
 const router="0x"+"11".repeat(20),vault="0x"+"22".repeat(20),code="0x6000",view=new Interface(["function vault() view returns(address)"]),node=new Interface(["function gasEstimateComponents(address,bool,bytes) returns(uint64,uint64,uint256,uint256)"]);
@@ -123,4 +123,27 @@ test("economy and treasury expose quote-only 20 bps without inventing revenue",a
  assert.equal(treasury.treasuryBalanceWei,null);
  assert.deepEqual(treasury.recordedRevenue,[]);
  assert.equal(treasury.distributionEnabled,false);
+});
+
+
+test("configured VERION treasury is pinned to the explicitly approved address",()=>{
+ const treasury="0x5eBC4D1fb9dF0018174AcdA8Ce61fB5102227644";
+ const env={VERION_PROTOCOL_TREASURY_ADDRESS:treasury};
+ const args={rewardWei:"10000000000000",maxNetworkFeeWei:"10000000000000",maxTotalWei:"20020000000000"};
+ assert.equal(VERION_APPROVED_TREASURY,treasury);
+ assert.equal(protocolFeePolicy(env).treasuryAddress,treasury);
+ assert.equal(protocolFeePolicy(env).treasuryConfigured,true);
+ assert.equal(protocolFeePolicy(env).collectionEnabled,false);
+ const q=quoteConfiguredVerionProtocolFee({...args,treasuryAddress:router},env);
+ assert.equal(q.treasuryAddress,treasury);
+ assert.equal(q.platformFeeWei,"20000000000");
+ assert.equal(q.rewardWei,args.rewardWei);
+ assert.equal(q.maximumTotalWei,args.maxTotalWei);
+ assert.equal(q.paymentAuthorized,false);
+ assert.equal(q.broadcast,false);
+ for(const bad of [{},{VERION_PROTOCOL_TREASURY_ADDRESS:router},{VERION_PROTOCOL_TREASURY_ADDRESS:"invalid"}]){
+  assert.equal(protocolFeePolicy(bad).treasuryConfigured,false);
+  assert.equal(protocolFeePolicy(bad).treasuryAddress,null);
+  assert.throws(()=>quoteConfiguredVerionProtocolFee(args,bad));
+ }
 });
