@@ -72,3 +72,26 @@ test("Privy sign-only adapter is exact-job scoped and verifies returned transact
  await assert.rejects(requestStandardPrivySignOnly({...args,signOnly:async()=>({method:"eth_sendTransaction",data:{hash:"0x123"}})}));
  await assert.rejects(requestStandardPrivySignOnly({...args,signOnly:async()=>({method:"eth_signTransaction",data:{signed_transaction:await f.wallet.signTransaction({...f.tx,value:1n})}})}));
 });
+
+import {generateKeyPairSync,verify as verifyRequestSignature} from "node:crypto";
+import {requestAuthenticatedPrivySignature} from "./standard-privy-auth-transport.mjs";
+test("authenticated Privy transport signs only exact reviewed request with P256 and verifies response",async()=>{
+ const f=await fixture(),c=f.args.consent,externalId=standardPrivyExternalId({owner:c.owner,vault:c.vault,agentId:c.payer});
+ const binding={provider:"privy",state:"provisioned",chainId:4663,agentId:c.payer,owner:c.owner,vault:c.vault,router:c.router,routerCodeHash:c.routerCodeHash,gasWallet:c.gasWallet,externalId,appId:"app-fixture",walletId:"wallet-fixture",policyId:"policy-fixture"};
+ const {privateKey,publicKey}=generateKeyPairSync("ec",{namedCurve:"prime256v1"});
+ const env={STANDARD_PRIVY_AUTH_TRANSPORT_ENABLED:"true",STANDARD_PRIVY_SIGN_ONLY_PILOT_ENABLED:"true",STANDARD_PRIVY_CREDENTIAL_SCOPE:"full_access",SETTLEMENT_PAUSED:"true",EXTERNAL_AGENT_ACCESS_MODE:"pilot",STANDARD_PRIVY_TEST_JOB_ID:c.jobId,STANDARD_PRIVY_TEST_AGENT_ID:c.payer,STANDARD_PRIVY_APP_ID:binding.appId,STANDARD_PRIVY_TEST_WALLET_ID:binding.walletId,STANDARD_PRIVY_TEST_POLICY_ID:binding.policyId,EXTERNAL_AGENT_PILOT_OWNERS:c.owner,STANDARD_PRIVY_RUNTIME_APP_SECRET:"fixture-secret",STANDARD_PRIVY_RUNTIME_AUTH_KEY:"wallet-auth:"+privateKey.export({type:"pkcs8",format:"der"}).toString("base64")};
+ let calls=0;
+ const canonical=x=>JSON.stringify(x,(_,v)=>v&&typeof v==="object"&&!Array.isArray(v)?Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+ const args={binding,signing:f.args,env,clock:()=>100000,fetchImpl:async(url,opts)=>{
+ calls++;assert.equal(url,"https://api.privy.io/v1/wallets/wallet-fixture/rpc");assert.equal(opts.method,"POST");assert.equal(opts.redirect,"error");
+ const body=JSON.parse(opts.body),headers=Object.fromEntries(Object.entries(opts.headers).filter(([k])=>["privy-app-id","privy-request-expiry","privy-idempotency-key"].includes(k)));
+ assert.equal(body.method,"eth_signTransaction");assert.equal(headers["privy-request-expiry"],"115000");
+ assert.ok(verifyRequestSignature("sha256",Buffer.from(canonical({version:1,method:"POST",url,body,headers})),publicKey,Buffer.from(opts.headers["privy-authorization-signature"],"base64")));
+ return {ok:true,text:async()=>JSON.stringify({method:"eth_signTransaction",data:{signed_transaction:await f.wallet.signTransaction(f.tx)}})};
+ }};
+ for(const change of [{STANDARD_PRIVY_AUTH_TRANSPORT_ENABLED:"false"},{STANDARD_PRIVY_CREDENTIAL_SCOPE:"read_only"},{STANDARD_PRIVY_RUNTIME_AUTH_KEY:"wrong"},{STANDARD_PRIVY_TEST_WALLET_ID:"wrong"},{STANDARD_PRIVY_TEST_JOB_ID:"wrong"}])await assert.rejects(requestAuthenticatedPrivySignature({...args,env:{...env,...change}}));
+ await assert.rejects(requestAuthenticatedPrivySignature({...args,binding:{...binding,state:"review_saved"}}));
+ assert.equal(calls,0);
+ const r=await requestAuthenticatedPrivySignature(args);assert.equal(r.broadcast,false);assert.equal(r.paymentAuthorized,false);assert.equal(r.raw,await f.wallet.signTransaction(f.tx));assert.equal(calls,1);
+ await assert.rejects(requestAuthenticatedPrivySignature({...args,fetchImpl:async()=>({ok:false,status:403})}),{message:"Privy authenticated sign-only transport unavailable"});
+});
