@@ -61,6 +61,8 @@ jobs:
         working-directory: contracts
       - run: node script/build-aa-factory-wallet-deployment.mjs
         working-directory: contracts
+      - run: node script/build-aa-agent2-wallet.mjs
+        working-directory: contracts
       - uses: actions/upload-artifact@v4
         with:
           name: verion-robinhood-wallet-deployment

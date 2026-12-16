@@ -1,0 +1,42 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VERION | Agent #2 Smart Account</title><style>body{background:#101010;color:#eee;font:16px/1.6 system-ui;max-width:760px;margin:48px auto;padding:0 20px}button,input{font:inherit;padding:10px 14px;border:1px solid #777;border-radius:7px}button{cursor:pointer;background:#eee;color:#111}button:disabled{opacity:.5;cursor:default}input[type=text]{width:95%;background:#181818;color:white}pre{white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid #444;padding:16px}small{color:#aaa}section{margin:24px 0}label{display:block;margin:10px 0}</style></head><body>
+<h1>VERION — Agent #2 Smart Account</h1><p>Experimental pilot. Create only the deterministic account using the deployed factory. No account funding, session configuration, vault changes or job payments. Not independently audited.</p><pre id="details"></pre>
+<section><button id="connect">1. Connect owner wallet</button> <button id="estimate" disabled>2. Estimate creation gas</button><pre id="status">Not connected.</pre></section>
+<section><label><input id="consent" type="checkbox"> I authorize only this account creation and have reviewed the experimental risk and estimated network fee.</label><button id="create" disabled>3. Create Smart Account</button></section>
+<section><label for="hash">Creation transaction hash</label><input type="text" id="hash" placeholder="0x..."><button id="verify">4. Verify mined account</button><pre id="receipt">No receipt verified.</pre></section>
+<script>
+"use strict";
+const c=__CONFIG__,chain="0x1237",$=id=>document.getElementById(id);
+const provider=()=>{if(!window.ethereum)throw Error("MetaMask not detected. Open via localhost.");return window.ethereum;};
+const req=(method,params=[])=>provider().request({method,params});
+const word=x=>x.slice(2).padStart(64,"0"),nword=n=>BigInt(n).toString(16).padStart(64,"0"),hex=n=>"0x"+BigInt(n).toString(16);
+const eth=n=>{const x=BigInt(n),d=10n**18n;return x/d+"."+(x%d).toString().padStart(18,"0").replace(/0+$/,"")+" ETH";};
+let account=null,estimate=null,price=null,busy=false,submitted=false;
+$("details").textContent=JSON.stringify({chainId:4663,agentId:2,owner:c.owner,factory:c.factory,predictedAccount:c.predictedAccount,sourceCommit:c.sourceCommit},null,2);
+function refresh(){$("connect").disabled=busy;$("estimate").disabled=busy||!account||submitted;$("create").disabled=busy||submitted||!account||estimate===null||!$("consent").checked;$("verify").disabled=busy;}
+function invalidate(){estimate=null;price=null;$("consent").checked=false;refresh();}
+function status(s){$("status").textContent=s;}
+async function run(fn){if(busy)return;busy=true;refresh();try{await fn();}catch(e){status((e.message||String(e))+(submitted?"\nCheck wallet activity before trying again.":""));invalidate();}finally{busy=false;refresh();}}
+async function identity(){if(await req("eth_chainId")!==chain)throw Error("Switch to Robinhood Mainnet");const [a]=await req("eth_accounts");if(!a||a.toLowerCase()!==c.owner||account!==c.owner)throw Error("Use the existing Agent #2 owner wallet");}
+const call=(to,data,block="latest")=>req("eth_call",[{to,data},block]);
+function returnedAddress(x){if(!/^0x[0-9a-fA-F]{64}$/.test(x))throw Error("Invalid ABI address response");return "0x"+x.slice(-40).toLowerCase();}
+async function checkExisting(block="latest"){
+ if((await req("eth_getCode",[c.factory,block])).toLowerCase()!==c.factoryRuntime)throw Error("Factory runtime mismatch");
+ const vaultOwner=await call(c.vault,c.selectors["agents(uint256)"]+nword(2),block);
+ if(returnedAddress(vaultOwner.slice(0,66))!==c.owner)throw Error("Vault owner changed");
+ if(returnedAddress(await call(c.factory,c.selectors["predict(address,uint256)"]+word(c.owner)+nword(2),block))!==c.predictedAccount)throw Error("Prediction mismatch");
+ const code=(await req("eth_getCode",[c.predictedAccount,block])).toLowerCase();
+ if(code==="0x")return false;
+ let actual=code.slice(2),expected=c.accountRuntime.slice(2);
+ if(actual.length!==expected.length)throw Error("Account runtime length mismatch");
+ for(const r of c.accountRefs){const i=r.start*2,v=actual.slice(i,i+64);if(v!==word(c.owner)&&v!==word(c.entryPoint))throw Error("Account immutable mismatch");actual=actual.slice(0,i)+expected.slice(i,i+64)+actual.slice(i+64);}
+ if(actual!==expected||returnedAddress(await call(c.predictedAccount,c.selectors["owner()"],block))!==c.owner||returnedAddress(await call(c.predictedAccount,c.selectors["entryPoint()"],block))!==c.entryPoint)throw Error("Account runtime or identity mismatch");
+ return true;
+}
+const tx=()=>({from:c.owner,to:c.factory,data:c.transaction.data,value:"0x0"});
+$("connect").onclick=()=>run(async()=>{invalidate();const [a]=await req("eth_requestAccounts");if(!a||a.toLowerCase()!==c.owner)throw Error("Select Agent #2 owner wallet in MetaMask");if(await req("eth_chainId")!==chain)await req("wallet_switchEthereumChain",[{chainId:chain}]);account=c.owner;await identity();status("Connected: "+account);});
+$("estimate").onclick=()=>run(async()=>{invalidate();await identity();if(await checkExisting()){submitted=true;status("Account already exists and matches. No creation required.");return;}const [g,p,b]=await Promise.all([req("eth_estimateGas",[tx()]),req("eth_gasPrice"),req("eth_getBalance",[account,"latest"])]);const gas=BigInt(g);price=BigInt(p);if(gas<=0n||price<=0n)throw Error("Invalid estimate");estimate=(gas*120n+99n)/100n;if(BigInt(b)<estimate*price)throw Error("Insufficient balance");status("Estimated gas: "+gas+"\nIndicative network fee: "+eth(gas*price)+"\nGas-limit fee ceiling (excluding any additional rollup fees): "+eth(estimate*price)+"\nWallet balance: "+eth(b));});
+$("consent").onchange=refresh;
+$("create").onclick=()=>run(async()=>{if(estimate===null||!$("consent").checked||submitted)throw Error("Estimate and consent required");await identity();if(await checkExisting())throw Error("Already created; do not submit again");const gas=BigInt(await req("eth_estimateGas",[tx()])),p=BigInt(await req("eth_gasPrice"));if(gas>estimate||p>price||BigInt(await req("eth_getBalance",[account,"latest"]))<estimate*price)throw Error("Estimate or balance changed; re-estimate");const payload={...tx(),gas:hex(estimate),gasPrice:hex(price)};submitted=true;invalidate();const h=await req("eth_sendTransaction",[payload]);if(!/^0x[0-9a-f]{64}$/i.test(h))throw Error("Unexpected hash");$("hash").value=h;status("Submitted "+h+"\nVerify receipt. Do not resubmit.");});
+$("verify").onclick=()=>run(async()=>{if(await req("eth_chainId")!==chain)throw Error("Wrong chain");const h=$("hash").value.trim();if(!/^0x[0-9a-f]{64}$/i.test(h))throw Error("Enter transaction hash");const [r,t]=await Promise.all([req("eth_getTransactionReceipt",[h]),req("eth_getTransactionByHash",[h])]);if(!r||!t){$("receipt").textContent="Pending or not found";return;}if(r.status!=="0x1"||t.to?.toLowerCase()!==c.factory||t.from?.toLowerCase()!==c.owner||BigInt(t.value)!==0n||t.input.toLowerCase()!==c.transaction.data)throw Error("Creation receipt mismatch");const block=await req("eth_getBlockByNumber",[r.blockNumber,false]);if(block?.hash!==r.blockHash||!await checkExisting(r.blockNumber))throw Error("Canonical account verification failed");$("receipt").textContent=JSON.stringify({chainId:4663,transactionHash:h,agentId:2,account:c.predictedAccount,owner:c.owner,block:Number(BigInt(r.blockNumber)),runtimeBytecodeMatches:true,sessionConfigured:false,paymentAuthorized:false},null,2);submitted=true;status("Agent #2 account verified. Do not fund or configure it yet.");});
+if(window.ethereum?.on){for(const event of ["accountsChanged","chainChanged"])window.ethereum.on(event,()=>{account=null;invalidate();status("Wallet or network changed; reconnect.");});}refresh();
+</script></body></html>
