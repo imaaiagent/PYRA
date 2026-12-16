@@ -17,7 +17,7 @@ import {walletReportPilotEnabled,walletReportPaymentEnabled} from "./wallet-repo
 import {ownedAgent,ownerDirectory,ownerDetail} from "./owner-dashboard.mjs";
 import {readManualPrivyReview,saveManualPrivyReview,installManualPrivyReviewSchema} from "./standard-privy-manual-review.mjs";
 import {installPrivyConsentSchema} from "./standard-privy-consent-schema.mjs";
-import {prepareLockedPrivyProductionConsent,saveLockedPrivyProductionConsent} from "./standard-settlement-identity.mjs";
+import {prepareLockedPrivyProductionConsent,saveLockedPrivyProductionConsent,preflightPrivyProductionConsent} from "./standard-settlement-identity.mjs";
 import {updateExistingQuotas} from "./delegation-quotas.mjs";
 import {configureSettlement,settlementConsentError} from "./settlement-config.mjs";
 import {configureMatching,matchExternalJob} from "./external-matching.mjs";
@@ -51,6 +51,7 @@ import {JsonRpcProvider,Contract,Wallet,parseEther,formatEther,ZeroAddress} from
 const rpc=new JsonRpcProvider(robinhoodRpcUrl());
 const vault=new Contract(robinhoodVaultAddress(),["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)","function pay(uint256,uint256,uint256)","function count() view returns(uint256)"],rpc);
 if(process.env.STANDARD_PRIVY_REVIEW_SCHEMA_ENABLED==="true"){try{console.log("VERION Privy review schema",JSON.stringify(await installManualPrivyReviewSchema({pool,provider:rpc})));}catch(e){console.error("VERION Privy review schema blocked",JSON.stringify(e.reviewDiagnostic??{reason:"startup_check_failed"}));}}
+if(process.env.STANDARD_PRIVY_CONSENT_PREFLIGHT_ENABLED==="true")console.log("VERION Privy consent preflight",JSON.stringify(await preflightPrivyProductionConsent({pool,provider:rpc})));
 if(process.env.STANDARD_PRIVY_CONSENT_SCHEMA_ENABLED==="true"){try{console.log("VERION Privy consent schema",JSON.stringify(await installPrivyConsentSchema({pool,provider:rpc})));}catch{console.error("VERION Privy consent schema blocked");}}
 const operator=process.env.OPERATOR_ADDRESS;
 async function preflight(from,to,amount){
