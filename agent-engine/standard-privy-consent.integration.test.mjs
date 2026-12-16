@@ -8,7 +8,7 @@ import {initializeRobinhoodSchema} from "./robinhood-schema.mjs";
 import {manualPrivyReviewMessage} from "./standard-privy-manual-review.mjs";
 import {standardPrivyExternalId} from "./standard-privy-sign-only.mjs";
 import {privySnapshotDigest} from "./standard-privy-readonly.mjs";
-import {prepareLockedPrivyProductionConsent,saveLockedPrivyProductionConsent} from "./standard-settlement-identity.mjs";
+import {prepareLockedPrivyProductionConsent,saveLockedPrivyProductionConsent,preflightPrivyProductionConsent} from "./standard-settlement-identity.mjs";
 import {ROUTER_ABI} from "./router-settlement.mjs";
 
 test("full paused consent challenge, owner signature and durable journal using PostgreSQL and isolated RPC/provider fixtures",async t=>{
@@ -51,6 +51,15 @@ test("full paused consent challenge, owner signature and durable journal using P
  const retained=await prepareLockedPrivyProductionConsent({...args,env:{...env,STANDARD_PRIVY_CONSENT_RETAINED_ESCROW_WEI:String(retainedEscrow)}});
  assert.equal(retained.legacyEscrowRetainedWei,String(retainedEscrow));assert.ok(retained.blockers.includes("retained_escrow_execution_review_required"));assert.equal(retained.paymentAuthorized,false);assert.equal(retained.executionReady,false);
  retainedEscrow=0n;
+ const preflightEnv={...env,STANDARD_PRIVY_CONSENT_PREFLIGHT_ENABLED:"true",STANDARD_PRIVY_CONSENT_UI_ENABLED:"false",STANDARD_PRIVY_PRODUCTION_CONSENT_PREVIEW_ENABLED:"false",STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ENABLED:"false",STANDARD_PRIVY_PREFLIGHT_GAS_CAP_WEI:"500"};
+ const preflight=await preflightPrivyProductionConsent({pool,provider,env:preflightEnv});
+ assert.equal(preflight.status,"consent_preflight_passed");assert.equal(preflight.jobId,jobId);assert.equal(preflight.proposedGasCapWei,"500");
+ for(const key of ["message","signature","consent","deadline"])assert.equal(preflight[key],undefined);
+ for(const key of ["paymentAuthorized","broadcast","executionReady","mainnetFeeBoundVerified"])assert.equal(preflight[key],false);
+ const {rows:[beforeConsent]}=await pool.query("SELECT count(*)::int AS count FROM nevo_robinhood.privy_production_consents");assert.equal(beforeConsent.count,0);
+ assert.equal((await preflightPrivyProductionConsent({pool,provider,env:{...preflightEnv,STANDARD_PRIVY_CONSENT_UI_ENABLED:"true"}})).status,"disabled");
+ assert.equal((await preflightPrivyProductionConsent({pool,provider,env:{...preflightEnv,PAYMENT_EXECUTION_ENABLED:"true"}})).status,"consent_preflight_unavailable");
+ await assert.rejects(prepareLockedPrivyProductionConsent({...args,env:preflightEnv}));
  const draft=await prepareLockedPrivyProductionConsent(args);
  assert.equal(draft.status,"consent_available");assert.equal(draft.consent.rewardWei,"1000");assert.equal(draft.consent.worker,worker);assert.equal(draft.evidenceDigest,"0x"+digest);assert.equal(draft.consent.maxGasWei,"500");assert.equal(draft.paymentAuthorized,false);
  const signature=await owner.signMessage(draft.message);
