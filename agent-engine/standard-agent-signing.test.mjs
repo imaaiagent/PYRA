@@ -97,7 +97,7 @@ test("authenticated Privy transport signs only exact reviewed request with P256 
 });
 
 import {privyProductionConsentMessage,privyJobConsentMessage} from "./standard-settlement-identity.mjs";
-import {reviewRecordedPrivyConsent,reviewPrivySigningEnvelope,reviewPrivySignedFixture} from "./standard-privy-production-signing.mjs";
+import {reviewRecordedPrivyConsent,reviewPrivySigningEnvelope,reviewPrivySignedFixture,rehearsePrivyProductionRequest} from "./standard-privy-production-signing.mjs";
 test("production journal and exact voucher bind isolated Privy signing review without live signing or broadcast",async()=>{
  const f=await fixture(),c=f.args.consent,epoch="1",evidenceDigest=f.args.typed.message.evidenceDigest;
  const binding={provider:"privy",state:"identity_reviewed",agentId:c.payer,owner:c.owner,vault:c.vault,router:c.router,gasWallet:c.gasWallet,routerCodeHash:c.routerCodeHash,appId:"app",walletId:"wallet",policyId:"policy",policyDigest:id("policy"),walletDigest:id("wallet"),signerId:"runtime",policyOwnerId:"admin"};
@@ -113,6 +113,17 @@ test("production journal and exact voucher bind isolated Privy signing review wi
  assert.equal(result.signatureVerified,true);
  for(const k of ["broadcast","paymentAuthorized","executionReady","mainnetFeeBoundVerified"])assert.equal(result[k],false);
  assert.equal(result.raw,undefined);
+ const requestFixture={...args,env:{...args.env,STANDARD_PRIVY_REQUEST_FIXTURE_ENABLED:"true"}};
+ const roundtrip=await rehearsePrivyProductionRequest({signing:requestFixture,fixtureSigner:f.wallet});
+ assert.equal(roundtrip.status,"isolated_privy_request_roundtrip_verified");assert.equal(roundtrip.requestMethod,"eth_signTransaction");assert.equal(roundtrip.signatureVerified,true);assert.equal(roundtrip.maximumGasWei,"500100");
+ for(const key of ["raw","digest","request","signed_transaction"])assert.equal(roundtrip[key],undefined);
+ for(const key of ["paymentAuthorized","broadcast","executionReady","mainnetFeeBoundVerified"])assert.equal(roundtrip[key],false);
+ let calls=0;const signer={getAddress:()=>f.wallet.getAddress(),signTransaction:async tx=>{calls++;return f.wallet.signTransaction({...tx,nonce:1});}};
+ await assert.rejects(rehearsePrivyProductionRequest({signing:args,fixtureSigner:signer}));
+ await assert.rejects(rehearsePrivyProductionRequest({signing:{...requestFixture,env:{...requestFixture.env,STANDARD_PRIVY_AUTH_TRANSPORT_ENABLED:"true"}},fixtureSigner:signer}));
+ assert.equal(calls,0);
+ await assert.rejects(rehearsePrivyProductionRequest({signing:requestFixture,fixtureSigner:signer}));assert.equal(calls,1);
+ await assert.rejects(rehearsePrivyProductionRequest({signing:requestFixture,fixtureSigner:Wallet.createRandom()}));
  const rehearsal=await f.owner.signMessage(privyJobConsentMessage(proof));
  for(const change of [{signature:rehearsal},{proof_digest:id("forged")},{epoch:"2"},{evidence_digest:id("different")},{wallet_digest:id("different")},{reviewed_at:"101"},{job_id:"different"}])assert.throws(()=>reviewPrivySigningEnvelope({...args,journal:{...journal,...change}}));
  for(const change of [{journalBlockCanonical:false},{journalBlockHash:id("reorg")},{pendingNonce:1},{gasWalletCode:"0x6000"},{gasWalletBalanceWei:"1"}])assert.throws(()=>reviewPrivySigningEnvelope({...args,observation:{...observation,...change}}));
