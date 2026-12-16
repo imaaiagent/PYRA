@@ -1,3 +1,14 @@
-import test from "node:test";import assert from "node:assert/strict";import {remainingPolicyCaps,auditPrivySettlement} from "./standard-privy-settlement-audit.mjs";
+import test from "node:test";import assert from "node:assert/strict";import {remainingPolicyCaps,auditPrivySettlement,inspectPrivyRouterPolicy} from "./standard-privy-settlement-audit.mjs";
 test("policy rollover review does not restore spent quota or exceed vault limits",()=>{const a={maxPayment:10n,dailyLimit:30n,spent:6n,day:1n,balance:20n},p={terms:{maxPayment:12n,dailyLimit:40n,totalLimit:50n},spentTotal:35n,spentToday:10n,day:1n};assert.deepEqual(remainingPolicyCaps({agent:a,policy:p,timestamp:86400}),{maxPaymentWei:"10",dailyRemainingWei:"15",totalRemainingWei:"15",vaultBalanceWei:"20"});assert.equal(remainingPolicyCaps({agent:{...a,balance:3n},policy:p,timestamp:86400}).maxPaymentWei,"3");assert.throws(()=>remainingPolicyCaps({agent:a,policy:{...p,spentTotal:51n},timestamp:86400}));});
 test("read-only audit gated and never opens payment execution",async()=>{const no=()=>{throw Error("unexpected call");};const env={STANDARD_PRIVY_SETTLEMENT_AUDIT_ENABLED:"true",SETTLEMENT_PAUSED:"true",STANDARD_PRIVY_CREDENTIAL_SCOPE:"read_only",EXTERNAL_AGENT_ACCESS_MODE:"pilot"};for(const change of [{STANDARD_PRIVY_SETTLEMENT_AUDIT_ENABLED:"false"},{SETTLEMENT_PAUSED:"false"},{STANDARD_AGENT_EXECUTION_ENABLED:"true"},{STANDARD_PRIVY_ENFORCEMENT_PROBE_ENABLED:"true"}]){const r=await auditPrivySettlement({pool:{connect:no},provider:{getNetwork:no},env:{...env,...change}});assert.equal(r.status,"disabled");assert.equal(r.paymentAuthorized,false);assert.equal(r.broadcast,false);}});
+
+test("inactive, revoked and mismatched verifier policies report zero spend capacity while preserving escrow facts",()=>{
+ const owner="0x"+"1".repeat(40),verifier="0x"+"2".repeat(40),zero="0x"+"0".repeat(40);
+ const policy={owner,terms:{verifier,maxPayment:10n,dailyLimit:30n,totalLimit:50n,expiresAt:2000n},spentTotal:0n,spentToday:0n,day:0n};
+ const args={agent:{maxPayment:10n,dailyLimit:30n,spent:0n,day:0n,balance:20n},policy,gasPolicy:{bounty:0n,relayer:zero},escrow:5n,balance:0n,nonce:1,pending:1,timestamp:1000,owner,expectedVerifier:verifier};
+ const active=inspectPrivyRouterPolicy(args);assert.equal(active.caps.maxPaymentWei,"10");assert.ok(active.blockers.includes("unused_escrow_owner_review"));assert.ok(active.blockers.includes("gas_wallet_unfunded"));
+ for(const [p,blocker] of [[{...policy,owner:zero,terms:{...policy.terms,verifier:zero,maxPayment:0n,expiresAt:0n}},"router_policy_revoked"],[{...policy,terms:{...policy.terms,expiresAt:999n}},"router_policy_expired"],[{...policy,terms:{...policy.terms,verifier:zero}},"router_verifier_mismatch"]]){
+ const r=inspectPrivyRouterPolicy({...args,policy:p});assert.equal(r.caps.maxPaymentWei,"0");assert.equal(r.caps.vaultBalanceWei,"20");assert.ok(r.blockers.includes(blocker));assert.ok(r.blockers.includes("no_remaining_reward_capacity"));
+ }
+ assert.throws(()=>inspectPrivyRouterPolicy({...args,policy:{...policy,owner:verifier}}));
+});
