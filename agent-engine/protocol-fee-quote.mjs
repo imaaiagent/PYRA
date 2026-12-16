@@ -12,3 +12,10 @@ export function quoteProtocolFee({rewardWei,maxNetworkFeeWei,feeBps,treasuryAddr
  if(total>=2n**256n)throw Error("Total overflow");
  return {rewardWei:String(reward),feeBps,platformFeeWei:String(fee),maxNetworkFeeWei:String(gas),maximumTotalWei:String(total),ownerTotalCapWei:String(limit),withinOwnerCap:total<=limit,treasuryAddress:treasury,collectionEnabled:false,paymentAuthorized:false,broadcast:false};
 }
+
+// VERION's selected protocol rate: 20 basis points = 0.2% of worker reward.
+// Treasury and total spending cap remain explicit. Quote is not collection.
+export const VERION_PROTOCOL_FEE_BPS=20;
+export function quoteVerionProtocolFee({rewardWei,maxNetworkFeeWei,treasuryAddress,maxTotalWei}){
+ return quoteProtocolFee({rewardWei,maxNetworkFeeWei,treasuryAddress,maxTotalWei,feeBps:VERION_PROTOCOL_FEE_BPS});
+}
