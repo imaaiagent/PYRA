@@ -2,23 +2,35 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {spawn} from "node:child_process";
-import {JsonRpcProvider,Wallet,ContractFactory,parseEther,zeroPadValue,toBeHex,toQuantity} from "ethers";
+import {JsonRpcProvider,Wallet,Contract,ContractFactory,parseEther,zeroPadValue,toBeHex,toQuantity,keccak256 as hashCode} from "ethers";
+import {ENTRYPOINT_V08} from "./agent-aa-preflight.mjs";
 import {driveAgentAttempt} from "./agent-aa-journal.mjs";
 import {packSelfFundedOperation,inspectOperationEvents} from "./agent-aa-bundler.mjs";
 const artifact=(path)=>JSON.parse(readFileSync(new URL(path,import.meta.url)));
 const pack=(a,b)=>zeroPadValue(toBeHex((a<<128n)|b),32);
-test("upstream v0.8 EntryPoint executes owner operation and charges agent prefund", {timeout:90000},async()=>{
- const child=spawn("anvil",["--port","18547","--chain-id","4663","--silent"],{stdio:"ignore"});
+const forkMode=process.env.VERION_AA_FORK_TEST==="true";
+const forkUrl="https://rpc.mainnet.chain.robinhood.com";
+const entryPointHash="0xa4b1c865a4a45b99ebaaf4bd06e0036ad489eb521786f59765e4e6a3c0524b03";
+test(forkMode?"Robinhood mainnet fork: canonical EntryPoint and self-funded settlement":"upstream v0.8 EntryPoint executes owner operation and charges agent prefund", {timeout:forkMode?240000:90000},async()=>{
+ // Only the local Anvil provider below ever receives signing/broadcast requests.
+ const args=["--host","127.0.0.1","--port","18547","--chain-id","4663","--silent"];
+ if(forkMode)args.push("--fork-url",forkUrl,"--fork-block-number","139133011");
+ const child=spawn("anvil",args,{stdio:"ignore"});
  const p=new JsonRpcProvider("http://127.0.0.1:18547",4663,{cacheTimeout:-1});
  try{
   let ready=false;
-  for(let i=0;i<40;i++){try{await p.send("eth_chainId",[]);ready=true;break;}catch{await new Promise(r=>setTimeout(r,250));}}
+  for(let i=0;i<(forkMode?120:40);i++){try{await p.send("eth_chainId",[]);ready=true;break;}catch{await new Promise(r=>setTimeout(r,250));}}
   assert.ok(ready,"local chain unavailable");
   const deployer=await p.getSigner(0),beneficiary=await p.getSigner(1),owner=Wallet.createRandom();
   const epArtifact=artifact("./node_modules/@account-abstraction/contracts/artifacts/EntryPoint.json");
   const local=artifact("../contracts/out/VerionAgentAccount.sol/VerionAgentAccountFactory.json");
   const accountArtifact=artifact("../contracts/out/VerionAgentAccount.sol/VerionAgentAccount.json");
-  const ep=await new ContractFactory(epArtifact.abi,epArtifact.bytecode,deployer).deploy();await ep.waitForDeployment();
+  let ep;
+  if(forkMode){
+   assert.equal(hashCode(await p.getCode(ENTRYPOINT_V08)),entryPointHash);
+   ep=new Contract(ENTRYPOINT_V08,epArtifact.abi,deployer);
+  }else{ep=await new ContractFactory(epArtifact.abi,epArtifact.bytecode,deployer).deploy();await ep.waitForDeployment();}
+  assert.equal((await p.getNetwork()).chainId,4663n);
   const factory=await new ContractFactory(local.abi,local.bytecode.object,deployer).deploy(await ep.getAddress());await factory.waitForDeployment();
   const sender=await factory.predict(owner.address,2);
   await (await factory.createAccount(owner.address,2)).wait();

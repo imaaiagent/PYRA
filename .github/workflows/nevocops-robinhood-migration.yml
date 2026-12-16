@@ -164,3 +164,7 @@ jobs:
         working-directory: agent-engine
       - run: node --test agent-aa-entrypoint.integration.test.mjs
         working-directory: agent-engine
+      - run: node --test agent-aa-entrypoint.integration.test.mjs
+        working-directory: agent-engine
+        env:
+          VERION_AA_FORK_TEST: "true"
