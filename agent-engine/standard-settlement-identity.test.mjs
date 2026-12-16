@@ -1,3 +1,7 @@
+import {protocolFeeConsentMessage,verifyProtocolFeeConsent,reviewProtocolFeeEnvelope} from "./protocol-fee-consent.mjs";
+import {VERION_APPROVED_TREASURY} from "./protocol-fee-quote.mjs";
+import {routerTypedData} from "./router-settlement.mjs";
+import {Transaction,Interface} from "ethers";
 import test from "node:test";import assert from "node:assert/strict";import {Wallet,id} from "ethers";import {readSettlementIdentity,privyJobConsentMessage,verifyPrivyJobConsent,reviewPrivyJobCandidate,privyProductionConsentMessage,verifyPrivyProductionConsent,reviewPrivyProductionCandidate,reviewLockedPrivyProductionJob,prepareLockedPrivyProductionConsent,saveLockedPrivyProductionConsent,stagePrivyJobConsentLocal} from "./standard-settlement-identity.mjs";import {manualPrivyReviewMessage} from "./standard-privy-manual-review.mjs";import {standardPrivyExternalId} from "./standard-privy-sign-only.mjs";
 test("provider binding and exact evidence/epoch consent cannot reuse review signature or change job/fee",async()=>{const wallet=Wallet.createRandom(),a=n=>"0x"+String(n).repeat(40),owner=wallet.address.toLowerCase(),b={agentId:"2",owner,vault:a(1),router:a(2),gasWallet:a(3),routerCodeHash:id("router"),appId:"app",walletId:"wallet",policyId:"policy",policyDigest:id("policy"),walletDigest:id("wallet"),signerId:"runtime",policyOwnerId:"admin"};b.internalReference=standardPrivyExternalId(b);const sig=await wallet.signMessage(manualPrivyReviewMessage(b,100));const row={owner,vault:b.vault,router:b.router,gas_wallet:b.gasWallet,router_code_hash:b.routerCodeHash,app_id:b.appId,wallet_id:b.walletId,policy_id:b.policyId,policy_digest:b.policyDigest,wallet_digest:b.walletDigest,runtime_signer_id:b.signerId,policy_owner_id:b.policyOwnerId,external_id:b.internalReference,signature:sig,expires_at:"100",review_mode:"manual_pilot"};let conflict=false;const client={query:async s=>({rows:s.startsWith("SELECT EXISTS")?[{blocked:conflict}]:s.includes("standard_privy_wallet_reviews")?[row]:[]})};const binding=await readSettlementIdentity({client,agentId:"2"});assert.equal(binding.state,"identity_reviewed");const consent={chainId:4663,owner,vault:b.vault,router:b.router,gasWallet:b.gasWallet,routerCodeHash:b.routerCodeHash,verifier:a(4),payer:"2",worker:"1",jobId:"12345678-1234-4234-8234-123456789abc",rewardWei:"1000",maxGasWei:"500",expiresAt:1000};const args={binding,consent,epoch:"3",evidenceDigest:id("result"),now:200};const signature=await wallet.signMessage(privyJobConsentMessage(args));assert.equal(verifyPrivyJobConsent({...args,signature}).paymentAuthorized,false);for(const change of [{signature:sig},{epoch:"4"},{evidenceDigest:id("other")},{consent:{...consent,maxGasWei:"501"}},{now:1000},{binding:{...binding,walletDigest:id("changed")}}])assert.throws(()=>verifyPrivyJobConsent({...args,signature,...change}));conflict=true;await assert.rejects(readSettlementIdentity({client,agentId:"2"}),/Conflicting/);});
 test("production cannot stage a rehearsal",async()=>{await assert.rejects(stagePrivyJobConsentLocal({env:{SETTLEMENT_PAUSED:"true"},provider:{}}),/disabled/);});
@@ -125,4 +129,33 @@ test("production-shaped exact fee and signed envelope review rejects reservation
 
  for(const k of ["paymentAuthorized","broadcast","executionReady","mainnetFeeBoundVerified"])assert.equal(checked[k],false);
  for(const change of [{raw},{reservation:{...reservation,voucher_digest:id("wrong")}},{observation:{...observation,pendingNonce:1}},{attempt:{...attempt,maximum_fee_wei:"241"},raw},{attempt,raw:await owner.signTransaction(tx)},{attempt,raw:await gasWallet.signTransaction({...tx,gasLimit:121n})},{provider:{...provider,getFeeData:async()=>({maxFeePerGas:10n,maxPriorityFeePerGas:1n})}},{env:{...env,STANDARD_PRIVY_RESERVATION_ESCROW_ACK_WEI:"1"}},{env:{...env,PAYMENT_EXECUTION_ENABLED:"true"}}])await assert.rejects(reviewReservedPrivyMainnetEnvelope({...args,...change}));
+});
+
+
+test("paid route requires distinct owner consent, exact fee destination, signed voucher and bounded wallet debit",async()=>{
+ const owner=Wallet.createRandom(),verifier=Wallet.createRandom(),a=n=>"0x"+String(n).repeat(40);
+ const binding={provider:"privy",state:"identity_reviewed",agentId:"2",owner:owner.address.toLowerCase(),vault:a(1),router:a(2),gasWallet:a(3),routerCodeHash:id("router"),appId:"app",walletId:"wallet",policyId:"policy",policyDigest:id("policy"),walletDigest:id("wallet"),signerId:"runtime",policyOwnerId:"admin"};
+ binding.internalReference=standardPrivyExternalId(binding);
+ const consent={chainId:4663,owner:binding.owner,vault:binding.vault,router:binding.router,gasWallet:binding.gasWallet,routerCodeHash:binding.routerCodeHash,verifier:verifier.address.toLowerCase(),payer:"2",worker:"1",jobId:"12345678-1234-4234-8234-123456789abc",rewardWei:"10000000000000",maxGasWei:"10000000000000",expiresAt:1000};
+ const epoch="3",evidenceDigest=id("result"),now=200,deadline=400;
+ const feeTerms={routeAddress:a(5),routeCodeHash:id("route"),treasuryAddress:VERION_APPROVED_TREASURY,feeBps:20,feeWei:"20000000000",maxTotalWei:"20020000000000"};
+ const env={VERION_PROTOCOL_TREASURY_ADDRESS:VERION_APPROVED_TREASURY,VERION_PROTOCOL_FEE_ROUTE_ADDRESS:feeTerms.routeAddress,VERION_PROTOCOL_FEE_ROUTE_CODE_HASH:feeTerms.routeCodeHash};
+ const base={binding,consent,epoch,evidenceDigest,feeTerms,env,now};
+ const signature=await owner.signMessage(protocolFeeConsentMessage(base)),authorization={...base,signature};
+ assert.equal(verifyProtocolFeeConsent(authorization).feeWei,"20000000000");
+ const legacy=await owner.signMessage(privyProductionConsentMessage(base));
+ assert.throws(()=>verifyProtocolFeeConsent({...authorization,signature:legacy}));
+ assert.throws(()=>verifyPrivyProductionConsent(authorization));
+ for(const change of [{now:1000},{epoch:"4"},{evidenceDigest:id("changed")},{feeTerms:{...feeTerms,feeWei:"20000000001"}},{feeTerms:{...feeTerms,maxTotalWei:"20019999999999"}},{feeTerms:{...feeTerms,treasuryAddress:a(6)}},{env:{...env,VERION_PROTOCOL_FEE_ROUTE_ADDRESS:a(6)}}])assert.throws(()=>verifyProtocolFeeConsent({...authorization,...change}));
+ const typed=routerTypedData({routerAddress:consent.router,job:{id:consent.jobId,payer_agent:consent.payer,worker_agent:consent.worker,reward_wei:consent.rewardWei,result_digest:evidenceDigest.slice(2)},epoch,deadline});
+ const verifierSignature=await verifier.signTypedData(typed.domain,typed.types,typed.message);
+ const abi=new Interface(["function settleWithFee((bytes32 jobId,uint256 payer,uint256 worker,uint256 reward,bytes32 evidenceDigest,uint256 epoch,uint256 deadline),bytes) payable"]);
+ const tx={type:2,chainId:4663,to:feeTerms.routeAddress,value:BigInt(feeTerms.feeWei),nonce:1,gasLimit:250000n,maxFeePerGas:40000000n,maxPriorityFeePerGas:0n,accessList:[],data:abi.encodeFunctionData("settleWithFee",[typed.message,verifierSignature])};
+ const observation={canonical:true,evidenceRechecked:true,noConflictingPayments:true,providerSnapshotsMatch:true,legacyGasDisabled:true,recipientAllowed:true,now,chainId:4663,routeCodeHash:feeTerms.routeCodeHash,routerCodeHash:consent.routerCodeHash,epoch,gasWalletBalanceWei:"10020000000000",remainingRewardWei:consent.rewardWei,nonce:1,pendingNonce:1,policyExpiresAt:800,owner:binding.owner,gasWallet:consent.gasWallet,vaultOperator:consent.router,verifier:consent.verifier,routeRouter:consent.router,routeTreasury:VERION_APPROVED_TREASURY,routeFeeBps:20};
+ const args={authorization,verifierSignature,deadline,observation,unsigned:Transaction.from(tx).unsignedSerialized};
+ const reviewed=reviewProtocolFeeEnvelope(args);
+ assert.equal(reviewed.maximumWalletDebitWei,"10020000000000");assert.equal(reviewed.maximumTotalWei,"20020000000000");
+ for(const key of ["paymentAuthorized","broadcast","executionReady","collectionEnabled"])assert.equal(reviewed[key],false);
+ for(const change of [{to:consent.router},{value:0n},{value:BigInt(feeTerms.feeWei)+1n},{gasLimit:250001n},{nonce:2},{data:"0x"}])assert.throws(()=>reviewProtocolFeeEnvelope({...args,unsigned:Transaction.from({...tx,...change}).unsignedSerialized}));
+ for(const change of [{canonical:false},{gasWalletBalanceWei:"10019999999999"},{pendingNonce:2},{routeTreasury:a(6)},{legacyGasDisabled:false},{policyExpiresAt:399}])assert.throws(()=>reviewProtocolFeeEnvelope({...args,observation:{...observation,...change}}));
 });
