@@ -1,6 +1,7 @@
 import {Transaction,getAddress,keccak256} from "ethers";
 import {readJournaledFeeIdentity} from "./protocol-fee-wallet-journal.mjs";
 import {reviewProtocolFeeEnvelope} from "./protocol-fee-consent.mjs";
+import {routerTypedData} from "./router-settlement.mjs";
 import {feeRouteIdentity as d} from "./protocol-fee-release.mjs";
 const deny=()=>Error("Fee execution envelope rejected");
 const addr=x=>getAddress(x).toLowerCase();
@@ -13,6 +14,8 @@ export async function reviewJournaledFeeExecution({client,jobId,authorization,ve
  if(!identity||!r||!authorization||identity.binding.jobId!==jobId||identity.binding.agentId!==r.consent.payer||identity.binding.rewardWei!==String(r.reward_wei)||identity.binding.feeWei!==String(r.fee_wei)||identity.binding.policyDigest!==r.policy_digest||identity.binding.walletDigest!==r.wallet_digest||addr(identity.binding.gasWallet)!==addr(r.gas_wallet)||identity.reviewedAt>Number(r.reserved_at)||identity.expiresAt<=Number(r.reserved_at)||authorization.now<Number(r.reserved_at)||authorization.now>=Number(r.deadline)||deadline!==Number(r.deadline)||!observation||observation.policyDigest!==r.policy_digest||observation.walletDigest!==r.wallet_digest||observation.feeWalletReviewDigest!==identity.reviewDigest)throw deny();
  const env={VERION_PROTOCOL_TREASURY_ADDRESS:d.treasury,VERION_PROTOCOL_FEE_ROUTE_ADDRESS:d.routeAddress,VERION_PROTOCOL_FEE_ROUTE_CODE_HASH:d.routeCodeHash};
  const result=reviewProtocolFeeEnvelope({authorization:{binding:identity.binding,consent:r.consent,epoch:String(r.epoch),evidenceDigest:r.evidence_digest,feeTerms:r.fee_terms,env,signature:r.owner_signature,now:authorization.now},verifierSignature,deadline,unsigned,observation});
+ const typed=routerTypedData({routerAddress:d.router,job:{id:jobId,payer_agent:r.consent.payer,worker_agent:r.consent.worker,reward_wei:String(r.reward_wei),result_digest:r.evidence_digest.slice(2)},epoch:String(r.epoch),deadline});
+ if(typed.digest!==r.voucher_digest)throw deny();
  const tx=Transaction.from(unsigned);
  if(result.proofDigest!==r.proof_digest||result.maximumNetworkFeeWei!==String(tx.gasLimit*tx.maxFeePerGas))throw deny();
  const {rows:[attempt]}=await client.query("SELECT * FROM nevo_robinhood.protocol_fee_attempts WHERE job_id=$1",[jobId]);
