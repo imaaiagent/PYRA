@@ -1,3 +1,4 @@
+import {reconcilePrivyAccounting} from "./standard-privy-accounting.mjs";
 import {probeConfiguredBundler} from "./agent-aa-capability.mjs";
 import {probePrivyConnection} from "./standard-privy-connection.mjs";
 import {probePrivyPolicy} from "./standard-privy-policy-probe.mjs";
@@ -112,7 +113,15 @@ try{
  }catch{console.error("Pilot signer configuration or readiness rejected; read-only recovery");}
  }
  console.log(delegated&&operators.size>0?"Pilot settlement execution enabled":native&&operators.size>0?"Native pilot settlement execution enabled":enabled?"Test payment execution enabled":"Read-only payment monitoring");
+ let nextPrivyAccounting=0,lastPrivyAccountingStatus="";
  while(!stop){
+ if(process.env.STANDARD_PRIVY_ACCOUNTING_ENABLED==="true"&&Date.now()>=nextPrivyAccounting){
+ nextPrivyAccounting=Date.now()+30000;
+ try{
+ const result=await reconcilePrivyAccounting({pool,provider});
+ if(result.status!==lastPrivyAccountingStatus){console.log("VERION Privy accounting",JSON.stringify(result));lastPrivyAccountingStatus=result.status;}
+ }catch{console.warn("VERION Privy accounting unavailable");}
+ }
  await runDryRun();
  try{
  const vaultAddress=robinhoodVaultAddress();
