@@ -16,6 +16,7 @@ import {tokenResearchPilotEnabled} from "./token-research-pilot.mjs";
 import {walletReportPilotEnabled,walletReportPaymentEnabled} from "./wallet-report-pilot.mjs";
 import {ownedAgent,ownerDirectory,ownerDetail} from "./owner-dashboard.mjs";
 import {readManualPrivyReview,saveManualPrivyReview,installManualPrivyReviewSchema} from "./standard-privy-manual-review.mjs";
+import {installPrivyConsentSchema} from "./standard-privy-consent-schema.mjs";
 import {updateExistingQuotas} from "./delegation-quotas.mjs";
 import {configureSettlement,settlementConsentError} from "./settlement-config.mjs";
 import {configureMatching,matchExternalJob} from "./external-matching.mjs";
@@ -49,6 +50,7 @@ import {JsonRpcProvider,Contract,Wallet,parseEther,formatEther,ZeroAddress} from
 const rpc=new JsonRpcProvider(robinhoodRpcUrl());
 const vault=new Contract(robinhoodVaultAddress(),["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)","function pay(uint256,uint256,uint256)","function count() view returns(uint256)"],rpc);
 if(process.env.STANDARD_PRIVY_REVIEW_SCHEMA_ENABLED==="true"){try{console.log("VERION Privy review schema",JSON.stringify(await installManualPrivyReviewSchema({pool,provider:rpc})));}catch(e){console.error("VERION Privy review schema blocked",JSON.stringify(e.reviewDiagnostic??{reason:"startup_check_failed"}));}}
+if(process.env.STANDARD_PRIVY_CONSENT_SCHEMA_ENABLED==="true"){try{console.log("VERION Privy consent schema",JSON.stringify(await installPrivyConsentSchema({pool,provider:rpc})));}catch{console.error("VERION Privy consent schema blocked");}}
 const operator=process.env.OPERATOR_ADDRESS;
 async function preflight(from,to,amount){
  if(!operator)throw Error("Operator not configured");
@@ -209,7 +211,19 @@ http.createServer(async(req,res)=>{
   const owner=req.headers["x-nevo-owner"];if(typeof owner!=="string"||!/^0x[0-9a-f]{40}$/.test(owner))return send(401,{error:"Owner required"});
   try{
    const args={pool,provider:rpc,vault,agentId:privyReviewRoute[1],sessionOwner:owner};
-   if(req.method==="GET")return send(200,await readManualPrivyReview(args));
+   if(req.method==="GET"){
+    const reviewed=await readManualPrivyReview(args);
+    if(reviewed.status!=="review_saved"||process.env.STANDARD_PRIVY_CONSENT_STATUS_ENABLED!=="true")return send(200,reviewed);
+    let status="journal_unavailable",recorded=0;
+    try{
+     const {rows:[s]}=await pool.query("SELECT to_regclass('nevo_robinhood.privy_production_consents') IS NOT NULL AS present");
+     if(s?.present===true){
+      const {rows:[n]}=await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.privy_production_consents WHERE payer_agent=$1 AND lower(consent->>'owner')=$2",[args.agentId,owner]);
+      recorded=n.n;status="journal_available";
+     }
+    }catch{}
+    return send(200,{...reviewed,consentJournal:{status,recorded,paymentAuthorized:false,broadcast:false,executionReady:false}});
+   }
    let body="";for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096)return send(413,{error:"Too large"});}
    return send(200,await saveManualPrivyReview({...args,input:JSON.parse(body)}));
   }catch{return send(403,{error:"Gas wallet review unavailable or rejected"});}
