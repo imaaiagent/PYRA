@@ -84,7 +84,12 @@ test("full paused consent challenge, owner signature and durable journal using P
 
  const attemptSql="INSERT INTO nevo_robinhood.privy_execution_attempts(job_id,proof_digest,gas_wallet,nonce,envelope_digest,maximum_fee_wei,prepared_at) VALUES($1,$2,$3,$4,$5,$6,$7)";
  const typed=routerTypedData({routerAddress:b.router,job:{id:jobId,payer_agent:agentId,worker_agent:worker,reward_wei:"1000",result_digest:digest},epoch:draft.epoch,deadline:draft.deadline});
- await pool.query(await readFile(new URL("./privy-voucher-reservations.sql",import.meta.url),"utf8"));
+ const v2Args={...migrationArgs,env:{...migrationEnv,STANDARD_PRIVY_EXECUTION_SCHEMA_ACK:"privy-execution-journal-v2"}};
+ await assert.rejects(installPrivyExecutionSchema({...v2Args,env:{...v2Args.env,STANDARD_PRIVY_CONSENT_RENEWAL_ENABLED:"true"}}));
+ const upgraded=await installPrivyExecutionSchema(v2Args);
+ assert.equal(upgraded.status,"execution_schema_v2_applied");assert.equal(upgraded.consentsPreserved,true);assert.equal(upgraded.ledgerPreserved,true);assert.deepEqual(upgraded.counts,{attempts:0,hashes:0,receipts:0});
+ assert.equal((await installPrivyExecutionSchema(v2Args)).status,"execution_schema_v2_already_applied");
+ const {rows:[preservedProof]}=await pool.query("SELECT * FROM nevo_robinhood.privy_production_consents WHERE job_id=$1",[jobId]);assert.deepEqual(preservedProof,row);
  const recoveryEnv={...env,STANDARD_PRIVY_JOURNAL_RECOVERY_ENABLED:"true",STANDARD_PRIVY_RECEIPT_REVIEW_ENABLED:"true"};
  const recoveryArgs={pool,provider,env:recoveryEnv};
  assert.equal((await reviewJournaledPrivyReceipt(recoveryArgs)).status,"no_attempt");
@@ -145,8 +150,7 @@ test("full paused consent challenge, owner signature and durable journal using P
  const rechecked=await rehearsePrivyAccounting(accountingArgs);assert.equal(rechecked.status,"fixture_already_recorded");assert.equal(rechecked.accountingUpdated,false);
  // Candidate migration keeps prior consent evidence and confirmed payment history.
  const beforeGenerations=await pool.query("SELECT * FROM nevo_robinhood.privy_production_consents WHERE job_id=$1",[jobId]);
- const migration=await pool.connect();
- try{await migration.query("BEGIN");await migration.query(await readFile(new URL("./privy-consent-generations.sql",import.meta.url),"utf8"));await migration.query("COMMIT");}catch(e){await migration.query("ROLLBACK");throw e;}finally{migration.release();}
+ const repeatedV2=await installPrivyExecutionSchema(v2Args);assert.equal(repeatedV2.status,"execution_schema_v2_already_applied");assert.equal(repeatedV2.consentsPreserved,true);assert.equal(repeatedV2.ledgerPreserved,true);assert.deepEqual(repeatedV2.counts,{attempts:1,hashes:1,receipts:1});
  const afterGenerations=await pool.query("SELECT * FROM nevo_robinhood.privy_production_consents WHERE job_id=$1",[jobId]);assert.deepEqual(afterGenerations.rows,beforeGenerations.rows);
  assert.equal((await rehearsePrivyAccounting(accountingArgs)).status,"fixture_already_recorded");
  const renewalJob="81000000-0000-4000-8000-000000000003",renewalListing="81000000-0000-4000-8000-000000000004";
