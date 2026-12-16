@@ -15,7 +15,17 @@ test("fee migration rehearses actual legacy schema and rolls back every new tabl
  try{
  await initializeRobinhoodSchema(pool,env);
  for(const f of ["standard-privy-wallet-reviews.sql","privy-production-consents.sql","privy-execution-journal.sql","privy-voucher-reservations.sql","privy-consent-generations.sql"])await pool.query(await readFile(new URL("./"+f,import.meta.url),"utf8"));
+ // Non-empty synthetic legacy ledger: no actual signing or broadcast.
+ const job="81000000-0000-4000-8000-000000000901";
+ const hash="0x"+"91".repeat(32);
+ await pool.query("INSERT INTO nevo_robinhood.jobs(id,payer_agent,worker_agent,reward_wei,task,result,status) VALUES($1,91,92,1000,$2,$3,'completed')",[job,{type:"chain_snapshot"},{digest:"91".repeat(32)}]);
+ await pool.query("INSERT INTO nevo_robinhood.payment_intents(job_id,chain_id,operator_address,nonce,tx_hash,signed_transaction,status) VALUES($1,4663,$2,1,$3,'synthetic-ci-fixture','confirmed')",[job,"0x"+"91".repeat(20),hash]);
+ const before=(await pool.query("SELECT * FROM nevo_robinhood.confirmed_job_payments ORDER BY job_id")).rows;
+ assert.equal(before.length,1);
+ assert.equal(before[0].tx_hash,hash);
  const result=await rehearseProtocolFeeMigration({pool,env});
+ const after=(await pool.query("SELECT * FROM nevo_robinhood.confirmed_job_payments ORDER BY job_id")).rows;
+ assert.deepEqual(after,before);
  assert.equal(result.status,"fee_migration_rehearsed");
  assert.equal(result.rolledBack,true);assert.equal(result.ledgerPreserved,true);assert.equal(result.paymentAuthorized,false);
  assert.ok(result.guardsChecked>=17);
