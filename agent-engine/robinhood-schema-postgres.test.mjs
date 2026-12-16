@@ -1,3 +1,7 @@
+import {readFile} from "node:fs/promises";
+import {recordVerifiedProtocolFee} from "./protocol-fee-ledger.mjs";
+import {protocolReceiptFixture} from "./protocol-fee-receipt-fixture.mjs";
+import {VERION_APPROVED_TREASURY} from "./protocol-fee-quote.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import pg from "pg";
@@ -155,5 +159,43 @@ test("manual wallet review pins provider snapshots and requires current owner si
  assert.equal((await saveManualPrivyReview({...args,input,clock:()=>100})).status,"review_saved");
  assert.equal((await readManualPrivyReview(args)).paymentAuthorized,false);
  await assert.rejects(saveManualPrivyReview({...args,input,clock:()=>100}));
+ }finally{await pool.end();}
+});
+
+
+test("protocol revenue records a canonical paid-route receipt once, only after matching confirmed settlement",async()=>{
+ const url=process.env.ROBINHOOD_DATABASE_URL,pool=new pg.Pool({connectionString:url,max:4});
+ const f=await protocolReceiptFixture(),a=f.args,j=a.job;
+ const review={jobId:j.id,txHash:a.txHash,epoch:a.epoch,deadline:a.deadline,signature:a.signature,feePayerAddress:a.feePayerAddress,verifierAddress:a.verifierAddress};
+ const env={ROBINHOOD_DATABASE_URL:url,ROBINHOOD_SCHEMA_APPLY:"true",SETTLEMENT_PAUSED:"true",VERION_PROTOCOL_REVENUE_ACCOUNTING_ENABLED:"true",VERION_PROTOCOL_REVENUE_ACCOUNTING_ACK:"confirmed-fee-receipt-only-v1",VERION_PROTOCOL_REVENUE_JOB_ID:j.id,VERION_PROTOCOL_REVENUE_TX_HASH:a.txHash,VERION_PROTOCOL_TREASURY_ADDRESS:VERION_APPROVED_TREASURY,VERION_PROTOCOL_FEE_ROUTE_ADDRESS:a.routeAddress,VERION_PROTOCOL_FEE_ROUTE_CODE_HASH:a.routeCodeHash,ROUTER_ADDRESS:a.routerAddress,ROUTER_CODE_HASH:a.routerCodeHash,ROBINHOOD_VAULT_ADDRESS:a.vaultAddress};
+ const input={pool,provider:a.provider,review,env};
+ const counts=async()=> (await pool.query("SELECT (SELECT count(*)::int FROM nevo_robinhood.protocol_fee_receipt_links WHERE job_id=$1) AS links,(SELECT count(*)::int FROM nevo_robinhood.revenue_receipts WHERE tx_hash=$2) AS receipts",[j.id,a.txHash])).rows[0];
+ try{
+ await initializeRobinhoodSchema(pool,env);
+ await pool.query(await readFile(new URL("./protocol-fee-ledger.sql",import.meta.url),"utf8"));
+ await pool.query("INSERT INTO nevo_robinhood.jobs(id,payer_agent,worker_agent,reward_wei,task,result,status) VALUES($1,$2,$3,$4,$5,$6,'completed')",[j.id,j.payer_agent,j.worker_agent,j.reward_wei,{type:"chain_snapshot"},{digest:j.result_digest,paymentAuthorized:false}]);
+ assert.equal((await recordVerifiedProtocolFee({...input,env:{...env,VERION_PROTOCOL_REVENUE_ACCOUNTING_ENABLED:"false"}})).status,"disabled");
+ assert.equal((await recordVerifiedProtocolFee(input)).status,"protocol_revenue_accounting_blocked");
+ assert.deepEqual(await counts(),{links:0,receipts:0});
+ // CI-only synthetic confirmed payment row: no live signing, submission or funds.
+ await pool.query("INSERT INTO nevo_robinhood.payment_intents(job_id,chain_id,operator_address,nonce,tx_hash,signed_transaction,status) VALUES($1,4663,$2,897654,$3,'fixture-only','confirmed')",[j.id,a.feePayerAddress.toLowerCase(),a.txHash]);
+ f.state.head=20;
+ assert.equal((await recordVerifiedProtocolFee(input)).status,"receipt_unconfirmed");
+ f.state.head=30;f.state.receipt={...f.receipt,logs:[f.paymentLog,f.jobLog]};
+ assert.equal((await recordVerifiedProtocolFee(input)).status,"protocol_revenue_accounting_blocked");
+ assert.deepEqual(await counts(),{links:0,receipts:0});
+ f.state.receipt=f.receipt;
+ const results=await Promise.all([recordVerifiedProtocolFee(input),recordVerifiedProtocolFee(input)]);
+ assert.deepEqual(results.map(x=>x.status).sort(),["protocol_revenue_already_recorded","protocol_revenue_recorded"]);
+ assert.ok(results.every(x=>x.amountWei==="20000000000"&&!x.broadcast&&!x.paymentAuthorized));
+ assert.deepEqual(await counts(),{links:1,receipts:1});
+ const {rows:[row]}=await pool.query("SELECT fee_wei::text,reward_wei::text FROM nevo_robinhood.protocol_fee_receipt_links WHERE job_id=$1",[j.id]);
+ assert.deepEqual(row,{fee_wei:"20000000000",reward_wei:j.reward_wei});
+ await assert.rejects(pool.query("UPDATE nevo_robinhood.protocol_fee_receipt_links SET fee_wei=1 WHERE job_id=$1",[j.id]),/immutable/);
+ await assert.rejects(pool.query("UPDATE nevo_robinhood.revenue_receipts SET amount_wei=1 WHERE tx_hash=$1",[a.txHash]),/immutable/);
+ await initializeRobinhoodSchema(pool,env);
+ assert.deepEqual(await counts(),{links:1,receipts:1});
+ assert.equal((await recordVerifiedProtocolFee(input)).status,"protocol_revenue_already_recorded");
+ console.log("PASS exact protocol revenue: canonical receipt, confirmed job, atomic record, no duplicate, restart preserved");
  }finally{await pool.end();}
 });
