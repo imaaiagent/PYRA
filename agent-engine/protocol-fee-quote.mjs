@@ -20,7 +20,22 @@ export function quoteVerionProtocolFee({rewardWei,maxNetworkFeeWei,treasuryAddre
  return quoteProtocolFee({rewardWei,maxNetworkFeeWei,treasuryAddress,maxTotalWei,feeBps:VERION_PROTOCOL_FEE_BPS});
 }
 
+// Approved public recipient. Pin the address and require explicit environment
+// configuration; a missing or mismatched recipient cannot produce a configured quote.
+export const VERION_APPROVED_TREASURY=getAddress("0x5eBC4D1fb9dF0018174AcdA8Ce61fB5102227644");
+function configuredTreasury(env){
+ try{
+ const a=getAddress(env.VERION_PROTOCOL_TREASURY_ADDRESS);
+ return a===VERION_APPROVED_TREASURY?a:null;
+ }catch{return null;}
+}
+export function quoteConfiguredVerionProtocolFee({rewardWei,maxNetworkFeeWei,maxTotalWei},env=process.env){
+ const treasuryAddress=configuredTreasury(env);
+ if(!treasuryAddress)throw Error("Approved treasury not configured");
+ return quoteVerionProtocolFee({rewardWei,maxNetworkFeeWei,maxTotalWei,treasuryAddress});
+}
 // Public configuration, not a receipt or a claim of revenue.
-export function protocolFeePolicy(){
- return {feeBps:VERION_PROTOCOL_FEE_BPS,feePercent:"0.2",basis:"worker_reward",chargedTo:"payer",workerRewardDeduction:false,collectionEnabled:false,treasuryConfigured:false,mode:"quote_only"};
+export function protocolFeePolicy(env=process.env){
+ const treasuryAddress=configuredTreasury(env);
+ return {feeBps:VERION_PROTOCOL_FEE_BPS,feePercent:"0.2",basis:"worker_reward",chargedTo:"payer",workerRewardDeduction:false,collectionEnabled:false,treasuryConfigured:treasuryAddress!==null,treasuryAddress,mode:"quote_only"};
 }
