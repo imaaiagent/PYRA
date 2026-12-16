@@ -223,7 +223,7 @@ http.createServer(async(req,res)=>{
       recorded=n.n;status="journal_available";
      }
     }catch{}
-    return send(200,{...reviewed,consentJournal:{status,recorded,paymentAuthorized:false,broadcast:false,executionReady:false}});
+    return send(200,{...reviewed,consentJournal:{status,recorded,consentUIEnabled:process.env.STANDARD_PRIVY_CONSENT_UI_ENABLED==="true"&&process.env.STANDARD_PRIVY_PRODUCTION_CONSENT_PREVIEW_ENABLED==="true"&&process.env.STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ENABLED==="true"&&process.env.STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ACK==="consent-evidence-only-v1"&&process.env.SETTLEMENT_PAUSED==="true",paymentAuthorized:false,broadcast:false,executionReady:false}});
    }
    let body="";for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096)return send(413,{error:"Too large"});}
    return send(200,await saveManualPrivyReview({...args,input:JSON.parse(body)}));
