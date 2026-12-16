@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import pg from "pg";
 import {readFile} from "node:fs/promises";
 import {createHash} from "node:crypto";
-import {Wallet,Interface,keccak256,id,ZeroAddress} from "ethers";
+import {Wallet,Interface,Transaction,keccak256,id,ZeroAddress} from "ethers";
 import {initializeRobinhoodSchema} from "./robinhood-schema.mjs";
 import {manualPrivyReviewMessage} from "./standard-privy-manual-review.mjs";
 import {standardPrivyExternalId} from "./standard-privy-sign-only.mjs";
 import {privySnapshotDigest} from "./standard-privy-readonly.mjs";
 import {prepareLockedPrivyProductionConsent,saveLockedPrivyProductionConsent,preflightPrivyProductionConsent} from "./standard-settlement-identity.mjs";
-import {ROUTER_ABI} from "./router-settlement.mjs";
+import {ROUTER_ABI,routerTypedData} from "./router-settlement.mjs";
+import {rehearsePrivyAccounting} from "./standard-privy-accounting-fixture.mjs";
 
 test("full paused consent challenge, owner signature and durable journal using PostgreSQL and isolated RPC/provider fixtures",async t=>{
  const url=process.env.ROBINHOOD_PRIVY_TEST_DATABASE_URL;
@@ -75,7 +76,11 @@ test("full paused consent challenge, owner signature and durable journal using P
  await assert.rejects(prepareLockedPrivyProductionConsent(args),/already recorded/);
  await pool.query(await readFile(new URL("./privy-execution-journal.sql",import.meta.url),"utf8"));
  const attemptSql="INSERT INTO nevo_robinhood.privy_execution_attempts(job_id,proof_digest,gas_wallet,nonce,envelope_digest,maximum_fee_wei,prepared_at) VALUES($1,$2,$3,$4,$5,$6,$7)";
- const attempt=[jobId,row.proof_digest,b.gasWallet,0,id("envelope"),500,1001];
+ const typed=routerTypedData({routerAddress:b.router,job:{id:jobId,payer_agent:agentId,worker_agent:worker,reward_wei:"1000",result_digest:digest},epoch:draft.epoch,deadline:draft.deadline});
+ const verifierSignature=await verifier.signTypedData(typed.domain,typed.types,typed.message);
+ const tx={type:2,chainId:4663n,to:b.router,value:0n,nonce:0,gasLimit:500n,maxFeePerGas:1n,maxPriorityFeePerGas:0n,data:abi.encodeFunctionData("settle",[typed.message,verifierSignature]),accessList:[]};
+ const unsigned=Transaction.from(tx).unsignedSerialized;
+ const attempt=[jobId,row.proof_digest,b.gasWallet,0,keccak256(unsigned),500,1001];
  await assert.rejects(pool.query(attemptSql,[...attempt.slice(0,5),501,1001]),/consent mismatch/);
  await assert.rejects(pool.query(attemptSql,[...attempt.slice(0,6),draft.consent.expiresAt]),/consent mismatch/);
  const attempts=await Promise.allSettled([pool.query(attemptSql,attempt),pool.query(attemptSql,attempt)]);
@@ -94,13 +99,25 @@ test("full paused consent challenge, owner signature and durable journal using P
 
  await assert.rejects(pool.query("UPDATE nevo_robinhood.privy_execution_hashes SET tx_hash=$2 WHERE job_id=$1",[jobId,id("replacement")]),/immutable/);
  const receiptSql="INSERT INTO nevo_robinhood.privy_execution_receipts(job_id,tx_hash,status,block_number,block_hash,actual_fee_wei) VALUES($1,$2,$3,$4,$5,$6)";
- const receipt=[jobId,txHash,"reverted_receipt_observed",110,id("receipt block"),20];
+ const blockHash=id("receipt block"),headHash=id("later head");
+ const receipt=[jobId,txHash,"settlement_receipt_observed",110,blockHash,400];
  await assert.rejects(pool.query(receiptSql,[...receipt.slice(0,5),501]),/receipt mismatch/);
- await pool.query(receiptSql,receipt);
+ const pabi=new Interface(["event NevoPayment(uint256 indexed from,uint256 indexed to,uint256 amount)"]);
+ const event=(a,i,name,args)=>({address:a,...i.encodeEventLog(i.getEvent(name),args)});
+ const m=typed.message,logs=[event(b.router,abi,"JobSettled",[m.jobId,BigInt(m.payer),BigInt(m.worker),BigInt(m.reward),m.evidenceDigest,BigInt(m.epoch),typed.digest]),event(b.vault,pabi,"NevoPayment",[BigInt(m.payer),BigInt(m.worker),BigInt(m.reward)])];
+ const chain={...provider,getBlock:async n=>n===100?head:n===110?{number:110,timestamp:1100,hash:blockHash}:{number:130,timestamp:1130,hash:headHash},
+ getTransaction:async()=>({...tx,hash:txHash,from:b.gasWallet,blockHash,blockNumber:110}),
+ getTransactionReceipt:async()=>({hash:txHash,blockHash,blockNumber:110,from:b.gasWallet,to:b.router,status:1,logs,confirmations:async()=>21}),
+ send:async method=>method==="eth_getTransactionByHash"?{hash:txHash,blockHash,blockNumber:"0x6e",type:"0x2",chainId:"0x1237",gas:"0x1f4",maxFeePerGas:"0x1",maxPriorityFeePerGas:"0x0"}:{transactionHash:txHash,blockHash,blockNumber:"0x6e",type:"0x2",gasUsed:"0x190",effectiveGasPrice:"0x1",gasUsedForL1:"0x10",status:"0x1"}};
+ const observed=await reviewJournaledPrivyReceipt({...recoveryArgs,provider:chain});assert.equal(observed.status,"settlement_receipt_observed");
+ const accountingArgs={...recoveryArgs,provider:chain,env:{...recoveryEnv,STANDARD_PRIVY_ACCOUNTING_FIXTURE_ENABLED:"true",ROBINHOOD_PRIVY_TEST_DATABASE_URL:url}};
+ const accounting=await rehearsePrivyAccounting(accountingArgs);assert.equal(accounting.status,"fixture_accounting_recorded");assert.equal(accounting.jobCompleted,true);assert.equal(accounting.broadcast,false);
+ const repeat=await rehearsePrivyAccounting(accountingArgs);assert.equal(repeat.status,"fixture_already_recorded");assert.equal(repeat.accountingUpdated,false);
  await assert.rejects(pool.query(receiptSql,receipt));
  await assert.rejects(pool.query("DELETE FROM nevo_robinhood.privy_execution_receipts WHERE job_id=$1",[jobId]),/immutable/);
  await assert.rejects(pool.query(attemptSql,[jobId,row.proof_digest,b.gasWallet,1,id("replacement"),500,1002]));
- const {rows:[counts]}=await pool.query("SELECT (SELECT count(*)::int FROM nevo_robinhood.router_intents) AS vouchers,(SELECT count(*)::int FROM nevo_robinhood.confirmed_job_payments) AS payments");assert.deepEqual(counts,{vouchers:0,payments:0});
+ const {rows:[counts]}=await pool.query("SELECT (SELECT count(*)::int FROM nevo_robinhood.router_intents) AS vouchers,(SELECT count(*)::int FROM nevo_robinhood.confirmed_job_payments) AS payments");assert.deepEqual(counts,{vouchers:0,payments:1});
+ const {rows:[completed]}=await pool.query("SELECT status FROM nevo_robinhood.jobs WHERE id=$1",[jobId]);assert.equal(completed.status,"completed");
  }finally{await pool.end();}
 });
 
