@@ -17,6 +17,7 @@ import {walletReportPilotEnabled,walletReportPaymentEnabled} from "./wallet-repo
 import {ownedAgent,ownerDirectory,ownerDetail} from "./owner-dashboard.mjs";
 import {readManualPrivyReview,saveManualPrivyReview,installManualPrivyReviewSchema} from "./standard-privy-manual-review.mjs";
 import {installPrivyConsentSchema} from "./standard-privy-consent-schema.mjs";
+import {prepareLockedPrivyProductionConsent,saveLockedPrivyProductionConsent} from "./standard-settlement-identity.mjs";
 import {updateExistingQuotas} from "./delegation-quotas.mjs";
 import {configureSettlement,settlementConsentError} from "./settlement-config.mjs";
 import {configureMatching,matchExternalJob} from "./external-matching.mjs";
@@ -227,6 +228,21 @@ http.createServer(async(req,res)=>{
    let body="";for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096)return send(413,{error:"Too large"});}
    return send(200,await saveManualPrivyReview({...args,input:JSON.parse(body)}));
   }catch{return send(403,{error:"Gas wallet review unavailable or rejected"});}
+ }
+ const consentRoute=/^\/my-agents\/([1-9][0-9]{0,77})\/privy-job-consent$/.exec(req.url);
+ if(consentRoute&&["GET","POST"].includes(req.method)){
+  if(!authorized(req.headers.authorization))return send(401,{error:"Unauthorized"});
+  if(process.env.STANDARD_PRIVY_CONSENT_UI_ENABLED!=="true")return send(404,{error:"Consent unavailable"});
+  const owner=req.headers["x-nevo-owner"];if(typeof owner!=="string"||!/^0x[0-9a-f]{40}$/.test(owner))return send(401,{error:"Owner required"});
+  try{
+   if(req.method==="GET")return send(200,await prepareLockedPrivyProductionConsent({pool,provider:rpc,sessionOwner:owner,agentId:consentRoute[1]}));
+   let body="";for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096)return send(413,{error:"Too large"});}
+   const x=JSON.parse(body);
+   if(Object.keys(x??{}).sort().join(",")!=="consent,deadline,epoch,evidenceDigest,signature"||
+    Object.keys(x.consent??{}).sort().join(",")!=="chainId,expiresAt,gasWallet,jobId,maxGasWei,owner,payer,rewardWei,router,routerCodeHash,vault,verifier,worker"||
+    x.consent.payer!==consentRoute[1]||x.consent.expiresAt!==x.deadline||!Number.isSafeInteger(x.deadline))return send(400,{error:"Invalid consent request"});
+   return send(200,await saveLockedPrivyProductionConsent({pool,provider:rpc,sessionOwner:owner,consent:x.consent,deadline:x.deadline,epoch:x.epoch,evidenceDigest:x.evidenceDigest,signature:x.signature}));
+  }catch{return send(403,{error:"Consent unavailable or rejected. No payment executed."});}
  }
  const ownerRoute=/^\/my-agents(?:\/([1-9][0-9]{0,77}))?$/.exec(req.url);
  if(req.method==="GET"&&ownerRoute){
