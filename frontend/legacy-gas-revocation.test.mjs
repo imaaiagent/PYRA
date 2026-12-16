@@ -8,11 +8,13 @@ test("verify exact owner revoke and next epoch event",()=>{const plan=buildLegac
 test("escrow withdrawal is owner-only, exact amount, zero attached value and disabled gas policy",async()=>{
  const code="0x6000",args={...input,codeHash:keccak256(code)},block={number:10,hash:"0x"+"11".repeat(32)};
  let relayer=ZeroAddress,bounty=0n,escrow=5n;
- const provider={getNetwork:async()=>({chainId:4663n}),getBlock:async()=>block,getCode:async address=>address===args.gasWallet?"0x":code,estimateGas:async tx=>{assert.equal(tx.from,args.owner);assert.equal(tx.value,"0x0");return 3n;},getFeeData:async()=>({maxFeePerGas:1n})};
+ const provider={getNetwork:async()=>({chainId:4663n}),getBlock:async()=>block,getCode:async address=>address===args.gasWallet?"0x":code,estimateGas:async tx=>{assert.equal(tx.from,args.owner);assert.equal(tx.value,"0x0");return 3n;},getFeeData:async()=>({gasPrice:1n,maxFeePerGas:1n})};
  const contractFactory=address=>address===args.vault?{agents:async()=>({owner:args.owner,operator:args.router})}:{vault:async()=>args.vault,policy:async()=>({owner:args.owner,epoch:2n}),gasPolicies:async()=>({relayer,bounty}),gasBalances:async()=>escrow};
  const plan=await inspectLegacyEscrowWithdrawal({...args,provider,contractFactory});
  const w=new Interface(["function withdrawGas(uint256 payer,uint256 amount)","event GasWithdrawn(uint256 indexed payer,address indexed owner,uint256 amount)"]);
- assert.equal(plan.status,"withdrawal_available");assert.equal(plan.amountWei,"5");assert.equal(plan.estimatedFeeWei,"3");assert.equal(plan.paymentAuthorized,false);assert.deepEqual(Array.from(w.decodeFunctionData("withdrawGas",plan.transaction.data)),[2n,5n]);
+ assert.equal(plan.status,"withdrawal_available");assert.equal(plan.amountWei,"5");assert.equal(plan.estimatedFeeWei,"3");assert.equal(plan.suggestedFeeEnvelopeWei,"3");assert.equal(plan.economical,true);
+ const high=await inspectLegacyEscrowWithdrawal({...args,provider:{...provider,getFeeData:async()=>({gasPrice:1n,maxFeePerGas:20n})},contractFactory});assert.equal(high.estimatedFeeWei,"3");assert.equal(high.suggestedFeeEnvelopeWei,"60");assert.equal(high.economical,false);
+ const missing=await inspectLegacyEscrowWithdrawal({...args,provider:{...provider,getFeeData:async()=>({maxFeePerGas:1n})},contractFactory});assert.equal(missing.estimatedFeeWei,null);assert.equal(missing.economical,false);assert.equal(plan.paymentAuthorized,false);assert.deepEqual(Array.from(w.decodeFunctionData("withdrawGas",plan.transaction.data)),[2n,5n]);
  const actual={chainId:4663n,from:plan.owner,to:plan.router,value:0n,data:plan.transaction.data};
  const event=(owner,amount)=>({address:plan.router,...w.encodeEventLog(w.getEvent("GasWithdrawn"),[2n,owner,amount])});
  const receipt={status:1,logs:[event(plan.owner,5n)]};
