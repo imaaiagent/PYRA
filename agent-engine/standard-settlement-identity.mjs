@@ -127,7 +127,12 @@ export function reviewPrivyProductionCandidate({binding,consent,epoch,evidenceDi
 // No persistence, reservation, voucher signing, wallet signing or broadcast.
 // In particular, no estimated fee is promoted into a guaranteed mainnet bound.
 const previewExecutionFlags=["ROBINHOOD_SETTLEMENT_RELEASE","PAYMENT_EXECUTION_ENABLED","SETTLEMENT_EXECUTION_ENABLED","SETTLEMENT_AUTO_APPROVAL_ENABLED","NATIVE_SETTLEMENT_EXECUTION_ENABLED","NATIVE_AUTONOMOUS_EXECUTION_ENABLED","LOCAL_SETTLEMENT_PILOT_ENABLED","RESEARCH_MANUAL_SETTLEMENT_ENABLED","WALLET_REPORT_MANUAL_SETTLEMENT_ENABLED","ROUTER_RUNTIME_ENABLED","ROUTER_BROADCAST_PILOT_ENABLED","ROUTER_ISSUER_WORKER_ENABLED","ROUTER_RELAYER_WORKER_ENABLED","STANDARD_AGENT_EXECUTION_ENABLED","STANDARD_KMS_SIGNING_PILOT_ENABLED","STANDARD_PRIVY_SIGN_ONLY_PILOT_ENABLED","STANDARD_PRIVY_AUTH_TRANSPORT_ENABLED","STANDARD_PRIVY_ENFORCEMENT_PROBE_ENABLED","STANDARD_GAS_WALLET_PROVISIONING_ENABLED","SIGNER_PROVISIONING_PILOT_ENABLED"];
-export async function reviewLockedPrivyProductionJob({pool,provider,env=process.env,sessionOwner,consent:c,epoch,evidenceDigest,signature,deadline}){
+export async function reviewLockedPrivyProductionJob(args){return lockedPrivyProductionJob(args,false);}
+ // The journal records evidence, not permission to issue or sign a voucher.
+ // Explicit opt-in and a separately installed schema are required.
+ export async function saveLockedPrivyProductionConsent(args){return lockedPrivyProductionJob(args,true);}
+ async function lockedPrivyProductionJob({pool,provider,env=process.env,sessionOwner,consent:c,epoch,evidenceDigest,signature,deadline},persist){
+ if(persist&&(env.STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ENABLED!=="true"||env.STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ACK!=="consent-evidence-only-v1"))throw Error("Production consent journal disabled");
  if(env.STANDARD_PRIVY_PRODUCTION_CONSENT_PREVIEW_ENABLED!=="true"||env.SETTLEMENT_PAUSED!=="true"||
  env.STANDARD_AGENT_LOCAL_TEST==="true"||env.EXTERNAL_AGENT_ACCESS_MODE!=="pilot"||
  env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||previewExecutionFlags.some(k=>env[k]==="true")||
@@ -147,6 +152,8 @@ export async function reviewLockedPrivyProductionJob({pool,provider,env=process.
  const {rows:[aa]}=await client.query("SELECT to_regclass('nevo_robinhood.agent_aa_attempts') IS NOT NULL AS present");
  if(activity?.blocked!==false||typeof aa?.present!=="boolean")throw Error("Conflicting settlement activity");
  if(aa.present){const {rows:[r]}=await client.query("SELECT EXISTS(SELECT 1 FROM nevo_robinhood.agent_aa_attempts) AS blocked");if(r?.blocked!==false)throw Error("Conflicting AA activity");}
+ const locked=await client.query("SELECT id FROM nevo_robinhood.jobs WHERE id=$1 FOR UPDATE",[c.jobId]);
+ if(locked.rowCount!==1)throw Error("Missing locked job");
  const candidate=await prepareRouterCandidate({pool:client,provider,routerAddress:c.router,routerCodeHash:c.routerCodeHash,vaultAddress:c.vault,jobId:c.jobId,sessionOwner,deadline});
  const head=candidate.head,at={blockTag:head.number};
  verifyPrivyProductionConsent({binding,consent:c,epoch,evidenceDigest,signature,now:head.timestamp});
@@ -167,7 +174,15 @@ export async function reviewLockedPrivyProductionJob({pool,provider,env=process.
  policyDigest:pr.policyDigest,walletDigest:wr.walletDigest,routerCodeHash:keccak256(code),epoch:String(p.epoch),policyExpiresAt:Number(p.terms.expiresAt),
  recipientAllowed:allowed,legacyGasDisabled:g.bounty===0n&&addr(g.relayer)===ZeroAddress&&escrow===0n,
  owner:a.owner,vaultOperator:a.operator,gasWallet:binding.gasWallet,verifier:p.terms.verifier,remainingRewardWei:caps.maxPaymentWei,gasWalletBalanceWei:String(balance),estimatedGasWei:null}});
+ if(persist){
+ const latest=await provider.getBlock("latest");
+ if(!latest?.hash||!Number.isSafeInteger(latest.timestamp)||latest.timestamp<head.timestamp||latest.timestamp-head.timestamp>30||latest.timestamp>=deadline||latest.timestamp>=c.expiresAt)throw Error("Consent review stale");
+ const fresh=await router.policy(c.payer,{blockTag:latest.number});
+ if(String(fresh.epoch)!==epoch||addr(fresh.owner)!==addr(c.owner)||addr(fresh.terms.verifier)!==addr(c.verifier)||fresh.terms.expiresAt<BigInt(deadline)||(await provider.getBlock(latest.number))?.hash!==latest.hash||(await provider.getBlock(head.number))?.hash!==head.hash)throw Error("Policy changed before consent persistence");
+ const saved=await client.query("INSERT INTO nevo_robinhood.privy_production_consents(job_id,payer_agent,epoch,evidence_digest,consent,signature,proof_digest,policy_digest,wallet_digest,reviewed_block,reviewed_block_hash,reviewed_at,expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",[c.jobId,c.payer,epoch,evidenceDigest,JSON.stringify(c),signature.toLowerCase(),result.proofDigest,binding.policyDigest,binding.walletDigest,head.number,head.hash,head.timestamp,c.expiresAt]);
+ if(saved.rowCount!==1)throw Error("Consent evidence not persisted");
+ }
  await client.query("COMMIT");
- return result;
+ return persist?{...result,status:"production_consent_recorded",blockers:result.blockers.filter(x=>x!=="locked_production_consent_journal_required"),paymentAuthorized:false,broadcast:false,executionReady:false}:result;
  }catch(e){await client.query("ROLLBACK").catch(()=>{});throw e;}finally{client.release();}
 }
