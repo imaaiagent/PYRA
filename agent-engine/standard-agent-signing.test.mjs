@@ -1,12 +1,12 @@
 import test from "node:test";import assert from "node:assert/strict";
-import {Wallet,Transaction,Interface,toBeHex,id} from "ethers";
+import {Wallet,Transaction,Interface,toBeHex,id,keccak256} from "ethers";
 import {ROUTER_ABI,routerTypedData} from "./router-settlement.mjs";
 import {standardAgentConsentMessage,standardAgentSigningDigest,assembleStandardAgentSignature,verifyStandardSignedTransaction} from "./standard-agent-signing.mjs";
 const addr=n=>"0x"+String(n).repeat(40),abi=new Interface(ROUTER_ABI);
 function der(sig){const int=v=>{let b=Buffer.from(toBeHex(BigInt(v)).slice(2),"hex");if(b[0]&128)b=Buffer.concat([Buffer.from([0]),b]);return Buffer.concat([Buffer.from([2,b.length]),b]);};const b=Buffer.concat([int(sig.r),int(sig.s)]);return Buffer.concat([Buffer.from([48,b.length]),b]);}
 async function fixture(){
  const owner=Wallet.createRandom(),verifier=Wallet.createRandom(),wallet=Wallet.createRandom();
- const c={chainId:4663,owner:owner.address,vault:addr(1),router:addr(2),routerCodeHash:"0x"+"ab".repeat(32),verifier:verifier.address,gasWallet:wallet.address,jobId:"40000000-0000-4000-8000-000000000001",payer:"2",worker:"1",rewardWei:"100",maxGasWei:"1000000",expiresAt:1000};
+ const c={chainId:4663,owner:owner.address,vault:addr(1),router:addr(2),routerCodeHash:keccak256("0x6000"),verifier:verifier.address,gasWallet:wallet.address,jobId:"40000000-0000-4000-8000-000000000001",payer:"2",worker:"1",rewardWei:"100",maxGasWei:"1000000",expiresAt:1000};
  const typed=routerTypedData({routerAddress:c.router,job:{id:c.jobId,payer_agent:c.payer,worker_agent:c.worker,reward_wei:c.rewardWei,result_digest:"cd".repeat(32)},epoch:1,deadline:500});
  const verifierSignature=await verifier.signTypedData(typed.domain,typed.types,typed.message),ownerSignature=await owner.signMessage(standardAgentConsentMessage(c));
  const tx={type:2,chainId:4663,to:c.router,nonce:0,value:0n,data:abi.encodeFunctionData("settle",[typed.message,verifierSignature]),gasLimit:50000n,maxFeePerGas:10n,maxPriorityFeePerGas:1n,accessList:[]};
@@ -97,7 +97,7 @@ test("authenticated Privy transport signs only exact reviewed request with P256 
 });
 
 import {privyProductionConsentMessage,privyJobConsentMessage} from "./standard-settlement-identity.mjs";
-import {reviewRecordedPrivyConsent,reviewPrivySigningEnvelope,reviewPrivySignedFixture,rehearsePrivyProductionRequest} from "./standard-privy-production-signing.mjs";
+import {reviewRecordedPrivyConsent,reviewPrivySigningEnvelope,reviewPrivySignedFixture,rehearsePrivyProductionRequest,quoteReviewedPrivySettlement} from "./standard-privy-production-signing.mjs";
 test("production journal and exact voucher bind isolated Privy signing review without live signing or broadcast",async()=>{
  const f=await fixture(),c=f.args.consent,epoch="1",evidenceDigest=f.args.typed.message.evidenceDigest;
  const binding={provider:"privy",state:"identity_reviewed",agentId:c.payer,owner:c.owner,vault:c.vault,router:c.router,gasWallet:c.gasWallet,routerCodeHash:c.routerCodeHash,appId:"app",walletId:"wallet",policyId:"policy",policyDigest:id("policy"),walletDigest:id("wallet"),signerId:"runtime",policyOwnerId:"admin"};
@@ -108,6 +108,24 @@ test("production journal and exact voucher bind isolated Privy signing review wi
  const observation={now:100,chainId:4663,block:100,blockHash:head.hash,canonical:true,evidenceRechecked:true,noConflictingPayments:true,providerSnapshotsMatch:true,policyDigest:binding.policyDigest,walletDigest:binding.walletDigest,routerCodeHash:c.routerCodeHash,epoch,policyExpiresAt:600,recipientAllowed:true,legacyGasDisabled:true,owner:c.owner,vaultOperator:c.router,gasWallet:c.gasWallet,verifier:c.verifier,remainingRewardWei:"100",gasWalletBalanceWei:"1000000",estimatedGasWei:null,journalBlockCanonical:true,journalBlockHash:journal.reviewed_block_hash,isolatedFixture:true,gasWalletCode:"0x",nonce:0,pendingNonce:0};
  const args={binding,journal,candidate,observation,unsigned:f.args.unsigned,verifierSignature:f.args.verifierSignature,fee:{model:"isolated_fixture",additionalFeeUpperBoundWei:100n},env:{STANDARD_AGENT_LOCAL_TEST:"true",STANDARD_PRIVY_SIGNING_REHEARSAL_ENABLED:"true",SETTLEMENT_PAUSED:"true"}};
  assert.equal(reviewRecordedPrivyConsent(args).status,"production_consent_reviewed");
+ const feeInterface=new Interface(["function gasEstimateComponents(address,bool,bytes) returns(uint64,uint64,uint256,uint256)"]);
+ const quoteEnv={STANDARD_PRIVY_EXACT_FEE_QUOTE_ENABLED:"true",SETTLEMENT_PAUSED:"true",STANDARD_PRIVY_CREDENTIAL_SCOPE:"read_only"};
+ const quoteProvider={getNetwork:async()=>({chainId:4663n}),getBlock:async()=>head,getCode:async address=>address.toLowerCase()===c.gasWallet.toLowerCase()?"0x":"0x6000",getBalance:async()=>1000000n,getTransactionCount:async()=>0,getFeeData:async()=>({maxFeePerGas:10n,maxPriorityFeePerGas:1n}),send:async(method,[tx,tag])=>{
+  assert.equal(tag,"0x64");assert.equal(tx.from,c.gasWallet.toLowerCase());
+  if(method==="eth_estimateGas"){assert.equal(tx.to,c.router.toLowerCase());assert.equal(tx.data,f.tx.data);return "0xc350";}
+  assert.equal(method,"eth_call");const [to,creation,data]=feeInterface.decodeFunctionData("gasEstimateComponents",tx.data);assert.equal(to.toLowerCase(),c.router.toLowerCase());assert.equal(creation,false);assert.equal(data,f.tx.data);
+  return feeInterface.encodeFunctionResult("gasEstimateComponents",[50000n,10000n,5n,20n]);
+ }};
+ const quoteArgs={binding,journal,candidate,observation,verifierSignature:f.args.verifierSignature,provider:quoteProvider,env:quoteEnv};
+ const quote=await quoteReviewedPrivySettlement(quoteArgs);
+ assert.equal(quote.status,"exact_settlement_fee_quoted");assert.equal(quote.parentGasUnits,"10000");assert.equal(quote.executionGasUnits,"40000");assert.equal(quote.estimatedFeeWei,"250000");assert.equal(quote.suggestedGasLimit,"60000");assert.equal(quote.suggestedFeeEnvelopeWei,"600000");assert.equal(quote.withinOwnerCap,true);assert.equal(quote.walletCoversSuggestedEnvelope,true);
+ for(const key of ["paymentAuthorized","broadcast","executionReady","mainnetFeeBoundVerified"])assert.equal(quote[key],false);
+ const high=await quoteReviewedPrivySettlement({...quoteArgs,provider:{...quoteProvider,getFeeData:async()=>({maxFeePerGas:100n,maxPriorityFeePerGas:1n})}});
+ assert.equal(high.withinOwnerCap,false);assert.equal(high.walletCoversSuggestedEnvelope,false);
+ for(const change of [{STANDARD_PRIVY_EXACT_FEE_QUOTE_ENABLED:"false"},{STANDARD_PRIVY_AUTH_TRANSPORT_ENABLED:"true"},{PAYMENT_EXECUTION_ENABLED:"true"},{STANDARD_PRIVY_CREDENTIAL_SCOPE:"full_access"}])await assert.rejects(quoteReviewedPrivySettlement({...quoteArgs,env:{...quoteEnv,...change}}));
+ for(const change of [{getNetwork:async()=>({chainId:1n})},{getBlock:async()=>({...head,hash:id("changed")})},{getCode:async()=>"0x6001"},{getTransactionCount:async(_,tag)=>tag==="pending"?1:0},{getBalance:async()=>1n},{send:async()=>{throw Error("RPC unavailable");}}])await assert.rejects(quoteReviewedPrivySettlement({...quoteArgs,provider:{...quoteProvider,...change}}));
+ await assert.rejects(quoteReviewedPrivySettlement({...quoteArgs,verifierSignature:f.args.ownerSignature}));
+
  assert.equal(reviewPrivySigningEnvelope(args).maximumGasWei,"500100");
  const raw=await f.wallet.signTransaction(f.tx),result=reviewPrivySignedFixture(args,raw);
  assert.equal(result.signatureVerified,true);
