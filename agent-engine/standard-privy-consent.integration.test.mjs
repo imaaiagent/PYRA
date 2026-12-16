@@ -74,7 +74,14 @@ test("full paused consent challenge, owner signature and durable journal using P
  assert.equal(saved.status,"production_consent_recorded");assert.equal(saved.paymentAuthorized,false);assert.equal(saved.broadcast,false);assert.equal(saved.executionReady,false);
  const {rows:[row]}=await pool.query("SELECT * FROM nevo_robinhood.privy_production_consents WHERE job_id=$1",[jobId]);assert.equal(row.proof_digest,id(draft.message));
  await assert.rejects(prepareLockedPrivyProductionConsent(args),/already recorded/);
- await pool.query(await readFile(new URL("./privy-execution-journal.sql",import.meta.url),"utf8"));
+ const migrationEnv={...env,STANDARD_PRIVY_EXECUTION_SCHEMA_ENABLED:"true",STANDARD_PRIVY_EXECUTION_SCHEMA_ACK:"privy-execution-journal-v1",STANDARD_PRIVY_PRODUCTION_CONSENT_PREVIEW_ENABLED:"false",STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ENABLED:"false",ROBINHOOD_DATABASE_URL:url};
+ const migrationArgs={pool,provider,env:migrationEnv};
+ await assert.rejects(installPrivyExecutionSchema({...migrationArgs,env:{...migrationEnv,STANDARD_PRIVY_SIGN_ONLY_PILOT_ENABLED:"true"}}));
+ await assert.rejects(installPrivyExecutionSchema({...migrationArgs,env:{...migrationEnv,STANDARD_PRIVY_EXECUTION_SCHEMA_ACK:"wrong"}}));
+ const migrated=await installPrivyExecutionSchema(migrationArgs);
+ assert.equal(migrated.status,"execution_schema_applied");assert.equal(migrated.ledgerPreserved,true);assert.deepEqual(migrated.counts,{attempts:0,hashes:0,receipts:0});assert.equal(migrated.executionReady,false);
+ assert.equal((await installPrivyExecutionSchema(migrationArgs)).status,"already_applied");
+
  const attemptSql="INSERT INTO nevo_robinhood.privy_execution_attempts(job_id,proof_digest,gas_wallet,nonce,envelope_digest,maximum_fee_wei,prepared_at) VALUES($1,$2,$3,$4,$5,$6,$7)";
  const typed=routerTypedData({routerAddress:b.router,job:{id:jobId,payer_agent:agentId,worker_agent:worker,reward_wei:"1000",result_digest:digest},epoch:draft.epoch,deadline:draft.deadline});
  const verifierSignature=await verifier.signTypedData(typed.domain,typed.types,typed.message);
@@ -125,6 +132,8 @@ test("full paused consent challenge, owner signature and durable journal using P
  await pool.query(await readFile(new URL("./router-intents.sql",import.meta.url),"utf8"));
  const {rows:[afterRouterSchema]}=await pool.query("SELECT count(*)::int AS count FROM nevo_robinhood.confirmed_job_payments WHERE job_id=$1 AND tx_hash=$2",[jobId,txHash]);
  assert.equal(afterRouterSchema.count,1);
+ const repeatMigration=await installPrivyExecutionSchema(migrationArgs);assert.equal(repeatMigration.ledgerPreserved,true);assert.deepEqual(repeatMigration.counts,{attempts:1,hashes:1,receipts:1});
+
  const rechecked=await rehearsePrivyAccounting(accountingArgs);assert.equal(rechecked.status,"fixture_already_recorded");assert.equal(rechecked.accountingUpdated,false);
 
  }finally{await pool.end();}
@@ -148,3 +157,5 @@ test("pilot job discovery is read-only and excludes wrong epoch, recipient and r
 });
 
 import {reviewJournaledPrivyReceipt} from "./standard-privy-journal-recovery.mjs";
+
+import {installPrivyExecutionSchema} from "./standard-privy-execution-schema.mjs";
