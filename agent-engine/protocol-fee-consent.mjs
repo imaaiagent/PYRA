@@ -15,7 +15,10 @@ function reviewedTerms({binding,consent,epoch,evidenceDigest,feeTerms,env}){
  const quote=quoteConfiguredVerionProtocolFee({rewardWei:consent.rewardWei,maxNetworkFeeWei:consent.maxGasWei,maxTotalWei:feeTerms.maxTotalWei},env);
  if(!quote.withinOwnerCap||BigInt(quote.platformFeeWei)<=0n||quote.platformFeeWei!==feeTerms.feeWei||address(feeTerms.treasuryAddress)!==quote.treasuryAddress||feeTerms.feeBps!==quote.feeBps)throw deny();
  const lines=privyJobConsentMessage({binding,consent,epoch,evidenceDigest}).split("\n");
- lines[0]="VERION Privy fee-bearing exact-job authorization v1";
+ lines[0]="VERION Privy fee-bearing exact-job authorization v2";
+ const legacyScope="One job only; no protocol fee, sponsorship, direct vault spending or other transfers.";
+ if(lines.filter(x=>x===legacyScope).length!==1)throw deny();
+ lines[lines.indexOf(legacyScope)]="One job only; exact additional protocol fee as specified below. No sponsorship, direct vault spending or other transfers.";
  lines.pop();
  return {quote,route,message:[...lines,"Paid route: "+route,"Paid route code hash: "+feeTerms.routeCodeHash,"Protocol treasury: "+quote.treasuryAddress,"Protocol fee basis points: "+quote.feeBps,"Additional protocol fee (wei): "+quote.platformFeeWei,"Maximum total cost (wei): "+quote.maximumTotalWei,"Owner total cap (wei): "+quote.ownerTotalCapWei,"The dedicated payer wallet supplies the exact protocol fee as transaction value plus network gas. Worker reward is paid from the vault without deduction. Authorize this job only; no other jobs, transfers or spending. Separate execution safeguards apply."].join("\n")};
 }
