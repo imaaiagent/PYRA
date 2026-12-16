@@ -1,3 +1,4 @@
+import {issuePrivyWorkerHandoff} from "./standard-privy-handoff.mjs";
 import {auditRouterPilot} from "./router-pilot-readiness.mjs";
 import {assertRouterServiceRole} from "./router-queue-config.mjs";
 import {runRouterRuntimeTick} from "./router-runtime-pilot.mjs";
@@ -85,6 +86,11 @@ async function runOne(type="chain_snapshot"){
 }
 try{
  await initializeRobinhoodSchema(pool);
+ // One-shot exact-job voucher issuer. Never run as a periodic signing loop.
+ if(process.env.STANDARD_PRIVY_VERIFIER_HANDOFF_WORKER_ENABLED==="true"){
+ const result=await issuePrivyWorkerHandoff({pool,provider:rpc});
+ console.log("VERION Privy verifier handoff",JSON.stringify(result));
+ }
  if(process.env.ROUTER_READINESS_AUDIT_ENABLED==="true")await auditRouterPilot({pool,provider:rpc,role:"verifier"});
  while(!stopping){
   if(process.env.ROUTER_RUNTIME_ENABLED==="true"&&Math.floor(Date.now()/15000)!==routerSlot){
