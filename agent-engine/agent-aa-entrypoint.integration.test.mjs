@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {spawn} from "node:child_process";
-import {JsonRpcProvider,Wallet,ContractFactory,parseEther,zeroPadValue,toBeHex} from "ethers";
+import {JsonRpcProvider,Wallet,ContractFactory,parseEther,zeroPadValue,toBeHex,toQuantity} from "ethers";
+import {driveAgentAttempt} from "./agent-aa-journal.mjs";
+import {packSelfFundedOperation,inspectOperationEvents} from "./agent-aa-bundler.mjs";
 const artifact=(path)=>JSON.parse(readFileSync(new URL(path,import.meta.url)));
 const pack=(a,b)=>zeroPadValue(toBeHex((a<<128n)|b),32);
 test("upstream v0.8 EntryPoint executes owner operation and charges agent prefund", {timeout:90000},async()=>{
@@ -55,7 +57,39 @@ test("upstream v0.8 EntryPoint executes owner operation and charges agent prefun
   const sessionOp={...op,nonce:await ep.getNonce(sender,0),callData:account.interface.encodeFunctionData("executeSession",[1,voucher,signature]),accountGasLimits:pack(500000n,500000n),preVerificationGas:100000n,signature:"0x"};
   const sessionDigest=await ep.getUserOpHash(sessionOp);sessionOp.signature=session.signingKey.sign(sessionDigest).serialized;
   const gasBefore=(await p.getBalance(sender))+(await ep.balanceOf(sender));
-  const settled=await (await ep.handleOps([sessionOp],await beneficiary.getAddress(),{gasLimit:3000000})).wait();
+  // Test-only transport against the actual upstream EntryPoint on Anvil.
+  // This does not claim public bundler mempool or ERC-7562 compatibility.
+  const wire={sender:sender.toLowerCase(),nonce:toQuantity(sessionOp.nonce),callData:sessionOp.callData,callGasLimit:toQuantity(500000),verificationGasLimit:toQuantity(500000),preVerificationGas:toQuantity(100000),maxFeePerGas:toQuantity(2000000000),maxPriorityFeePerGas:toQuantity(1000000000),signature:sessionOp.signature};
+  const attempt={job_id:"40000000-0000-4000-8000-000000000001",sender:wire.sender,nonce:String(sessionOp.nonce),user_op_hash:sessionDigest,operation:wire};
+  const expected={userOpHash:sessionDigest,sender:wire.sender,nonce:wire.nonce,maximumGasWei:String(1100000n*2000000000n),jobId:voucher.jobId,payer:"2",worker:"1",rewardWei:String(reward),epoch:"1",evidenceDigest:voucher.evidenceDigest,voucherDigest:await router.voucherDigest(voucher)};
+  const epAddress=await ep.getAddress(),vaultAddress=await vault.getAddress(),beneficiaryAddress=await beneficiary.getAddress();
+  let txHash,sendCount=0;
+  const inspect=async({operation,userOpHash})=>{
+   assert.deepEqual(operation,wire);assert.equal(userOpHash,sessionDigest);
+   if(!txHash)return {status:"pending",paymentConfirmed:false};
+   const receipt=await p.getTransactionReceipt(txHash);
+   if(!receipt||(await p.getBlockNumber())-receipt.blockNumber+1<12)return {status:"pending",paymentConfirmed:false};
+   assert.equal(receipt.status,1);assert.equal((await p.getBlock(receipt.blockNumber)).hash,receipt.blockHash);
+   return inspectOperationEvents({logs:receipt.logs,entryPoint:epAddress,router:routerAddress,vault:vaultAddress,expected});
+  };
+  const transport={lookup:async h=>{assert.equal(h,sessionDigest);return txHash?{transactionHash:txHash}:null;},send:async stored=>{
+   ++sendCount;assert.deepEqual(stored,wire);
+   const packed=packSelfFundedOperation(stored);assert.equal(await ep.getUserOpHash(packed),sessionDigest);
+   const sent=await ep.handleOps([packed],beneficiaryAddress,{gasLimit:3000000});txHash=sent.hash;await sent.wait();
+   throw Error("simulated response lost after inclusion");
+  }};
+  const revalidate=async({operation,userOpHash})=>{
+   const packed=packSelfFundedOperation(operation);
+   assert.equal(await ep.getUserOpHash(packed),userOpHash);
+   assert.equal(await ep.getNonce(sender,0),packed.nonce);
+   await ep.handleOps.staticCall([packed],beneficiaryAddress);return true;
+  };
+  const drive=()=>driveAgentAttempt({attempt:structuredClone(attempt),inspect,revalidate,transport,mode:"isolated-test"});
+  assert.equal((await drive()).status,"submission_uncertain");
+  assert.equal((await drive()).status,"pending");assert.equal(sendCount,1);
+  for(let i=0;i<11;i++)await p.send("evm_mine",[]);
+  const recovered=await drive();assert.equal(recovered.status,"confirmed");assert.equal(recovered.paymentConfirmed,true);assert.equal(sendCount,1);
+  const settled=await p.getTransactionReceipt(txHash);assert.equal(recovered.actualGasCostWei,String(settled.logs.flatMap(l=>{try{const e=ep.interface.parseLog(l);return e?.name==="UserOperationEvent"?[e.args]:[];}catch{return [];}})[0].actualGasCost));
   const se=settled.logs.flatMap(l=>{try{const e=ep.interface.parseLog(l);return e?.name==="UserOperationEvent"?[e.args]:[];}catch{return [];}})[0];
   assert.ok(se);assert.equal(se.success,true);assert.equal(se.userOpHash,sessionDigest);
   assert.equal((await vault.agents(1)).balance,reward);
