@@ -3,6 +3,11 @@ on:
   push:
     branches: [nevocops-robinhood-migration, review/same-nonce-recovery]
   workflow_dispatch:
+    inputs:
+      full_fork:
+        description: "Run additional full remote-state fork rehearsal (required separately before release)"
+        type: boolean
+        default: true
 permissions:
   contents: read
 jobs:
@@ -166,7 +171,12 @@ jobs:
         working-directory: agent-engine
       - run: node --test agent-aa-entrypoint.integration.test.mjs
         working-directory: agent-engine
-      - run: node --test agent-aa-entrypoint.integration.test.mjs
+      - run: timeout -k 5s 100s node --test agent-aa-entrypoint.integration.test.mjs
+        working-directory: agent-engine
+        env:
+          VERION_AA_MIRROR_TEST: "true"
+      - if: ${{ github.event_name == 'workflow_dispatch' && inputs.full_fork }}
+        run: timeout -k 5s 250s node --test agent-aa-entrypoint.integration.test.mjs
         working-directory: agent-engine
         env:
           VERION_AA_FORK_TEST: "true"

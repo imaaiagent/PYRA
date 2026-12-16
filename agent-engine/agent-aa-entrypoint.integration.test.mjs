@@ -9,13 +9,17 @@ import {packSelfFundedOperation,inspectOperationEvents} from "./agent-aa-bundler
 const artifact=(path)=>JSON.parse(readFileSync(new URL(path,import.meta.url)));
 const pack=(a,b)=>zeroPadValue(toBeHex((a<<128n)|b),32);
 const forkMode=process.env.VERION_AA_FORK_TEST==="true";
+const mirrorMode=process.env.VERION_AA_MIRROR_TEST==="true";
+assert.ok(!(forkMode&&mirrorMode));
 const forkUrl="https://rpc.mainnet.chain.robinhood.com";
 const entryPointHash="0xa4b1c865a4a45b99ebaaf4bd06e0036ad489eb521786f59765e4e6a3c0524b03";
-test(forkMode?"Robinhood mainnet fork: canonical EntryPoint and self-funded settlement":"upstream v0.8 EntryPoint executes owner operation and charges agent prefund", {timeout:forkMode?240000:90000},async()=>{
+test(forkMode?"Robinhood mainnet fork: canonical EntryPoint and self-funded settlement":mirrorMode?"Robinhood runtime mirror (fresh local state): self-funded settlement":"upstream v0.8 EntryPoint executes owner operation and charges agent prefund", {timeout:forkMode?240000:90000},async(t)=>{
  // Only the local Anvil provider below ever receives signing/broadcast requests.
  const args=["--host","127.0.0.1","--port","18547","--chain-id","4663","--silent"];
  if(forkMode)args.push("--fork-url",forkUrl,"--fork-block-number","139133011");
  const child=spawn("anvil",args,{stdio:"ignore"});
+ const watchdog=setTimeout(()=>child.kill("SIGKILL"),forkMode?220000:75000);
+ t.after(()=>{clearTimeout(watchdog);child.kill("SIGKILL");});
  const p=new JsonRpcProvider("http://127.0.0.1:18547",4663,{cacheTimeout:-1,batchMaxCount:1});
  try{
   let ready=false;
@@ -27,7 +31,16 @@ test(forkMode?"Robinhood mainnet fork: canonical EntryPoint and self-funded sett
   const local=artifact("../contracts/out/VerionAgentAccount.sol/VerionAgentAccountFactory.json");
   const accountArtifact=artifact("../contracts/out/VerionAgentAccount.sol/VerionAgentAccount.json");
   let ep;
-  if(forkMode){
+  if(mirrorMode){
+   const response=await fetch(forkUrl,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({jsonrpc:"2.0",id:1,method:"eth_getCode",params:[ENTRYPOINT_V08,"latest"]}),signal:AbortSignal.timeout(15000)});
+   const code=(await response.json()).result;
+   assert.equal(hashCode(code),entryPointHash,"Live runtime must match pin");
+   // Only copy runtime code into a fresh local state. This is NOT a state fork.
+   // Predeployed operations have no initCode and do not invoke SenderCreator.
+   await p.send("anvil_setCode",[ENTRYPOINT_V08,code]);
+   assert.equal(hashCode(await p.getCode(ENTRYPOINT_V08)),entryPointHash);
+   ep=new Contract(ENTRYPOINT_V08,epArtifact.abi,deployer);
+  }else if(forkMode){
    assert.equal(hashCode(await p.getCode(ENTRYPOINT_V08)),entryPointHash);
    ep=new Contract(ENTRYPOINT_V08,epArtifact.abi,deployer);
   }else{ep=await new ContractFactory(epArtifact.abi,epArtifact.bytecode,deployer).deploy();await ep.waitForDeployment();}
@@ -128,5 +141,5 @@ test(forkMode?"Robinhood mainnet fork: canonical EntryPoint and self-funded sett
   const replay={...sessionOp,nonce:await ep.getNonce(sender,0),signature:"0x"};
   replay.signature=session.signingKey.sign(await ep.getUserOpHash(replay)).serialized;
   await assert.rejects(ep.handleOps.staticCall([replay],await beneficiary.getAddress()));
- }finally{p.destroy();child.kill();}
+ }finally{clearTimeout(watchdog);p.destroy();child.kill("SIGKILL");}
 });
