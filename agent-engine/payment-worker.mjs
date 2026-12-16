@@ -3,6 +3,7 @@ import {probePrivyConnection} from "./standard-privy-connection.mjs";
 import {probePrivyPolicy} from "./standard-privy-policy-probe.mjs";
 import {probePrivyWallet} from "./standard-privy-wallet-probe.mjs";
 import {probePrivyEnforcement} from "./standard-privy-enforcement-probe.mjs";
+import {discoverPrivyPilotJobs} from "./standard-privy-job-discovery.mjs";
 import {auditPrivySettlement} from "./standard-privy-settlement-audit.mjs";
 import {auditStandardProduction} from "./standard-production-audit.mjs";
 import {applyStandardSchema} from "./standard-schema-migration.mjs";
@@ -77,6 +78,7 @@ try{
  if(process.env.STANDARD_PRIVY_WALLET_PROBE_ENABLED==="true")console.log("VERION Privy wallet",JSON.stringify(await probePrivyWallet({provider})));
  if(process.env.STANDARD_PRIVY_ENFORCEMENT_PROBE_ENABLED==="true")console.log("VERION Privy enforcement probe",JSON.stringify(await probePrivyEnforcement({pool,provider})));
  if(process.env.STANDARD_PRIVY_SETTLEMENT_AUDIT_ENABLED==="true")console.log("VERION Privy settlement audit",JSON.stringify(await auditPrivySettlement({pool,provider})));
+ if(process.env.STANDARD_PRIVY_JOB_DISCOVERY_ENABLED==="true")console.log("VERION Privy job discovery",JSON.stringify(await discoverPrivyPilotJobs({pool,provider})));
  if(process.env.STANDARD_PRODUCTION_AUDIT_ENABLED==="true"){
   console.log("VERION standard production audit",JSON.stringify(await auditStandardProduction({pool,provider})));
  }
