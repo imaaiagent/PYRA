@@ -82,8 +82,11 @@ export async function quoteReviewedPrivySettlement({provider,binding,journal,can
  const reviewed=reviewRecordedPrivyConsent({binding,journal,candidate,observation}),c=journal.consent,t=candidate.typed;
  if(!/^0x[0-9a-f]{130}$/i.test(verifierSignature||"")||addr(verifyTypedData(t.domain,t.types,t.message,verifierSignature))!==addr(c.verifier))throw deny();
  if((await provider.getNetwork()).chainId!==4663n)throw deny();
- const head=await provider.getBlock("latest");
- if(head?.number!==observation.block||head.hash!==observation.blockHash||head.timestamp!==observation.now||head.timestamp>=c.expiresAt||
+ // Quote at the original canonical observation, not a moving latest block.
+ const head=await provider.getBlock(observation.block);
+ const current=await provider.getBlock("latest");
+ if(!current?.hash||!head?.hash||current.number<head.number||current.timestamp<head.timestamp||current.timestamp-head.timestamp>15||current.timestamp>=c.expiresAt||
+ head.number!==observation.block||head.hash!==observation.blockHash||head.timestamp!==observation.now||head.timestamp>=c.expiresAt||
  keccak256(await provider.getCode(c.router,head.number))!==c.routerCodeHash||await provider.getCode(c.gasWallet,head.number)!=="0x")throw deny();
  const tag=toQuantity(head.number),data=abi.encodeFunctionData("settle",[t.message,verifierSignature]),from=addr(c.gasWallet);
  const tx={from,to:addr(c.router),value:"0x0",data};
