@@ -1,5 +1,8 @@
-import {getAddress,verifyMessage,id,TypedDataEncoder} from "ethers";
-import {routerTypedData} from "./router-settlement.mjs";
+import {getAddress,verifyMessage,id,TypedDataEncoder,Contract,keccak256,ZeroAddress} from "ethers";
+import {routerTypedData,prepareRouterCandidate,ROUTER_ABI} from "./router-settlement.mjs";
+import {probePrivyPolicy} from "./standard-privy-policy-probe.mjs";
+import {probePrivyWallet} from "./standard-privy-wallet-probe.mjs";
+import {remainingPolicyCaps} from "./standard-privy-settlement-audit.mjs";
 import {standardAgentConsentMessage} from "./standard-agent-signing.mjs";
 import {manualPrivyReviewMessage} from "./standard-privy-manual-review.mjs";
 import {standardPrivyExternalId} from "./standard-privy-sign-only.mjs";
@@ -118,4 +121,53 @@ export function reviewPrivyProductionCandidate({binding,consent,epoch,evidenceDi
  return {...reviewed,status:"production_consent_reviewed",voucherDigest:expected.digest,
  blockers:[...reviewed.blockers.filter(x=>x!=="production_owner_consent_required"),"locked_production_consent_journal_required","provider_enforcement_required"],
  paymentAuthorized:false,broadcast:false,executionReady:false};
+}
+
+// Paused production preview: trusted reads under the common settlement lock.
+// No persistence, reservation, voucher signing, wallet signing or broadcast.
+// In particular, no estimated fee is promoted into a guaranteed mainnet bound.
+const previewExecutionFlags=["ROBINHOOD_SETTLEMENT_RELEASE","PAYMENT_EXECUTION_ENABLED","SETTLEMENT_EXECUTION_ENABLED","SETTLEMENT_AUTO_APPROVAL_ENABLED","NATIVE_SETTLEMENT_EXECUTION_ENABLED","NATIVE_AUTONOMOUS_EXECUTION_ENABLED","LOCAL_SETTLEMENT_PILOT_ENABLED","RESEARCH_MANUAL_SETTLEMENT_ENABLED","WALLET_REPORT_MANUAL_SETTLEMENT_ENABLED","ROUTER_RUNTIME_ENABLED","ROUTER_BROADCAST_PILOT_ENABLED","ROUTER_ISSUER_WORKER_ENABLED","ROUTER_RELAYER_WORKER_ENABLED","STANDARD_AGENT_EXECUTION_ENABLED","STANDARD_KMS_SIGNING_PILOT_ENABLED","STANDARD_PRIVY_SIGN_ONLY_PILOT_ENABLED","STANDARD_PRIVY_AUTH_TRANSPORT_ENABLED","STANDARD_PRIVY_ENFORCEMENT_PROBE_ENABLED","STANDARD_GAS_WALLET_PROVISIONING_ENABLED","SIGNER_PROVISIONING_PILOT_ENABLED"];
+export async function reviewLockedPrivyProductionJob({pool,provider,env=process.env,sessionOwner,consent:c,epoch,evidenceDigest,signature,deadline}){
+ if(env.STANDARD_PRIVY_PRODUCTION_CONSENT_PREVIEW_ENABLED!=="true"||env.SETTLEMENT_PAUSED!=="true"||
+ env.STANDARD_AGENT_LOCAL_TEST==="true"||env.EXTERNAL_AGENT_ACCESS_MODE!=="pilot"||
+ env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||previewExecutionFlags.some(k=>env[k]==="true")||
+ c?.payer!==env.STANDARD_PRIVY_TEST_AGENT_ID||c?.payer!==env.ROUTER_TEST_PAYER_AGENT_ID||
+ c?.jobId!==env.STANDARD_PRIVY_TEST_JOB_ID||addr(sessionOwner)!==addr(c.owner)||
+ addr(sessionOwner)!==addr(env.ROUTER_TEST_OWNER)||!(env.EXTERNAL_AGENT_PILOT_OWNERS||"").split(",").some(x=>x.trim().toLowerCase()===addr(sessionOwner)))
+ throw Error("Production consent preview disabled");
+ if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong production chain");
+ const client=await pool.connect();
+ try{
+ await client.query("BEGIN");
+ await client.query("SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='15s'; SET LOCAL idle_in_transaction_session_timeout='30s'");
+ await client.query("SELECT pg_advisory_xact_lock(4663,8135)");
+ const binding=await readSettlementIdentity({client,agentId:c.payer});
+ if(binding?.provider!=="privy"||binding.appId!==env.STANDARD_PRIVY_APP_ID||binding.walletId!==env.STANDARD_PRIVY_TEST_WALLET_ID||binding.policyId!==env.STANDARD_PRIVY_TEST_POLICY_ID||binding.policyDigest!==env.STANDARD_PRIVY_REVIEWED_POLICY_DIGEST||binding.walletDigest!==env.STANDARD_PRIVY_REVIEWED_WALLET_DIGEST||binding.signerId!==env.STANDARD_PRIVY_EXPECTED_RUNTIME_SIGNER_ID||binding.policyOwnerId!==env.STANDARD_PRIVY_EXPECTED_POLICY_OWNER_ID||binding.routerCodeHash!==env.ROUTER_CODE_HASH||addr(binding.router)!==addr(env.ROUTER_ADDRESS)||addr(binding.vault)!==addr(env.ROBINHOOD_VAULT_ADDRESS)||addr(binding.gasWallet)!==addr(env.STANDARD_PRIVY_TEST_WALLET_ADDRESS))throw Error("Reviewed provider configuration mismatch");
+ const {rows:[activity]}=await client.query("SELECT EXISTS(SELECT 1 FROM nevo_robinhood.jobs WHERE status='approved') OR EXISTS(SELECT 1 FROM nevo_robinhood.router_intents WHERE status='reserved' OR job_id=$1) OR EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents WHERE status IN ('prepared','signed','submitted','uncertain')) OR EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts WHERE state IN ('prepared','submitted')) AS blocked",[c.jobId]);
+ const {rows:[aa]}=await client.query("SELECT to_regclass('nevo_robinhood.agent_aa_attempts') IS NOT NULL AS present");
+ if(activity?.blocked!==false||typeof aa?.present!=="boolean")throw Error("Conflicting settlement activity");
+ if(aa.present){const {rows:[r]}=await client.query("SELECT EXISTS(SELECT 1 FROM nevo_robinhood.agent_aa_attempts) AS blocked");if(r?.blocked!==false)throw Error("Conflicting AA activity");}
+ const candidate=await prepareRouterCandidate({pool:client,provider,routerAddress:c.router,routerCodeHash:c.routerCodeHash,vaultAddress:c.vault,jobId:c.jobId,sessionOwner,deadline});
+ const head=candidate.head,at={blockTag:head.number};
+ verifyPrivyProductionConsent({binding,consent:c,epoch,evidenceDigest,signature,now:head.timestamp});
+ const [pr,wr]=await Promise.all([probePrivyPolicy({provider,env:{...env,STANDARD_PRIVY_POLICY_PROBE_ENABLED:"true"}}),probePrivyWallet({provider,env:{...env,STANDARD_PRIVY_WALLET_PROBE_ENABLED:"true"}})]);
+ if(pr.rulesMatch!==true||pr.ownerMatches!==true||pr.policyDigest!==binding.policyDigest||wr.identityMatches!==true||wr.ownerMatches!==true||wr.policyMatches!==true||wr.signerMatches!==true||wr.unexported!==true||wr.active!==true||wr.notImported!==true||wr.externalIdPresent!==false||wr.walletDigest!==binding.walletDigest)throw Error("Provider snapshot changed");
+ const vault=new Contract(c.vault,["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],provider);
+ const router=new Contract(c.router,[...ROUTER_ABI,"function gasPolicies(uint256) view returns(address relayer,uint256 bounty,uint256 totalLimit,uint256 spent)","function gasBalances(uint256) view returns(uint256)"],provider);
+ const [a,p,g,escrow,allowed,code,gasCode,balance,nonce,pending]=await Promise.all([
+ vault.agents(c.payer,at),router.policy(c.payer,at),router.gasPolicies(c.payer,at),router.gasBalances(c.payer,at),
+ router.recipientAllowed(c.payer,epoch,c.worker,at),
+ provider.getCode(c.router,head.number),provider.getCode(c.gasWallet,head.number),provider.getBalance(c.gasWallet,head.number),
+ provider.getTransactionCount(c.gasWallet,"latest"),provider.getTransactionCount(c.gasWallet,"pending")]);
+ const current=await provider.getBlock("latest");
+ if(!current?.hash||!Number.isSafeInteger(current.timestamp)||current.timestamp<head.timestamp||current.timestamp-head.timestamp>30||current.timestamp>=deadline||(await provider.getBlock(head.number))?.hash!==head.hash||gasCode!=="0x"||nonce!==pending||addr(p.owner)!==addr(c.owner))throw Error("Chain or nonce changed during preview");
+ const caps=remainingPolicyCaps({agent:a,policy:p,timestamp:head.timestamp});
+ const result=reviewPrivyProductionCandidate({binding,consent:c,epoch,evidenceDigest,signature,candidate,observation:{
+ now:head.timestamp,chainId:4663,block:head.number,blockHash:head.hash,canonical:true,evidenceRechecked:true,noConflictingPayments:true,providerSnapshotsMatch:true,
+ policyDigest:pr.policyDigest,walletDigest:wr.walletDigest,routerCodeHash:keccak256(code),epoch:String(p.epoch),policyExpiresAt:Number(p.terms.expiresAt),
+ recipientAllowed:allowed,legacyGasDisabled:g.bounty===0n&&addr(g.relayer)===ZeroAddress&&escrow===0n,
+ owner:a.owner,vaultOperator:a.operator,gasWallet:binding.gasWallet,verifier:p.terms.verifier,remainingRewardWei:caps.maxPaymentWei,gasWalletBalanceWei:String(balance),estimatedGasWei:null}});
+ await client.query("COMMIT");
+ return result;
+ }catch(e){await client.query("ROLLBACK").catch(()=>{});throw e;}finally{client.release();}
 }
