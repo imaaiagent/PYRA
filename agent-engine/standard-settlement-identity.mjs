@@ -160,7 +160,13 @@ export async function prepareLockedPrivyProductionConsent({pool,provider,env=pro
  export async function reviewLockedPrivyMainnetEnvelope({pool,provider,env=process.env,sessionOwner,agentId,verifierSignature}){
  return lockedPrivyProductionJob({pool,provider,env,sessionOwner,consent:{owner:sessionOwner,payer:agentId,jobId:env.STANDARD_PRIVY_TEST_JOB_ID},verifierSignature},false,false,false,false,true);
  }
- async function lockedPrivyProductionJob({pool,provider,env=process.env,sessionOwner,consent:c,epoch,evidenceDigest,signature,deadline,verifierSignature},persist,prepare=false,preflight=false,reserve=false,quote=false){
+ // Explicit attempt staging is an internal journal operation only.
+ // It never asks Privy to sign and cannot release a transaction.
+ export async function stageLockedPrivyMainnetAttempt({pool,provider,env=process.env,sessionOwner,agentId,verifierSignature}){
+ if(env.STANDARD_PRIVY_ATTEMPT_STAGE_ENABLED!=="true"||env.STANDARD_PRIVY_ATTEMPT_STAGE_ACK!=="journal-only-v1")throw Error("Attempt staging disabled");
+ return lockedPrivyProductionJob({pool,provider,env,sessionOwner,consent:{owner:sessionOwner,payer:agentId,jobId:env.STANDARD_PRIVY_TEST_JOB_ID},verifierSignature},false,false,false,false,true,true);
+ }
+ async function lockedPrivyProductionJob({pool,provider,env=process.env,sessionOwner,consent:c,epoch,evidenceDigest,signature,deadline,verifierSignature},persist,prepare=false,preflight=false,reserve=false,quote=false,stage=false){
  if(quote&&(persist||prepare||preflight||reserve||env.STANDARD_PRIVY_MAINNET_ENVELOPE_REVIEW_ENABLED!=="true"||env.STANDARD_PRIVY_EXACT_FEE_QUOTE_ENABLED!=="true"||!hash(env.STANDARD_PRIVY_RESERVATION_PROOF_DIGEST)||env.STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED==="true"||env.STANDARD_PRIVY_CONSENT_UI_ENABLED==="true"||env.STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ENABLED==="true"||!/^0x[0-9a-f]{130}$/i.test(verifierSignature||"")))throw Error("Locked envelope review disabled");
  if(reserve&&(persist||prepare||preflight||env.STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED!=="true"||env.STANDARD_PRIVY_VOUCHER_RESERVATION_ACK!=="reserve-only-v1"||!hash(env.STANDARD_PRIVY_RESERVATION_PROOF_DIGEST)||env.STANDARD_PRIVY_CONSENT_UI_ENABLED==="true"||env.STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ENABLED==="true"))throw Error("Voucher reservation disabled");
  if(preflight&&(persist||!prepare||env.STANDARD_PRIVY_CONSENT_PREFLIGHT_ENABLED!=="true"))throw Error("Invalid preflight");
@@ -273,8 +279,20 @@ export async function prepareLockedPrivyProductionConsent({pool,provider,env=pro
  if(recorded?.hash!==reservedProof.reviewed_block_hash||recorded.timestamp!==Number(reservedProof.reviewed_at))throw Error("Recorded consent block changed");
  const {reviewReservedPrivyMainnetEnvelope}=await import("./standard-privy-production-signing.mjs");
  const checked=await reviewReservedPrivyMainnetEnvelope({provider,binding,journal:reservedProof,candidate,observation:{...observation,nonce,pendingNonce:pending,journalBlockCanonical:true,journalBlockHash:recorded.hash},verifierSignature,reservation,env});
+ if(stage){
+ if(env.STANDARD_PRIVY_ATTEMPT_STAGE_ENABLED!=="true"||env.STANDARD_PRIVY_ATTEMPT_STAGE_ACK!=="journal-only-v1"||env.STANDARD_PRIVY_HASH_RECONCILIATION_ENABLED==="true")throw Error("Attempt staging disabled");
+ const fresh=await provider.getBlock("latest");
+ if(!fresh?.hash||!Number.isSafeInteger(fresh.timestamp)||fresh.timestamp<head.timestamp||fresh.timestamp-head.timestamp>15||
+ fresh.timestamp<Number(reservation.reserved_at)||Number(reservation.deadline)-fresh.timestamp<30||
+ (await provider.getBlock(head.number))?.hash!==head.hash||
+ (await provider.getBlock(fresh.number))?.hash!==fresh.hash||
+ await provider.getTransactionCount(c.gasWallet,"latest")!==checked.nonce||
+ await provider.getTransactionCount(c.gasWallet,"pending")!==checked.nonce)throw Error("Attempt observation stale");
+ const inserted=await client.query("INSERT INTO nevo_robinhood.privy_execution_attempts(job_id,proof_digest,gas_wallet,nonce,envelope_digest,maximum_fee_wei,prepared_at) VALUES($1,$2,$3,$4,$5,$6,$7)",[c.jobId,checked.proofDigest,addr(c.gasWallet),checked.nonce,checked.envelopeDigest,checked.maximumGasWei,fresh.timestamp]);
+ if(inserted.rowCount!==1)throw Error("Attempt not persisted");
+ }
  await client.query("COMMIT");
- return {...checked,status:"locked_mainnet_envelope_reviewed",retryAllowed:false};
+ return {...checked,status:stage?"mainnet_attempt_staged_unsigned":"locked_mainnet_envelope_reviewed",retryAllowed:false};
  }
  if(reserve){
  // Keep sufficient time to verify and stage later; never reserve on an
