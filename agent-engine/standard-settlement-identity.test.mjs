@@ -77,7 +77,7 @@ test("unsigned consent challenge cannot bypass the paused journal and owner pilo
 
 import {Interface,Transaction,keccak256} from "ethers";
 import {ROUTER_ABI} from "./router-settlement.mjs";
-import {reviewReservedPrivyMainnetEnvelope,reviewPinnedPrivySignedEnvelope} from "./standard-privy-production-signing.mjs";
+import {reviewReservedPrivyMainnetEnvelope,reviewPinnedPrivySignedEnvelope,preparePinnedPrivyRequest} from "./standard-privy-production-signing.mjs";
 test("production-shaped exact fee and signed envelope review rejects reservation, gas, nonce and signer mismatch",async()=>{
  const owner=Wallet.createRandom(),gasWallet=Wallet.createRandom(),verifier=Wallet.createRandom(),a=n=>"0x"+String(n).repeat(40),code="0x6000";
  const binding={provider:"privy",state:"identity_reviewed",agentId:"2",owner:owner.address.toLowerCase(),vault:a(1),router:a(2),gasWallet:gasWallet.address.toLowerCase(),routerCodeHash:keccak256(code),appId:"app",walletId:"wallet",policyId:"policy",policyDigest:id("policy"),walletDigest:id("wallet"),signerId:"runtime",policyOwnerId:"admin"};
@@ -98,6 +98,19 @@ test("production-shaped exact fee and signed envelope review rejects reservation
  assert.equal(preview.status,"mainnet_unsigned_envelope_reviewed");assert.equal(preview.maximumGasWei,"240");
  const attempt={job_id:consent.jobId,proof_digest:journal.proof_digest,gas_wallet:binding.gasWallet,nonce:0,envelope_digest:preview.envelopeDigest,maximum_fee_wei:"240",prepared_at:200};
  const tx={type:2,chainId:4663,to:binding.router,value:0n,nonce:0,gasLimit:120n,maxFeePerGas:2n,maxPriorityFeePerGas:1n,data:new Interface(ROUTER_ABI).encodeFunctionData("settle",[typed.message,verifierSignature]),accessList:[]};
+ const unsigned=Transaction.from(tx).unsignedSerialized;
+ const requestEnv={...env,STANDARD_PRIVY_PINNED_REQUEST_REVIEW_ENABLED:"true",STANDARD_PRIVY_RESERVATION_PROOF_DIGEST:journal.proof_digest,STANDARD_PRIVY_TEST_JOB_ID:journal.job_id,STANDARD_PRIVY_TEST_AGENT_ID:"2",STANDARD_PRIVY_TEST_WALLET_ID:binding.walletId,STANDARD_PRIVY_APP_ID:binding.appId,STANDARD_PRIVY_TEST_POLICY_ID:binding.policyId};
+ const requestArgs={binding,journal,reservation,attempt,unsigned,env:requestEnv};
+ const request=preparePinnedPrivyRequest(requestArgs);
+ assert.equal(request.status,"pinned_request_prepared");assert.equal(request.walletId,binding.walletId);assert.equal(request.envelopeDigest,attempt.envelope_digest);
+ assert.equal(request.body.method,"eth_signTransaction");
+ const p=request.body.params.transaction;
+ assert.deepEqual(p,{type:2,chain_id:4663,to:Transaction.from(tx).to,data:tx.data,value:"0x0",nonce:"0x0",gas_limit:"0x78",max_fee_per_gas:"0x2",max_priority_fee_per_gas:"0x1"});
+ assert.equal(request.executionReady,false);assert.equal(request.broadcast,false);
+ for(const change of [{unsigned:Transaction.from({...tx,gasLimit:121n}).unsignedSerialized},{attempt:{...attempt,envelope_digest:id("bad")}},{env:{...requestEnv,STANDARD_PRIVY_TEST_WALLET_ID:"wrong"}},{env:{...requestEnv,STANDARD_PRIVY_AUTH_TRANSPORT_ENABLED:"true"}},{env:{...requestEnv,STANDARD_PRIVY_PINNED_REQUEST_REVIEW_ENABLED:"false"}}])assert.throws(()=>preparePinnedPrivyRequest({...requestArgs,...change}));
+ // Translate the actual request parameters in an isolated mock provider.
+ const returned=await gasWallet.signTransaction({type:p.type,chainId:p.chain_id,to:p.to,data:p.data,value:BigInt(p.value),nonce:Number(BigInt(p.nonce)),gasLimit:BigInt(p.gas_limit),maxFeePerGas:BigInt(p.max_fee_per_gas),maxPriorityFeePerGas:BigInt(p.max_priority_fee_per_gas),accessList:[]});
+ assert.equal(reviewPinnedPrivySignedEnvelope({binding,journal,reservation,attempt,raw:returned}).envelopeDigest,request.envelopeDigest);
  const raw=await gasWallet.signTransaction(tx),checked=await reviewReservedPrivyMainnetEnvelope({...args,attempt,raw});
  assert.equal(checked.status,"mainnet_signed_envelope_reviewed");assert.equal(checked.txHash,Transaction.from(raw).hash);
  assert.equal(checked.signatureVerified,true);assert.equal(checked.raw,undefined);
