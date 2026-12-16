@@ -26,3 +26,26 @@ export async function probeStandardMainnetFee({provider,router,vault,routerCodeH
  // guaranteed full-fee bound or assume that zero additional fee is safe.
  return {...result,chainId:4663,block:head.number,blockHash:head.hash,probe:"router_vault_readonly",mainnetFeeBoundVerified:false,paymentAuthorized:false,broadcast:false};
 }
+
+// Arbitrum Nitro includes parent posting costs in total child-chain gas.
+// https://docs.arbitrum.io/arbitrum-essentials/how-to-estimate-gas
+// https://docs.robinhood.com/chain/connecting/
+// This checks historical EIP-1559 receipts, not future execution permission.
+// No signing, simulation of a spend, or provider write is performed.
+const q=x=>{if(typeof x!=="string"||!/^0x(?:0|[1-9a-f][0-9a-f]*)$/.test(x)||x.length>66)throw Error("Invalid RPC quantity");return BigInt(x);};
+const h=x=>typeof x==="string"&&/^0x[0-9a-f]{64}$/.test(x);
+export async function auditStandardMainnetFeeReceipt({provider,txHash}){
+ if(!h(txHash)||(await provider.getNetwork()).chainId!==4663n)throw Error("Invalid fee audit target");
+ const [tx,r]=await Promise.all([provider.send("eth_getTransactionByHash",[txHash]),provider.send("eth_getTransactionReceipt",[txHash])]);
+ if(!tx||!r||tx.hash!==txHash||r.transactionHash!==txHash||!h(r.blockHash)||tx.blockHash!==r.blockHash||
+ tx.blockNumber!==r.blockNumber||q(tx.type)!==2n||q(r.type)!==2n||q(tx.chainId)!==4663n)throw Error("Invalid fee receipt binding");
+ const blockNumber=Number(q(r.blockNumber));
+ if(!Number.isSafeInteger(blockNumber)||blockNumber<1)throw Error("Invalid receipt block");
+ const head=await provider.getBlock("latest"),block=await provider.getBlock(blockNumber);
+ if(!head?.hash||!Number.isSafeInteger(head.number)||head.number-blockNumber+1<12||block?.hash!==r.blockHash)throw Error("Unconfirmed or noncanonical receipt");
+ const gasLimit=q(tx.gas),maxFeePerGas=q(tx.maxFeePerGas),priority=q(tx.maxPriorityFeePerGas),gasUsed=q(r.gasUsed),price=q(r.effectiveGasPrice),parentGas=q(r.gasUsedForL1);
+ if(gasLimit===0n||maxFeePerGas===0n||priority>maxFeePerGas||gasUsed===0n||gasUsed>gasLimit||price>maxFeePerGas||parentGas>gasUsed||![0n,1n].includes(q(r.status)))throw Error("Receipt exceeds signed fee envelope");
+ const fee=gasUsed*price,cap=gasLimit*maxFeePerGas;
+ if((await provider.getBlock(blockNumber))?.hash!==r.blockHash||(await provider.getBlock(head.number))?.hash!==head.hash)throw Error("Canonical block changed");
+ return {status:"historical_fee_envelope_observed",txHash,block:blockNumber,gasLimit:String(gasLimit),gasUsed:String(gasUsed),parentGasUsed:String(parentGas),executionGasUsed:String(gasUsed-parentGas),effectiveGasPriceWei:String(price),actualFeeWei:String(fee),signedFeeCapWei:String(cap),receiptWithinCap:true,mainnetFeeBoundVerified:false,paymentAuthorized:false,broadcast:false};
+}
