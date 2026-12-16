@@ -7,7 +7,7 @@ import {prepareRouterCandidate} from "./router-settlement.mjs";
 import {readSettlementIdentity} from "./standard-settlement-identity.mjs";
 import {privySnapshotDigest} from "./standard-privy-readonly.mjs";
 import {inspectFeeProviderSnapshots,probeFeeWalletIdentity} from "./protocol-fee-wallet-binding.mjs";
-const target=JSON.parse(readFileSync(new URL("../docs/protocol-fee-pilot-candidate.json",import.meta.url)));
+const target=JSON.parse(readFileSync(new URL("./protocol-fee-pilot-target.json",import.meta.url)));
 const closed={paymentAuthorized:false,broadcast:false,collectionEnabled:false,productionActivated:false,providerEnforcementVerified:false};
 const valid=x=>typeof x==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
 const addr=x=>getAddress(x).toLowerCase();
