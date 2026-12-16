@@ -26,7 +26,7 @@ export async function reconcileStoredAgentOperation({pool,provider,bundler,jobId
   const expected=expectedAgentReceipt({job,intent,attempt});
   const {rows:[outcome]}=await c.query("SELECT * FROM nevo_robinhood.agent_aa_outcomes WHERE job_id=$1",[jobId]);
   if(outcome){
-   if(outcome.user_op_hash!==expected.userOpHash||outcome.status==="confirmed"&&(job.status!=="completed"||intent.status!=="confirmed"||intent.tx_hash!==outcome.tx_hash)||outcome.status==="execution_failed"&&(job.status!=="pending"||intent.status!=="reserved"))throw Error("Stored outcome mismatch");
+   if(outcome.user_op_hash!==expected.userOpHash||outcome.status==="confirmed"&&(job.status!=="completed"||intent.status!=="confirmed"||intent.tx_hash!==outcome.tx_hash||intent.aa_user_op_hash!==outcome.user_op_hash)||outcome.status==="execution_failed"&&(job.status!=="pending"||intent.status!=="reserved"))throw Error("Stored outcome mismatch");
    await c.query("COMMIT");return {jobId,status:outcome.status,paymentConfirmed:outcome.status==="confirmed",actualGasCostWei:String(outcome.actual_gas_wei),txHash:outcome.tx_hash};
   }
   if(job.status!=="pending"||intent.status!=="reserved")throw Error("Pending intent required");
@@ -35,9 +35,8 @@ export async function reconcileStoredAgentOperation({pool,provider,bundler,jobId
   if(!["confirmed","execution_failed"].includes(result.status)||(result.status==="confirmed")!==result.paymentConfirmed)throw Error("Unexpected outcome");
   await c.query("INSERT INTO nevo_robinhood.agent_aa_outcomes(job_id,user_op_hash,tx_hash,block_number,block_hash,status,actual_gas_wei) VALUES($1,$2,$3,$4,$5,$6,$7)",[jobId,expected.userOpHash,result.txHash,result.blockNumber,result.blockHash,result.status,result.actualGasCostWei]);
   if(result.paymentConfirmed){
-   // Existing router journal has a unique tx hash: multi-job bundles sharing
-   // one hash require a later schema change; collisions roll back atomically.
-   const i=await c.query("UPDATE nevo_robinhood.router_intents SET status='confirmed',tx_hash=$2,confirmed_block=$3,gas_bounty_wei=0 WHERE job_id=$1 AND status='reserved'",[jobId,result.txHash,result.blockNumber]);
+   // The reviewed opt-in migration validates the exact AA outcome and retains direct-relay uniqueness.
+   const i=await c.query("UPDATE nevo_robinhood.router_intents SET status='confirmed',tx_hash=$2,confirmed_block=$3,gas_bounty_wei=0,aa_user_op_hash=$4 WHERE job_id=$1 AND status='reserved'",[jobId,result.txHash,result.blockNumber,expected.userOpHash]);
    const j=await c.query("UPDATE nevo_robinhood.jobs SET status='completed',approved_at=now() WHERE id=$1 AND status='pending'",[jobId]);
    if(i.rowCount!==1||j.rowCount!==1)throw Error("Accounting transition failed");
   }

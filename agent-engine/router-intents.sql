@@ -37,7 +37,7 @@ DECLARE j nevo_robinhood.jobs%ROWTYPE;
 BEGIN
  IF TG_OP='DELETE' THEN RAISE EXCEPTION 'router intent cannot be deleted'; END IF;
  IF TG_OP='UPDATE' THEN
-  IF (to_jsonb(NEW)-'status'-'tx_hash'-'confirmed_block'-'gas_bounty_wei') IS DISTINCT FROM (to_jsonb(OLD)-'status'-'tx_hash'-'confirmed_block'-'gas_bounty_wei') OR OLD.status<>'reserved' OR NEW.status<>'confirmed' OR NEW.gas_bounty_wei IS NULL THEN
+  IF (to_jsonb(NEW)-'status'-'tx_hash'-'confirmed_block'-'gas_bounty_wei'-'aa_user_op_hash') IS DISTINCT FROM (to_jsonb(OLD)-'status'-'tx_hash'-'confirmed_block'-'gas_bounty_wei'-'aa_user_op_hash') OR OLD.status<>'reserved' OR NEW.status<>'confirmed' OR NEW.gas_bounty_wei IS NULL THEN
    RAISE EXCEPTION 'router intent is immutable';
   END IF;
   RETURN NEW;
