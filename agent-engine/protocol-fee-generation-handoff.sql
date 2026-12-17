@@ -39,4 +39,14 @@ CREATE TRIGGER guard_generation_voucher BEFORE INSERT OR UPDATE OR DELETE ON nev
 DROP TRIGGER IF EXISTS guard_generation_voucher_truncate ON nevo_robinhood.protocol_fee_generation_vouchers;
 CREATE TRIGGER guard_generation_voucher_truncate BEFORE TRUNCATE ON nevo_robinhood.protocol_fee_generation_vouchers FOR EACH STATEMENT EXECUTE FUNCTION nevo_robinhood.guard_generation_voucher();
 REVOKE ALL ON nevo_robinhood.protocol_fee_generation_vouchers FROM PUBLIC;
+-- Once handoff is installed, the attempt path must have a matching voucher.
+CREATE OR REPLACE FUNCTION nevo_robinhood.require_generation_voucher() RETURNS trigger LANGUAGE plpgsql AS $guard$
+BEGIN
+ PERFORM pg_advisory_xact_lock(4663,8135);
+ IF NOT EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_generation_vouchers v WHERE v.job_id=NEW.job_id AND v.proof_digest=NEW.proof_digest AND v.voucher_digest=NEW.voucher_digest AND v.issued_at<=NEW.prepared_at)
+ THEN RAISE EXCEPTION 'Generation attempt requires journaled voucher'; END IF;
+ RETURN NEW;
+END; $guard$;
+DROP TRIGGER IF EXISTS require_generation_voucher ON nevo_robinhood.protocol_fee_generation_attempts;
+CREATE TRIGGER require_generation_voucher BEFORE INSERT ON nevo_robinhood.protocol_fee_generation_attempts FOR EACH ROW EXECUTE FUNCTION nevo_robinhood.require_generation_voucher();
 COMMIT;
