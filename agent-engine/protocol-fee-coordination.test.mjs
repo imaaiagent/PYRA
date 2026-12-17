@@ -1,3 +1,11 @@
+import {Wallet,id} from "ethers";
+import {generateKeyPairSync} from "node:crypto";
+import {feeRouteIdentity as d} from "./protocol-fee-release.mjs";
+import {routerTypedData} from "./router-settlement.mjs";
+import {buildFeeAuthorizationPreview} from "./protocol-fee-authorization-preview.mjs";
+import {recordGenerationReviewIntake} from "./protocol-fee-generation-intake.mjs";
+import {storeGenerationReviewVoucher,consumeGenerationReviewVoucher} from "./protocol-fee-generation-handoff.mjs";
+import {reconcileGenerationAccountingReview} from "./protocol-fee-generation-receipt.mjs";
 import test from "node:test";
 import {assertLegacyFeeGeneration} from "./protocol-fee-generation-fence.mjs";
 import assert from "node:assert/strict";
@@ -355,6 +363,59 @@ test("additive generation review migration preserves legacy SQL guards and accou
 
   assert.deepEqual((await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_reservations ORDER BY job_id")).rows,reservationBefore.rows);
   assert.deepEqual((await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_wallet_reviews ORDER BY job_id")).rows,reviewBefore.rows);
+  // One actual PostgreSQL flow with cryptographically valid fixture owner
+  // and verifier proofs, instead of testing each adapter against fake rows.
+  // The chain observation is synthetic and no transaction is signed or sent.
+  {
+   const t=JSON.parse(readFileSync(new URL("./protocol-fee-pilot-target.json",import.meta.url)));
+ const owner=Wallet.createRandom(),old=Wallet.createRandom(),verifier=Wallet.createRandom();
+ const binding={jobId:t.jobId,agentId:t.payerAgent,owner:owner.address,gasWallet:t.feeWalletAddress,vault:d.vault,router:d.router,routerCodeHash:d.routerCodeHash,routeAddress:d.routeAddress,routeCodeHash:d.routeCodeHash,treasury:d.treasury,rewardWei:t.rewardWei,feeWei:t.feeWei,appId:"fixture-app",walletId:"qqc98bqwoawn60bpp44dd3v0",policyId:"bh3pwdxt5thtew4k8jjvk697",signerId:"f1ojsx51vsmz3tfzyk7spy5k",policyOwnerId:"fixture-admin",policyDigest:"0x"+"11".repeat(32),walletDigest:"0x"+"22".repeat(32)};
+ const legacy={walletId:"legacy-wallet",policyId:"legacy-policy",signerId:"legacy-signer",gasWallet:old.address.toLowerCase()};
+ const typed=routerTypedData({routerAddress:d.router,job:{id:t.jobId,payer_agent:t.payerAgent,worker_agent:t.workerAgent,reward_wei:t.rewardWei,result_digest:t.evidenceDigest.slice(2)},epoch:"4",deadline:1300});
+ const candidate={jobId:t.jobId,owner:owner.address,verifier:verifier.address,head:{timestamp:1000,number:123},typed};
+ const args={binding,legacy,candidate,nonce:0,gasWalletBalanceWei:10020000000000n,now:1000};
+ const p=buildFeeAuthorizationPreview(args);
+ const pkg={ownerReview:{binding:p.binding,legacy:p.legacy,expiresAt:p.expiresAt,signature:await owner.signMessage(p.identityMessage)},consent:p.consent,feeTerms:p.feeTerms,epoch:p.epoch,evidenceDigest:p.evidenceDigest,deadline:p.deadline,ownerSignature:await owner.signMessage(p.consentMessage),approval:{terms:p.terms,signature:await owner.signMessage(p.releaseMessage)}};
+ const nextTyped=routerTypedData({routerAddress:d.router,job:{id:t.jobId,payer_agent:t.payerAgent,worker_agent:t.workerAgent,reward_wei:t.rewardWei,result_digest:t.evidenceDigest.slice(2)},epoch:"5",deadline:1620});
+ const fresh=buildFeeAuthorizationPreview({...args,now:1320,candidate:{...candidate,head:{timestamp:1320,number:145},typed:nextTyped}});
+ const freshPkg={ownerReview:{binding:fresh.binding,legacy:fresh.legacy,expiresAt:fresh.expiresAt,signature:await owner.signMessage(fresh.identityMessage)},consent:fresh.consent,feeTerms:fresh.feeTerms,epoch:fresh.epoch,evidenceDigest:fresh.evidenceDigest,deadline:fresh.deadline,ownerSignature:await owner.signMessage(fresh.consentMessage),approval:{terms:fresh.terms,signature:await owner.signMessage(fresh.releaseMessage)}};
+ const tables=["protocol_fee_wallet_reviews","protocol_fee_reservations","protocol_fee_attempts","protocol_fee_hashes","protocol_fee_outcomes","protocol_fee_receipt_links","confirmed_job_payments","router_intents","payment_intents","local_settlement_attempts","native_settlement_reservations","settlement_reservations","external_job_proposals","privy_production_consents","privy_voucher_reservations","privy_execution_attempts","standard_job_consents","agent_aa_attempts","privy_voucher_handoffs","privy_execution_hashes","privy_execution_receipts","router_relay_attempts"];
+ const observation={canonical:true,timestamp:1320,confirmedTimestamp:1305,settled:false,nonceLatest:0,noncePending:0,jobStatus:"pending",approvalPresent:false,deadline:1300,jobId:t.jobId,epoch:"4",proofDigest:p.terms.proofDigest,voucherDigest:p.voucherDigest,counts:{...Object.fromEntries(tables.map(x=>[x,0])),protocol_fee_wallet_reviews:1,protocol_fee_reservations:1}};
+ const voucherSig=await verifier.signTypedData(nextTyped.domain,nextTyped.types,nextTyped.message);
+ const envelopeObservation={canonical:true,evidenceRechecked:true,noConflictingPayments:true,providerSnapshotsMatch:true,legacyGasDisabled:true,recipientAllowed:true,now:1322,chainId:4663,routeCodeHash:d.routeCodeHash,routerCodeHash:d.routerCodeHash,epoch:"5",gasWalletBalanceWei:"10020000000000",remainingRewardWei:t.rewardWei,nonce:0,pendingNonce:0,policyExpiresAt:2000,owner:owner.address,gasWallet:binding.gasWallet,vaultOperator:d.router,verifier:verifier.address,routeRouter:d.router,routeTreasury:d.treasury,routeFeeBps:20,policyDigest:binding.policyDigest,walletDigest:binding.walletDigest,feeWalletReviewDigest:id(fresh.identityMessage)};
+ const keys=generateKeyPairSync("rsa",{modulusLength:3072,publicExponent:65537});
+ const publicKey=keys.publicKey.export({type:"spki",format:"pem"}),privateKey=keys.privateKey.export({type:"pkcs8",format:"pem"});
+ const keyDigest="0x"+createHash("sha256").update(keys.publicKey.export({type:"spki",format:"der"})).digest("hex");
+   const env={NODE_ENV:"test",VERION_COORDINATION_TEST_ONLY:"true",SETTLEMENT_PAUSED:"true",PAYMENT_EXECUTION_ENABLED:"false",SETTLEMENT_EXECUTION_ENABLED:"false",VERION_COORDINATION_TEST_DATABASE_URL:url};
+   await pool.query("INSERT INTO nevo_robinhood.jobs VALUES($1,2,1,10000000000000,'pending',NULL,$2)",[t.jobId,{digest:t.evidenceDigest.slice(2)}]);
+   await pool.query("INSERT INTO nevo_robinhood.native_job_evidence VALUES($1,$2,$3)",[t.jobId,t.evidenceDigest.slice(2),{state:"evidence_verified",paymentAuthorized:false}]);
+   await pool.query("INSERT INTO nevo_robinhood.protocol_fee_wallet_reviews(job_id,agent_id,binding,legacy_identity,review_digest,owner_signature,reviewed_at,expires_at,provider_block) VALUES($1,2,$2,$3,$4,$5,1000,1300,123)",[t.jobId,pkg.ownerReview.binding,pkg.ownerReview.legacy,id(p.identityMessage),pkg.ownerReview.signature]);
+   await pool.query("INSERT INTO nevo_robinhood.protocol_fee_reservations(job_id,proof_digest,voucher_digest,evidence_digest,consent,fee_terms,owner_signature,epoch,gas_wallet,policy_digest,wallet_digest,reward_wei,fee_wei,max_gas_wei,max_total_wei,reserved_at,deadline) VALUES($1,$2,$3,$4,$5,$6,$7,4,$8,$9,$10,10000000000000,20000000000,10000000000000,20020000000000,1000,1300)",[t.jobId,p.terms.proofDigest,p.voucherDigest,t.evidenceDigest,pkg.consent,pkg.feeTerms,pkg.ownerSignature,binding.gasWallet.toLowerCase(),binding.policyDigest,binding.walletDigest]);
+   const before=(await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_reservations WHERE job_id=$1",[t.jobId])).rows;
+   const intakeArgs={pool,env,pkg:freshPkg,owner:owner.address,observation:{...observation,block:145},now:1320};
+   const intakeRace=await Promise.all([recordGenerationReviewIntake(intakeArgs),recordGenerationReviewIntake(intakeArgs)]);
+   assert.equal(intakeRace.filter(r=>r.status==="generation_review_intake_recorded").length,1,JSON.stringify(intakeRace));
+   assert.equal(intakeRace.filter(r=>r.status==="generation_intake_already_exists").length,1);
+   const common={pool,jobId:t.jobId,owner:owner.address,now:1322,keyDigest};
+   const issued=await storeGenerationReviewVoucher({...common,env:{...env,STANDARD_PRIVY_HANDOFF_ROLE:"verifier"},publicKey,verifierSignature:voucherSig});
+   assert.equal(issued.status,"generation_review_voucher_stored");
+   const take={...common,now:1323,env:{...env,STANDARD_PRIVY_HANDOFF_ROLE:"payment"},privateKey,quote:{gasLimit:"100000",maxFeePerGas:"10000000",maxPriorityFeePerGas:"1000000"},observation:{...envelopeObservation,now:1323}};
+   const paymentRace=await Promise.all([consumeGenerationReviewVoucher(take),consumeGenerationReviewVoucher(take)]);
+   assert.equal(paymentRace.filter(r=>r.status==="generation_review_attempt_recorded").length,1,JSON.stringify(paymentRace));
+   assert.equal(paymentRace.filter(r=>r.status==="generation_attempt_requires_reconciliation").length,1);
+   const reconciliation=await reconcileGenerationAccountingReview({pool,env,jobId:t.jobId,owner:owner.address,provider:{}});
+   assert.equal(reconciliation.status,"hash_unresolved");
+   assert.equal(reconciliation.retryAllowed,false);
+   assert.equal(reconciliation.accountingUpdated,false);
+   for(const table of ["protocol_fee_successor_proposals","protocol_fee_generation_cutovers","protocol_fee_generation_authorizations","protocol_fee_generation_vouchers","protocol_fee_generation_attempts"]){
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood."+table+" WHERE job_id=$1",[t.jobId])).rows[0].n,1);
+   }
+   for(const table of ["protocol_fee_attempts","protocol_fee_generation_hashes","protocol_fee_generation_outcomes","confirmed_job_payments"]){
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood."+table+" WHERE job_id=$1",[t.jobId])).rows[0].n,0);
+   }
+   assert.deepEqual((await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_reservations WHERE job_id=$1",[t.jobId])).rows,before);
+   assert.equal((await pool.query("SELECT status FROM nevo_robinhood.jobs WHERE id=$1",[t.jobId])).rows[0].status,"pending");
+  }
 
  }finally{await pool.end();}
 });
