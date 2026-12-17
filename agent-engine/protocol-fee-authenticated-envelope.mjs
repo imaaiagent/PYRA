@@ -36,5 +36,5 @@ export async function rehearseAuthenticatedFeeEnvelope({client,jobId,authorizati
  if(response?.httpStatus!==200||response.body?.method!=="eth_signTransaction"||typeof response.body.data?.signed_transaction!=="string"||response.body.data.signed_transaction.length>8192)throw deny();
  const raw=response.body.data.signed_transaction,signed=Transaction.from(raw);
  if(!signed.isSigned()||signed.serialized!==raw||signed.unsignedSerialized!==unsigned||addr(signed.from)!==b.gasWallet||signed.chainId!==4663n)throw deny();
- return {...closed,status:"isolated_authenticated_fee_envelope_verified",jobId,envelopeDigest:reviewed.envelopeDigest,maximumNetworkFeeWei:reviewed.maximumNetworkFeeWei,feeWei:reviewed.feeWei,signatureVerified:true,transportMode:"in_process_fixture"};
+ return {...closed,status:"isolated_authenticated_fee_envelope_verified",jobId,envelopeDigest:reviewed.envelopeDigest,maximumNetworkFeeWei:reviewed.maximumNetworkFeeWei,feeWei:reviewed.feeWei,signatureVerified:true,signedTxHash:signed.hash,transportMode:"in_process_fixture"};
 }
