@@ -13,19 +13,20 @@ const closed={paymentAuthorized:false,broadcast:false,collectionEnabled:false,pr
 const valid=x=>typeof x==="string"&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
 const addr=x=>getAddress(x).toLowerCase();
 const deny=()=>Error("Preflight blocked");
-const flags=["ROBINHOOD_SETTLEMENT_RELEASE","PAYMENT_EXECUTION_ENABLED","SETTLEMENT_EXECUTION_ENABLED","SETTLEMENT_AUTO_APPROVAL_ENABLED","NATIVE_SETTLEMENT_EXECUTION_ENABLED","NATIVE_AUTONOMOUS_EXECUTION_ENABLED","LOCAL_SETTLEMENT_PILOT_ENABLED","ROUTER_RUNTIME_ENABLED","ROUTER_BROADCAST_PILOT_ENABLED","ROUTER_ISSUER_WORKER_ENABLED","ROUTER_RELAYER_WORKER_ENABLED","STANDARD_AGENT_EXECUTION_ENABLED","STANDARD_PRIVY_LIVE_BROADCAST_ENABLED","STANDARD_PRIVY_LIVE_PAYMENT_WORKER_ENABLED","STANDARD_PRIVY_AUTH_TRANSPORT_ENABLED","VERION_PROTOCOL_FEE_BROADCAST_ENABLED"];
+const flags=["NATIVE_SETTLEMENT_RESERVATION_ENABLED","SETTLEMENT_CONSENT_STORAGE_PILOT_ENABLED","STANDARD_PRIVY_CONSENT_RENEWAL_ENABLED","STANDARD_PRIVY_SIGN_ONLY_PILOT_ENABLED","STANDARD_PRIVY_ENFORCEMENT_PROBE_ENABLED","STANDARD_PRIVY_COORDINATED_PILOT_ENABLED","STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED","STANDARD_PRIVY_ATTEMPT_STAGE_ENABLED","STANDARD_PRIVY_HANDOFF_ENABLED","VERION_PROTOCOL_FEE_RESERVATION_ENABLED","VERION_PROTOCOL_FEE_ACCOUNTING_ENABLED","VERION_PROTOCOL_FEE_WALLET_JOURNAL_ENABLED","ROBINHOOD_SETTLEMENT_RELEASE","PAYMENT_EXECUTION_ENABLED","SETTLEMENT_EXECUTION_ENABLED","SETTLEMENT_AUTO_APPROVAL_ENABLED","NATIVE_SETTLEMENT_EXECUTION_ENABLED","NATIVE_AUTONOMOUS_EXECUTION_ENABLED","LOCAL_SETTLEMENT_PILOT_ENABLED","ROUTER_RUNTIME_ENABLED","ROUTER_BROADCAST_PILOT_ENABLED","ROUTER_ISSUER_WORKER_ENABLED","ROUTER_RELAYER_WORKER_ENABLED","STANDARD_AGENT_EXECUTION_ENABLED","STANDARD_PRIVY_LIVE_BROADCAST_ENABLED","STANDARD_PRIVY_LIVE_PAYMENT_WORKER_ENABLED","STANDARD_PRIVY_AUTH_TRANSPORT_ENABLED","VERION_PROTOCOL_FEE_BROADCAST_ENABLED"];
 // Internal operator diagnostic. No provisioning, signing, reservations, writes
 // or transaction simulation requiring a signature. Does not authorize execution.
 export async function preflightFeePilot({pool,provider,env=process.env,fetchImpl=globalThis.fetch,identityOnly=false}){
  let stage="configuration",c,budget;
  try{
- if((identityOnly?env.VERION_PROTOCOL_FEE_IDENTITY_PREVIEW_ENABLED:env.VERION_PROTOCOL_FEE_PREFLIGHT_ENABLED)!=="true"||env.SETTLEMENT_PAUSED!=="true"||env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||flags.some(k=>env[k]==="true")||env.VERION_PROTOCOL_FEE_TEST_JOB_ID!==target.jobId||!env.ROBINHOOD_DATABASE_URL||pool?.options?.connectionString!==env.ROBINHOOD_DATABASE_URL||addr(env.VERION_PROTOCOL_FEE_WALLET_ADDRESS)!==addr(target.feeWalletAddress)||env.VERION_PROTOCOL_FEE_ROUTE_CODE_HASH!==d.routeCodeHash||addr(env.VERION_PROTOCOL_FEE_ROUTE_ADDRESS)!==addr(d.routeAddress)||addr(env.VERION_PROTOCOL_TREASURY_ADDRESS)!==addr(d.treasury))throw deny();
+ if(typeof identityOnly!=="boolean"||(identityOnly?env.VERION_PROTOCOL_FEE_IDENTITY_PREVIEW_ENABLED:env.VERION_PROTOCOL_FEE_PREFLIGHT_ENABLED)!=="true"||env.SETTLEMENT_PAUSED!=="true"||env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||flags.some(k=>env[k]==="true")||env.VERION_PROTOCOL_FEE_TEST_JOB_ID!==target.jobId||!env.ROBINHOOD_DATABASE_URL||pool?.options?.connectionString!==env.ROBINHOOD_DATABASE_URL||addr(env.VERION_PROTOCOL_FEE_WALLET_ADDRESS)!==addr(target.feeWalletAddress)||env.VERION_PROTOCOL_FEE_ROUTE_CODE_HASH!==d.routeCodeHash||addr(env.VERION_PROTOCOL_FEE_ROUTE_ADDRESS)!==addr(d.routeAddress)||addr(env.VERION_PROTOCOL_TREASURY_ADDRESS)!==addr(d.treasury))throw deny();
  stage="contract";await verifyFeeRouteRelease(provider);
  stage="database";c=await pool.connect();await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");await c.query("SET LOCAL statement_timeout='10000ms'; SET LOCAL idle_in_transaction_session_timeout='45000ms'");
  const {rows:[j]}=await c.query("SELECT j.id,j.status,j.payer_agent::text,j.worker_agent::text,j.reward_wei::text,j.approval_signature,j.result->>'digest' AS result_digest,e.result_digest AS evidence_digest FROM nevo_robinhood.jobs j JOIN nevo_robinhood.native_job_evidence e ON e.job_id=j.id WHERE j.id=$1",[target.jobId]);
- if(!j||j.status!=="pending"||j.approval_signature!==null||j.payer_agent!==target.payerAgent||j.worker_agent!==target.workerAgent||j.reward_wei!==target.rewardWei||"0x"+j.result_digest!==target.evidenceDigest||j.result_digest!==j.evidence_digest)throw deny();
- for(const t of ["router_intents","payment_intents","local_settlement_attempts","native_settlement_reservations","settlement_reservations","external_job_proposals","privy_production_consents","privy_voucher_reservations","privy_execution_attempts","standard_job_consents","agent_aa_attempts","protocol_fee_reservations","protocol_fee_attempts","protocol_fee_wallet_reviews"]){
+ if(!j||j.id!==target.jobId||j.status!=="pending"||j.approval_signature!==null||j.payer_agent!==target.payerAgent||j.worker_agent!==target.workerAgent||j.reward_wei!==target.rewardWei||"0x"+j.result_digest!==target.evidenceDigest||j.result_digest!==j.evidence_digest)throw deny();
+ for(const t of ["router_intents","payment_intents","local_settlement_attempts","native_settlement_reservations","settlement_reservations","external_job_proposals","privy_production_consents","privy_voucher_reservations","privy_execution_attempts","standard_job_consents","agent_aa_attempts","protocol_fee_reservations","protocol_fee_attempts","protocol_fee_wallet_reviews","protocol_fee_hashes","protocol_fee_receipt_links","protocol_fee_outcomes","privy_voucher_handoffs","privy_execution_hashes","privy_execution_receipts","router_relay_attempts"]){
  const {rows:[p]}=await c.query("SELECT to_regclass($1) IS NOT NULL AS present",["nevo_robinhood."+t]);
+ if(t.startsWith("protocol_fee_")&&p?.present!==true)throw deny();
  if(p.present){const {rows:[r]}=await c.query("SELECT EXISTS(SELECT 1 FROM nevo_robinhood."+t+" WHERE job_id=$1) AS conflict",[target.jobId]);if(r.conflict!==false)throw deny();}
  }
  const previous=await readSettlementIdentity({client:c,agentId:target.payerAgent});
@@ -40,7 +41,7 @@ export async function preflightFeePilot({pool,provider,env=process.env,fetchImpl
  await c.query("ROLLBACK");c.release();c=null;
  stage="provider";
  const app=env.STANDARD_PRIVY_APP_ID,secret=env.STANDARD_PRIVY_READONLY_APP_SECRET,policyId=env.VERION_PROTOCOL_FEE_POLICY_ID,walletId=env.VERION_PROTOCOL_FEE_WALLET_ID,signerId=env.VERION_PROTOCOL_FEE_RUNTIME_SIGNER_ID,policyOwnerId=env.STANDARD_PRIVY_EXPECTED_POLICY_OWNER_ID;
- if(![app,policyId,walletId,signerId,policyOwnerId].every(valid)||typeof secret!=="string"||!secret||secret.length>4096||/[\r\n]/.test(secret))throw deny();
+ if(app!==previous.appId||policyOwnerId!==previous.policyOwnerId||![app,policyId,walletId,signerId,policyOwnerId].every(valid)||typeof secret!=="string"||!secret||secret.length>4096||/[\r\n]/.test(secret))throw deny();
  const headers={Authorization:"Basic "+Buffer.from(app+":"+secret).toString("base64"),"privy-app-id":app,Accept:"application/json"};
  async function read(path){const r=await fetchImpl("https://api.privy.io/v1/"+path,{method:"GET",headers,redirect:"error",signal:AbortSignal.timeout(10000)});if(!r.ok)throw deny();const s=await r.text();if(Buffer.byteLength(s)>262144)throw deny();return JSON.parse(s);}
  const [policy,wallet]=await Promise.all([read("policies/"+policyId),read("wallets/"+walletId)]);
@@ -76,7 +77,7 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  const mode=process.argv[2]??"preflight";
  if(process.argv.length>3||!["preflight","identity-preview"].includes(mode))throw deny();
  const identityOnly=mode==="identity-preview";
- if(!env.ROBINHOOD_DATABASE_URL||(identityOnly?env.VERION_PROTOCOL_FEE_IDENTITY_PREVIEW_ENABLED:env.VERION_PROTOCOL_FEE_PREFLIGHT_ENABLED)!=="true")throw deny();
+ if(!env.ROBINHOOD_DATABASE_URL||new URL(env.ROBINHOOD_DATABASE_URL).hostname!=="postgres-f-so.railway.internal"||(identityOnly?env.VERION_PROTOCOL_FEE_IDENTITY_PREVIEW_ENABLED:env.VERION_PROTOCOL_FEE_PREFLIGHT_ENABLED)!=="true")throw deny();
  const rpc=env.ROBINHOOD_RPC_URL||"https://rpc.mainnet.chain.robinhood.com";
  if(new URL(rpc).protocol!=="https:")throw deny();
  provider=new JsonRpcProvider(rpc);pool=new pg.Pool({connectionString:env.ROBINHOOD_DATABASE_URL,max:1,connectionTimeoutMillis:5000});
