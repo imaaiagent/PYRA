@@ -80,3 +80,11 @@ test("Privy response quorum is exactly one matching P-256 authorization key and 
  const other=generateKeyPairSync("ec",{namedCurve:"prime256v1"}).publicKey.export({format:"der",type:"spki"}).toString("base64");
  assert.throws(()=>assertRuntimeQuorum(q,q.id,other));
 });
+
+import {classifyGenerationIncident,observeGenerationIncident} from "./protocol-fee-generation-incident.mjs";
+test("incident classifier never permits retry and distinguishes canonical absence from uncertainty",async()=>{
+ const counts={legacyReservation:1,legacyAttempt:0,legacyHash:0,legacyOutcome:0,proposal:1,cutover:1,authorization:1,voucher:1,attempt:0,hash:0,outcome:0,confirmedPayment:0};
+ const x={counts,settled:false,confirmedSettled:false,nonce:0,pendingNonce:0,confirmedNonce:0,confirmedTimestamp:1200,deadline:1100};
+ assert.equal(classifyGenerationIncident(x),"expired_before_attempt_observed");assert.equal(classifyGenerationIncident({...x,confirmedTimestamp:1000}),"voucher_recorded_no_attempt_observed");assert.equal(classifyGenerationIncident({...x,counts:{...counts,attempt:1}}),"attempt_reconciliation_required");assert.equal(classifyGenerationIncident({...x,pendingNonce:1}),"attempt_reconciliation_required");assert.equal(classifyGenerationIncident({...x,settled:true}),"receipt_reconciliation_required");assert.equal(classifyGenerationIncident({...x,counts:{...counts,hash:1}}),"receipt_reconciliation_required");assert.equal(classifyGenerationIncident({...x,counts:{...counts,voucher:0}}),"journal_review_required");
+ let calls=0;const fail=()=>{calls++;throw Error("unexpected access")};const r=await observeGenerationIncident({pool:{connect:fail},provider:{getNetwork:fail,broadcastTransaction:fail},env:{VERION_GENERATION_INCIDENT_ENABLED:"true",VERION_GENERATION_WORKER_ENABLED:"true"}});assert.equal(r.status,"incident_observation_disabled");assert.equal(r.broadcast,false);assert.equal(calls,0);
+});

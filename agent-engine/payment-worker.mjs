@@ -1,3 +1,4 @@
+import {observeGenerationIncident} from "./protocol-fee-generation-incident.mjs";
 import {observeGenerationReadiness} from "./protocol-fee-generation-readiness.mjs";
 import {runGenerationSchemaActivation} from "./protocol-fee-generation-activation.mjs";
 import {runGenerationWorkerTick} from "./protocol-fee-generation-worker.mjs";
@@ -152,12 +153,15 @@ try{
  let nextCoordinatedPrivy=0,lastCoordinatedPrivyStatus="";
  if(process.env.STANDARD_PRIVY_PILOT_BUDGET_REVIEW_ENABLED==="true")console.log("VERION Privy pilot budget",JSON.stringify(await reviewPrivyPilotBudget({provider})));
  if(process.env.VERION_GENERATION_READINESS_ENABLED==="true")console.log("VERION generation readiness",JSON.stringify(await observeGenerationReadiness({pool,provider:provider,role:"payment",env:process.env})));
+ if(process.env.VERION_GENERATION_INCIDENT_ENABLED==="true")console.log("VERION generation incident",JSON.stringify(await observeGenerationIncident({pool,provider,env:process.env})));
  let nextGenerationTick=0,lastGenerationStatus="";
  while(!stop){
  if(process.env.VERION_GENERATION_WORKER_ENABLED==="true"&&Date.now()>=nextGenerationTick){
   nextGenerationTick=Date.now()+5000;
   const result=await runGenerationWorkerTick({pool,provider:provider,role:"payment",env:process.env});
-  if(result.status!==lastGenerationStatus){console.log("VERION generation worker:",result.status);lastGenerationStatus=result.status;}
+  const safeStage=["configuration","locked_review","credential_review","attempt","signing","hash","broadcast"].includes(result.stage)?result.stage:"";
+  const diagnosticStatus=result.status+":"+safeStage;
+  if(diagnosticStatus!==lastGenerationStatus){console.log("VERION generation worker:",result.status,safeStage);lastGenerationStatus=diagnosticStatus;}
  }
  if(process.env.STANDARD_PRIVY_COORDINATED_PILOT_ENABLED==="true"&&Date.now()>=nextCoordinatedPrivy){
  nextCoordinatedPrivy=Date.now()+5000;
