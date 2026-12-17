@@ -1,3 +1,4 @@
+import {runGenerationSchemaActivation} from "./protocol-fee-generation-activation.mjs";
 import {runGenerationWorkerTick} from "./protocol-fee-generation-worker.mjs";
 import {runGenerationSchemaRelease} from "./protocol-fee-generation-schema.mjs";
 import {diagnoseHistoricalPrivyHandoff} from "./standard-privy-handoff.mjs";
@@ -77,6 +78,11 @@ try{
   const schema=await runGenerationSchemaRelease({pool,provider,env:process.env});
   console.log("VERION generation schema release",JSON.stringify(schema));
   if(schema.status!=="generation_schema_installed_frozen")throw Error("Generation schema release blocked");
+ }
+ if(process.env.VERION_GENERATION_SCHEMA_ACTIVATE_ENABLED==="true"){
+  const activated=await runGenerationSchemaActivation({pool,provider,env:process.env});
+  console.log("VERION generation schema activation",JSON.stringify(activated));
+  if(activated.status!=="generation_schema_exact_job_activated")throw Error("Generation schema activation blocked");
  }
  if(process.env.STANDARD_PRIVY_HISTORICAL_DIAGNOSTIC_ENABLED==="true")console.log("VERION Privy historical diagnostic",JSON.stringify(await diagnoseHistoricalPrivyHandoff({pool,provider})));
  if(process.env.STANDARD_PRIVY_WORKER_CONFIG_AUDIT_ENABLED==="true")console.log("VERION Privy worker config",JSON.stringify(inspectPrivyWorkerConfig(process.env,"payment")));

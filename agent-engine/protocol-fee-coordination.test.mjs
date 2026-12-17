@@ -1,5 +1,7 @@
+import {activateFrozenGenerationSchema,runGenerationSchemaActivation} from "./protocol-fee-generation-activation.mjs";
+import {recoveryAuthorizationAvailable} from "./protocol-fee-browser-authorization.mjs";
 import {persistReviewedFeeOutcome} from "./protocol-fee-accounting.mjs";
-import {installGenerationSchemaOnly,runGenerationSchemaRelease} from "./protocol-fee-generation-schema.mjs";
+import {generationSchemaStatements,installGenerationSchemaOnly,runGenerationSchemaRelease} from "./protocol-fee-generation-schema.mjs";
 import {Wallet,id} from "ethers";
 import {generateKeyPairSync} from "node:crypto";
 import {feeRouteIdentity as d} from "./protocol-fee-release.mjs";
@@ -203,6 +205,30 @@ test("additive generation review migration preserves legacy SQL guards and accou
   await pool.query(sql("protocol-fee-wallet-reviews.sql"));
   await pool.query(sql("protocol-fee-execution-journal.sql"));
   await pool.query(sql("protocol-fee-accounting.sql"));
+  // Transactional activation fixture: execute actual successor DDL, freeze,
+  // activate and verify exact-job guards. Roll back all fixture-only DDL.
+  {
+   const c=await pool.connect();
+   try{
+    await c.query("BEGIN");await c.query("SELECT pg_advisory_xact_lock(4663,8135)");
+    for(const stmt of generationSchemaStatements())await c.query(stmt);
+    await c.query("CREATE FUNCTION nevo_robinhood.freeze_generation_schema_only() RETURNS trigger LANGUAGE plpgsql AS $freeze$ BEGIN RAISE EXCEPTION 'Frozen'; END; $freeze$;");
+    const names=(await installGenerationSchemaOnly()).tables;
+    for(const name of names){
+     await c.query("CREATE TRIGGER a00_generation_schema_only BEFORE INSERT ON nevo_robinhood."+name+" FOR EACH ROW EXECUTE FUNCTION nevo_robinhood.freeze_generation_schema_only()");
+     await c.query("ALTER TABLE nevo_robinhood."+name+" ENABLE ALWAYS TRIGGER a00_generation_schema_only");
+    }
+    const readyEnv={VERION_FEE_RECOVERY_AUTHORIZATION_ENABLED:"true",VERION_GENERATION_EXECUTION_RELEASE:"generation2-exact-job-v1",SETTLEMENT_PAUSED:"true",PAYMENT_EXECUTION_ENABLED:"false",SETTLEMENT_EXECUTION_ENABLED:"false"};
+    assert.equal(await recoveryAuthorizationAvailable(c,readyEnv),false);
+    assert.equal(await activateFrozenGenerationSchema(c),7);
+    assert.equal(await recoveryAuthorizationAvailable(c,readyEnv),true);
+    assert.equal(await recoveryAuthorizationAvailable(c,{...readyEnv,VERION_GENERATION_SCHEMA_ACTIVATE_ENABLED:"true"}),false);
+    await c.query("SAVEPOINT wrong_job");
+    await assert.rejects(()=>c.query("INSERT INTO nevo_robinhood.protocol_fee_generation_hashes(job_id,tx_hash,envelope_digest) VALUES($1,$2,$3)",[randomUUID(),hash("wrong-job-hash"),hash("wrong-job-envelope")]),/restricted to exact pilot job/);
+    await c.query("ROLLBACK TO SAVEPOINT wrong_job");
+    await assert.rejects(()=>activateFrozenGenerationSchema(c),/activation blocked/);
+   }finally{await c.query("ROLLBACK");c.release();}
+  }
   const sig="0x"+"ab".repeat(65),addr="0x"+"11".repeat(20);
   const createLegacy=async(label)=>{
    const jobId=randomUUID(),proof=hash(label+":proof"),voucher=hash(label+":voucher"),evidence=hash(label+":evidence"),review=hash(label+":review");
@@ -484,4 +510,10 @@ test("payment worker schema release requires explicit frozen migration gates and
  assert.equal(rpc,0);assert.equal(db,0);
  const r=await runGenerationSchemaRelease({pool,provider,env});
  assert.equal(r.status,"generation_schema_install_blocked");assert.equal(rpc,1);assert.equal(db,0);
+});
+
+test("production activation is disabled without explicit paused release scope",async()=>{
+ let calls=0;const fail=()=>{calls++;throw Error("unexpected access")};
+ const result=await runGenerationSchemaActivation({pool:{connect:fail},provider:{getNetwork:fail},env:{}});
+ assert.equal(result.status,"generation_schema_activation_disabled");assert.equal(result.broadcast,false);assert.equal(calls,0);
 });
