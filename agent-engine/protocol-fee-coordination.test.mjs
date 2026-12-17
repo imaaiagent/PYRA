@@ -1,4 +1,4 @@
-import {installFrozenVersionedSchemaFixture,inspectVersionedFrozenSchema} from "./protocol-fee-versioned-schema.mjs";
+import {installFrozenVersionedSchemaFixture,inspectVersionedFrozenSchema,runFrozenVersionedSchemaRelease,versionedSchemaReleaseConfigured} from "./protocol-fee-versioned-schema.mjs";
 import {planHistoricalReferenceBudget,observeVersionedPreflight} from "./protocol-fee-versioned-preflight.mjs";
 import {readVersionedReceiptFixture,reconcileVersionedReceiptFixture} from "./protocol-fee-versioned-receipt.mjs";
 import {storeVersionedVoucherFixture,recordVersionedAttemptFixture} from "./protocol-fee-versioned-handoff.mjs";
@@ -644,4 +644,14 @@ test("pre-consent reference uses production archive numbers and refuses missing 
  assert.throws(()=>planHistoricalReferenceBudget({...input,incident:{...incident,historicalVoucherValid:false}}));
  assert.throws(()=>planHistoricalReferenceBudget({...input,incident:{...incident,historicalNodeBaseFeeWei:"100000000"}}));
  assert.equal((await observeVersionedPreflight()).status,"versioned_preflight_disabled");
+});
+
+test("versioned schema release disabled without exact frozen release and role; never touches database or RPC",async()=>{
+ let calls=0;const fail=()=>{calls++;throw Error("unexpected access");};
+ const pool={connect:fail},provider={getNetwork:fail};
+ for(const env of [{},{VERION_VERSIONED_SCHEMA_INSTALL_ENABLED:"true"},{VERION_VERSIONED_SCHEMA_INSTALL_ENABLED:"true",VERION_VERSIONED_SCHEMA_RELEASE:"versioned-frozen-schema-v1",VERION_GENERATION_WORKER_ENABLED:"true"},{VERION_VERSIONED_SCHEMA_INSTALL_ENABLED:"true",VERION_VERSIONED_SCHEMA_RELEASE:"versioned-frozen-schema-v1",VERION_VERSIONED_SCHEMA_ACTIVATE_ENABLED:"true"},{NODE_ENV:"test",VERION_VERSIONED_SCHEMA_INSTALL_ENABLED:"true"}]){
+  assert.equal(versionedSchemaReleaseConfigured({pool,env}),false);
+  const result=await runFrozenVersionedSchemaRelease({pool,provider,env});assert.equal(result.status,"versioned_schema_release_disabled");assert.equal(result.broadcast,false);assert.equal(result.recoveryAuthorized,false);
+ }
+ assert.equal(calls,0);
 });
