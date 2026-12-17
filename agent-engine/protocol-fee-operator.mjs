@@ -1,4 +1,4 @@
-import {readFile,open} from "node:fs/promises";
+import {open} from "node:fs/promises";
 import {constants} from "node:fs";
 import {readFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
@@ -54,14 +54,14 @@ export async function runFeeOperator({mode,pkg,packet,proofDigest,pool,provider,
  if(e.VERION_PROTOCOL_FEE_OPERATOR_ACTION!==mode||pool?.options?.connectionString!==e.ROBINHOOD_DATABASE_URL)throw deny();
  if(mode==="account"){
   if(!hash(proofDigest))throw deny();
-  return reconcileJournaledFeeAccounting({pool,provider,env:{...e,VERION_PROTOCOL_FEE_ACCOUNTING_ENABLED:"true",VERION_PROTOCOL_FEE_ACCOUNTING_ACK:"canonical-paid-route-receipt-v1",VERION_PROTOCOL_FEE_ACCOUNTING_JOB_ID:target.jobId,VERION_PROTOCOL_FEE_ACCOUNTING_PROOF_DIGEST:proofDigest}});
+  return await reconcileJournaledFeeAccounting({pool,provider,env:{...e,VERION_PROTOCOL_FEE_ACCOUNTING_ENABLED:"true",VERION_PROTOCOL_FEE_ACCOUNTING_ACK:"canonical-paid-route-receipt-v1",VERION_PROTOCOL_FEE_ACCOUNTING_JOB_ID:target.jobId,VERION_PROTOCOL_FEE_ACCOUNTING_PROOF_DIGEST:proofDigest}});
  }
  const reviewed=verifyFeeOperatorPackage({pkg,owner:e.ROUTER_TEST_OWNER,now:Math.floor(clock()/1000)});
- if(mode==="reserve")return reserveReviewedFeeJob({pool,provider,sessionOwner:e.ROUTER_TEST_OWNER,jobId:target.jobId,consent:pkg.consent,feeTerms:pkg.feeTerms,ownerSignature:pkg.ownerSignature,epoch:pkg.epoch,evidenceDigest:pkg.evidenceDigest,deadline:pkg.deadline,ownerReview:pkg.ownerReview,env:{...e,VERION_PROTOCOL_FEE_RESERVATION_ENABLED:"true",VERION_PROTOCOL_FEE_RESERVATION_ACK:"immutable-reservation-review-v1",VERION_PROTOCOL_FEE_ATOMIC_IDENTITY_RESERVATION_ENABLED:"true",VERION_PROTOCOL_FEE_ATOMIC_IDENTITY_RESERVATION_ACK:"exact-job-review-and-reservation-v1",VERION_PROTOCOL_FEE_WALLET_PROBE_ENABLED:"true"}});
- if(mode==="issue")return issueReviewedFeeHandoff({pool,provider,approval:pkg.approval,env:{...e,VERION_PROTOCOL_FEE_VERIFIER_ENABLED:"true",VERION_PROTOCOL_FEE_VERIFIER_ACK:"exact-fee-voucher-handoff-v1"}});
+ if(mode==="reserve")return await reserveReviewedFeeJob({pool,provider,sessionOwner:e.ROUTER_TEST_OWNER,jobId:target.jobId,consent:pkg.consent,feeTerms:pkg.feeTerms,ownerSignature:pkg.ownerSignature,epoch:pkg.epoch,evidenceDigest:pkg.evidenceDigest,deadline:pkg.deadline,ownerReview:pkg.ownerReview,env:{...e,VERION_PROTOCOL_FEE_RESERVATION_ENABLED:"true",VERION_PROTOCOL_FEE_RESERVATION_ACK:"immutable-reservation-review-v1",VERION_PROTOCOL_FEE_ATOMIC_IDENTITY_RESERVATION_ENABLED:"true",VERION_PROTOCOL_FEE_ATOMIC_IDENTITY_RESERVATION_ACK:"exact-job-review-and-reservation-v1",VERION_PROTOCOL_FEE_WALLET_PROBE_ENABLED:"true"}});
+ if(mode==="issue")return await issueReviewedFeeHandoff({pool,provider,approval:pkg.approval,env:{...e,VERION_PROTOCOL_FEE_VERIFIER_ENABLED:"true",VERION_PROTOCOL_FEE_VERIFIER_ACK:"exact-fee-voucher-handoff-v1"}});
  const typed=routerTypedData({routerAddress:d.router,job:{id:target.jobId,payer_agent:target.payerAgent,worker_agent:target.workerAgent,reward_wei:target.rewardWei,result_digest:target.evidenceDigest.slice(2)},epoch:pkg.epoch,deadline:pkg.deadline});
  const signature=decryptFeeVoucher({typed,verifier:pkg.consent.verifier,privateKey:e.STANDARD_PRIVY_HANDOFF_PRIVATE_KEY,terms:{jobId:target.jobId,proofDigest:reviewed.proofDigest,voucherDigest:reviewed.voucherDigest,keyDigest:e.STANDARD_PRIVY_HANDOFF_KEY_DIGEST},packet});
- return executeOneShotFeePilot({pool,provider,verifierSignature:signature,approval:pkg.approval,env:{...e,VERION_PROTOCOL_FEE_ONE_SHOT_RELEASE:"reviewed-exact-job-v1",VERION_PROTOCOL_FEE_ONE_SHOT_ENABLED:"true"}});
+ return await executeOneShotFeePilot({pool,provider,verifierSignature:signature,approval:pkg.approval,env:{...e,VERION_PROTOCOL_FEE_ONE_SHOT_RELEASE:"reviewed-exact-job-v1",VERION_PROTOCOL_FEE_ONE_SHOT_ENABLED:"true"}});
  }catch{return {...closed,status:"fee_operator_blocked"};}
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
