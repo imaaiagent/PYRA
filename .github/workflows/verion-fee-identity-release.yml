@@ -1,0 +1,23 @@
+name: VERION identity preview release
+on:
+  push:
+    branches: [verion-fee-identity-release]
+permissions:
+  contents: read
+jobs:
+  identity-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      SETTLEMENT_PAUSED: "true"
+      PAYMENT_EXECUTION_ENABLED: "false"
+      SETTLEMENT_EXECUTION_ENABLED: "false"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --ignore-scripts --no-audit --no-fund
+        working-directory: agent-engine
+      - run: node --test protocol-fee-pilot-preflight.test.mjs protocol-fee-wallet-binding.test.mjs protocol-fee-reward-budget.test.mjs protocol-fee-maintenance.test.mjs protocol-fee-legacy-quarantine.test.mjs protocol-fee-production-inspection.test.mjs
+        working-directory: agent-engine
