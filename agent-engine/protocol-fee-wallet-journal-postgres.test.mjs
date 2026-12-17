@@ -1,4 +1,7 @@
 import test from "node:test";
+import {generateKeyPairSync,verify} from "node:crypto";
+import {canonicalPrivyRequest} from "./standard-privy-auth-transport.mjs";
+import {rehearseAuthenticatedFeeEnvelope} from "./protocol-fee-authenticated-envelope.mjs";
 import assert from "node:assert/strict";
 import pg from "pg";
 import {readFile} from "node:fs/promises";
@@ -80,6 +83,39 @@ test("immutable fee wallet journal persists owner proof, rejects duplicate ident
  assert.equal(signedFixture.feeWei,binding.feeWei);
  assert.equal(signedFixture.envelopeDigest,keccak256(unsigned));
  assert.equal(Object.hasOwn(signedFixture,"raw"),false);
+ // Authenticate the exact immutable request using a disposable P-256 key.
+ // Mock the provider in-process; do not connect to Privy or a blockchain.
+ const fixtureAuthKey=generateKeyPairSync("ec",{namedCurve:"prime256v1"}).privateKey.export({format:"der",type:"pkcs8"}).toString("base64");
+ let transportCalls=0;
+ const mock=async req=>{
+  transportCalls++;
+  assert.equal(req.url,"https://api.privy.io/v1/wallets/"+binding.walletId+"/rpc");
+  assert.equal(req.method,"POST");assert.equal(req.body.method,"eth_signTransaction");
+  assert.equal(req.headers["privy-app-id"],binding.appId);
+  assert.equal(req.headers["privy-request-expiry"],"1015000");
+  assert.match(req.headers["privy-idempotency-key"],/^[0-9a-f]{64}$/);
+  assert.equal(req.fixtureSecret,"fixture-ephemeral");
+  assert.ok(verify("sha256",Buffer.from(canonicalPrivyRequest({version:1,method:req.method,url:req.url,body:req.body,headers:req.headers})),req.publicKey,Buffer.from(req.authorizationSignature,"base64")));
+  const p=req.body.params.transaction;
+  const reconstructed={type:p.type,chainId:p.chain_id,to:p.to,data:p.data,value:BigInt(p.value),nonce:Number(BigInt(p.nonce)),gasLimit:BigInt(p.gas_limit),maxFeePerGas:BigInt(p.max_fee_per_gas),maxPriorityFeePerGas:BigInt(p.max_priority_fee_per_gas),accessList:[]};
+  assert.equal(Transaction.from(reconstructed).unsignedSerialized,unsigned);
+  return {httpStatus:200,body:{method:"eth_signTransaction",data:{signed_transaction:await gas.signTransaction(reconstructed)}}};
+ };
+ const transportArgs={...args,fixtureAuthKey,fixtureSecret:"fixture-ephemeral",fixtureTransport:mock,clock:()=>1000000,env:{ROBINHOOD_DATABASE_URL:url,VERION_PROTOCOL_FEE_AUTH_FIXTURE:"isolated-ci-only",SETTLEMENT_PAUSED:"true"}};
+ const authResult=await rehearseAuthenticatedFeeEnvelope(transportArgs);
+ assert.equal(authResult.status,"isolated_authenticated_fee_envelope_verified");
+ assert.equal(authResult.envelopeDigest,reviewed.envelopeDigest);
+ assert.equal(authResult.signatureVerified,true);assert.equal(authResult.broadcast,false);assert.equal(authResult.paymentAuthorized,false);
+ assert.equal(authResult.transportMode,"in_process_fixture");assert.equal(Object.hasOwn(authResult,"raw"),false);
+ assert.equal(transportCalls,1);
+ for(const patch of [{env:{...transportArgs.env,VERION_PROTOCOL_FEE_BROADCAST_ENABLED:"true"}},{env:{...transportArgs.env,VERION_PROTOCOL_FEE_RUNTIME_AUTH_KEY:"production-placeholder"}},{env:{...transportArgs.env,ROBINHOOD_DATABASE_URL:"postgresql://localhost/production"}},{unsigned:Transaction.from({...tx,value:tx.value+1n}).unsignedSerialized},{unsigned:Transaction.from({...tx,nonce:8}).unsignedSerialized}]){
+  await assert.rejects(rehearseAuthenticatedFeeEnvelope({...transportArgs,...patch}));
+ }
+ assert.equal(transportCalls,1);
+ await assert.rejects(rehearseAuthenticatedFeeEnvelope({...transportArgs,fixtureTransport:async()=>({httpStatus:400,body:{code:"policy_violation"}})}));
+ await assert.rejects(rehearseAuthenticatedFeeEnvelope({...transportArgs,fixtureTransport:async()=>({httpStatus:200,body:{method:"eth_signTransaction",data:{signed_transaction:await legacyGas.signTransaction(tx)}}})}));
+ await assert.rejects(rehearseAuthenticatedFeeEnvelope({...transportArgs,fixtureTransport:async()=>({httpStatus:200,body:{method:"eth_signTransaction",data:{signed_transaction:await gas.signTransaction({...tx,value:tx.value+1n})}}})}));
+
  await assert.rejects(rehearseFeeSigning({...signingArgs,fixtureKey:legacyGas.privateKey}));
  await assert.rejects(rehearseFeeSigning({...signingArgs,env:{...signingArgs.env,VERION_PROTOCOL_FEE_BROADCAST_ENABLED:"true"}}));
  await assert.rejects(rehearseFeeSigning({...signingArgs,unsigned:Transaction.from({...tx,value:tx.value+1n}).unsignedSerialized}));
