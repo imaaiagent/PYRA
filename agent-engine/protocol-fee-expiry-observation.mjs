@@ -19,7 +19,9 @@ export function classifyFeeRecovery(s){
  if(s.jobStatus!=="pending"||s.approvalPresent!==false)return out("job_state_review_required");
  if(s.counts.protocol_fee_reservations===0&&s.counts.protocol_fee_wallet_reviews===0)return out("no_reservation_observed");
  if(s.counts.protocol_fee_reservations!==1||s.counts.protocol_fee_wallet_reviews!==1||!Number.isSafeInteger(s.deadline))return out("reservation_integrity_review_required");
- return out(s.timestamp>=s.deadline?"expired_reservation_no_attempt_observed":"reservation_window_active");
+ if(s.timestamp<s.deadline)return out("reservation_window_active");
+ if(!Number.isSafeInteger(s.confirmedTimestamp)||s.confirmedTimestamp>s.timestamp||s.confirmedTimestamp<s.deadline)return out("expiry_confirmation_pending");
+ return out("expired_reservation_no_attempt_observed");
 }
 // Exact job read-only observation, no keys, signatures, raw payloads or URLs in output.
 export async function observeFeeRecovery({pool,provider,env=process.env}={}){
@@ -47,8 +49,11 @@ export async function observeFeeRecovery({pool,provider,env=process.env}={}){
  const router=new Contract(d.router,ROUTER_ABI,provider);
  const wallet=target.feeWalletAddress;
  const [settled,nonceLatest,noncePending]=await Promise.all([router.settled(id("VERION_JOB_V1:"+target.jobId),{blockTag:head.number}),provider.getTransactionCount(wallet,head.number),provider.getTransactionCount(wallet,"pending")]);
- const last=await provider.getBlock(head.number);
- const s={canonical:!!head.hash&&last?.hash===head.hash&&(await provider.getNetwork()).chainId===4663n,timestamp:head.timestamp,settled,nonceLatest,noncePending,counts,jobStatus:j.status,approvalPresent:j.approved,deadline:reservation?Number(reservation.deadline):null};
+ // Twelve confirmations, not a claim of irreversible chain finality.
+ const confirmed=head.number>=11?await provider.getBlock(head.number-11):null;
+ const confirmedSettled=confirmed?await router.settled(id("VERION_JOB_V1:"+target.jobId),{blockTag:confirmed.number}):null;
+ const [last,lastConfirmed]=await Promise.all([provider.getBlock(head.number),confirmed?provider.getBlock(confirmed.number):Promise.resolve(null)]);
+ const s={canonical:!!head.hash&&last?.hash===head.hash&&!!confirmed?.hash&&lastConfirmed?.hash===confirmed.hash&&confirmed.number===head.number-11&&Number.isSafeInteger(confirmed.timestamp)&&confirmed.timestamp<=head.timestamp&&typeof confirmedSettled==="boolean"&&(await provider.getNetwork()).chainId===4663n,timestamp:head.timestamp,confirmedTimestamp:confirmed?.timestamp??null,settled:settled===true||confirmedSettled===true?true:settled===false&&confirmedSettled===false?false:null,nonceLatest,noncePending,counts,jobStatus:j.status,approvalPresent:j.approved,deadline:reservation?Number(reservation.deadline):null};
  return {...classifyFeeRecovery(s),jobId:target.jobId,block:head.number,...s,epoch:reservation?.epoch??null,proofDigest:reservation?.proof_digest??null,voucherDigest:reservation?.voucher_digest??null};
  }catch{return blocked;}finally{if(c){await c.query("ROLLBACK").catch(()=>{});c.release();}}
 }
