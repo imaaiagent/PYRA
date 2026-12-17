@@ -1,3 +1,5 @@
+import {storeVersionedVoucherFixture,recordVersionedAttemptFixture} from "./protocol-fee-versioned-handoff.mjs";
+import {verifyFeeWalletReview} from "./protocol-fee-wallet-binding.mjs";
 import {appendVersionedAuthorizationFixture,verifyVersionedAuthorization} from "./protocol-fee-versioned-authorization.mjs";
 import {activateFrozenGenerationSchema,runGenerationSchemaActivation} from "./protocol-fee-generation-activation.mjs";
 import {recoveryAuthorizationAvailable} from "./protocol-fee-browser-authorization.mjs";
@@ -453,6 +455,10 @@ test("additive generation review migration preserves legacy SQL guards and accou
     assert.equal(v3.generation,3);assert.equal(v3.broadcast,false);
     await assert.rejects(()=>appendVersionedAuthorizationFixture({...commonAppend,pkg:pkg3,observation:obs3,now:1640,expectedGeneration:2}),/review blocked/);
     const prior3=await readCurrent();assert.equal(prior3.proof_digest,v3.proofDigest);
+    const signVoucher=async pkg=>{const typed=routerTypedData({routerAddress:d.router,job:{id:t.jobId,payer_agent:t.payerAgent,worker_agent:t.workerAgent,reward_wei:t.rewardWei,result_digest:t.evidenceDigest.slice(2)},epoch:pkg.epoch,deadline:pkg.deadline});return verifier.signTypedData(typed.domain,typed.types,typed.message);};
+    const handoff={client:lc,jobId:t.jobId,owner:owner.address,keyDigest,publicKey,env:{...env,STANDARD_PRIVY_HANDOFF_ROLE:"verifier"}};
+    const v3packet=await storeVersionedVoucherFixture({...handoff,generation:3,now:1642,verifierSignature:await signVoucher(pkg3)});
+    assert.equal(v3packet.status,"versioned_voucher_fixture_stored");
     const pkg4=await makeNext(1960,"6"),obs4=observationFor(prior3,1960);
     const v4=await appendVersionedAuthorizationFixture({...commonAppend,pkg:pkg4,observation:obs4,now:1960,expectedGeneration:3});
     assert.equal(v4.generation,4);assert.equal((await readCurrent()).generation,4);
@@ -467,6 +473,20 @@ test("additive generation review migration preserves legacy SQL guards and accou
     await assert.rejects(()=>lc.query("DELETE FROM nevo_robinhood.protocol_fee_authorization_versions WHERE job_id=$1",[t.jobId]),/history immutable/);
     await lc.query("ROLLBACK TO SAVEPOINT immutable_version");
     assert.equal((await lc.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_generation_attempts WHERE job_id=$1",[t.jobId])).rows[0].n,0);
+    const sig4=await signVoucher(pkg4);
+    await assert.rejects(()=>storeVersionedVoucherFixture({...handoff,generation:3,now:1962,verifierSignature:sig4}),/fixture blocked/);
+    assert.equal((await storeVersionedVoucherFixture({...handoff,generation:4,now:1962,verifierSignature:sig4})).status,"versioned_voucher_fixture_stored");
+    const identity4=verifyFeeWalletReview({...pkg4.ownerReview,now:1963});
+    const attemptArgs={client:lc,jobId:t.jobId,owner:owner.address,generation:4,now:1963,keyDigest,privateKey,env:{...env,STANDARD_PRIVY_HANDOFF_ROLE:"payment"},quote:{gasLimit:"100000",maxFeePerGas:"10000000",maxPriorityFeePerGas:"1000000"},observation:{...envelopeObservation,fixture:true,now:1963,epoch:"6",feeWalletReviewDigest:identity4.reviewDigest}};
+    // The original fixture budget's policy must still cover the new deadline.
+    attemptArgs.observation.policyExpiresAt=2500;
+    await assert.rejects(()=>recordVersionedAttemptFixture({...attemptArgs,generation:3}),/fixture blocked/);
+    const claimed=await recordVersionedAttemptFixture(attemptArgs);assert.equal(claimed.status,"versioned_attempt_fixture_recorded");assert.equal(claimed.broadcast,false);
+    await assert.rejects(()=>recordVersionedAttemptFixture(attemptArgs),/fixture blocked/);
+    const prior4=await readCurrent(),pkg5=await makeNext(2280,"6"),obs5=observationFor(prior4,2280);
+    await assert.rejects(()=>appendVersionedAuthorizationFixture({...commonAppend,pkg:pkg5,observation:obs5,now:2280,expectedGeneration:4}),/review blocked/);
+    assert.deepEqual((await lc.query("SELECT generation FROM nevo_robinhood.protocol_fee_versioned_vouchers WHERE job_id=$1 ORDER BY generation",[t.jobId])).rows.map(x=>x.generation),[3,4]);
+    assert.equal((await lc.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_versioned_attempts WHERE job_id=$1",[t.jobId])).rows[0].n,1);
    }finally{await lc.query("ROLLBACK");lc.release();}
    const take={...common,now:1323,env:{...env,STANDARD_PRIVY_HANDOFF_ROLE:"payment"},privateKey,quote:{gasLimit:"100000",maxFeePerGas:"10000000",maxPriorityFeePerGas:"1000000"},observation:{...envelopeObservation,now:1323}};
    const paymentRace=await Promise.all([consumeGenerationReviewVoucher(take),consumeGenerationReviewVoucher(take)]);

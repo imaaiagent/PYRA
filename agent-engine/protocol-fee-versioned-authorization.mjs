@@ -26,6 +26,8 @@ export async function appendVersionedAuthorizationFixture({client,env={},pkg,own
  if(db?.name!=="verion_coordination_test")throw deny();
  await client.query("SELECT pg_advisory_xact_lock(4663,8135)");
  await assertGenerationNoExecution(client);
+ const {rows:[attempt]}=await client.query("SELECT job_id FROM nevo_robinhood.protocol_fee_versioned_attempts WHERE job_id=$1",[observation.jobId]);
+ if(attempt)throw deny();
  const {rows:[prior]}=await client.query("SELECT * FROM nevo_robinhood.protocol_fee_current_authorization WHERE job_id=$1",[observation.jobId]);
  if(prior?.generation!==expectedGeneration)throw deny();
  const r=verifyVersionedAuthorization({prior,pkg,owner,observation,now});

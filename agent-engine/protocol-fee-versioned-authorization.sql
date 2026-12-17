@@ -66,7 +66,7 @@ BEGIN
  IF EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_reservations WHERE proof_digest IN(NEW.proof_digest,NEW.voucher_digest) OR voucher_digest IN(NEW.proof_digest,NEW.voucher_digest))
  OR EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_authorization_history WHERE proof_digest IN(NEW.proof_digest,NEW.voucher_digest) OR voucher_digest IN(NEW.proof_digest,NEW.voucher_digest))
  THEN RAISE EXCEPTION 'Versioned authorization digest reused'; END IF;
- FOREACH t IN ARRAY ARRAY['protocol_fee_attempts','protocol_fee_hashes','protocol_fee_outcomes','protocol_fee_receipt_links','confirmed_job_payments','protocol_fee_generation_attempts','protocol_fee_generation_hashes','protocol_fee_generation_outcomes','router_intents','payment_intents','local_settlement_attempts','native_settlement_reservations','settlement_reservations','external_job_proposals','privy_production_consents','privy_voucher_reservations','privy_execution_attempts','standard_job_consents','agent_aa_attempts','privy_voucher_handoffs','privy_execution_hashes','privy_execution_receipts','router_relay_attempts'] LOOP
+ FOREACH t IN ARRAY ARRAY['protocol_fee_attempts','protocol_fee_hashes','protocol_fee_outcomes','protocol_fee_receipt_links','confirmed_job_payments','protocol_fee_generation_attempts','protocol_fee_generation_hashes','protocol_fee_generation_outcomes','protocol_fee_versioned_attempts','router_intents','payment_intents','local_settlement_attempts','native_settlement_reservations','settlement_reservations','external_job_proposals','privy_production_consents','privy_voucher_reservations','privy_execution_attempts','standard_job_consents','agent_aa_attempts','privy_voucher_handoffs','privy_execution_hashes','privy_execution_receipts','router_relay_attempts'] LOOP
   IF to_regclass('nevo_robinhood.'||t) IS NULL THEN
    IF t LIKE 'protocol_fee_%' OR t='confirmed_job_payments' THEN RAISE EXCEPTION 'Missing settlement journal'; END IF;
   ELSE
@@ -94,4 +94,104 @@ ALTER TABLE nevo_robinhood.protocol_fee_generation_vouchers ENABLE ALWAYS TRIGGE
 ALTER TABLE nevo_robinhood.protocol_fee_authorization_versions ENABLE ALWAYS TRIGGER guard_versioned_authorization;
 ALTER TABLE nevo_robinhood.protocol_fee_authorization_versions ENABLE ALWAYS TRIGGER guard_versioned_authorization_truncate;
 REVOKE ALL ON nevo_robinhood.protocol_fee_authorization_versions,nevo_robinhood.protocol_fee_authorization_history,nevo_robinhood.protocol_fee_current_authorization FROM PUBLIC;
+-- Append-only encrypted handoffs. A prior voucher is history, not an
+-- executable authorization; the current version must match on every write.
+CREATE TABLE nevo_robinhood.protocol_fee_versioned_vouchers(
+ job_id uuid NOT NULL,
+ generation integer NOT NULL,
+ proof_digest text NOT NULL CHECK(proof_digest ~ '^0x[0-9a-f]{64}$'),
+ voucher_digest text NOT NULL CHECK(voucher_digest ~ '^0x[0-9a-f]{64}$'),
+ key_digest text NOT NULL CHECK(key_digest ~ '^0x[0-9a-f]{64}$'),
+ packet jsonb NOT NULL CHECK(jsonb_typeof(packet)='object'),
+ issued_at bigint NOT NULL CHECK(issued_at>0),
+ PRIMARY KEY(job_id,generation),
+ FOREIGN KEY(job_id,generation) REFERENCES nevo_robinhood.protocol_fee_authorization_versions(job_id,generation)
+);
+-- One attempt for the entire job, not one per version. A durable attempt
+-- is terminal for renewal until a separate reconciliation release.
+CREATE TABLE nevo_robinhood.protocol_fee_versioned_attempts(
+ job_id uuid PRIMARY KEY,
+ generation integer NOT NULL,
+ proof_digest text NOT NULL CHECK(proof_digest ~ '^0x[0-9a-f]{64}$'),
+ voucher_digest text NOT NULL CHECK(voucher_digest ~ '^0x[0-9a-f]{64}$'),
+ envelope_digest text NOT NULL UNIQUE CHECK(envelope_digest ~ '^0x[0-9a-f]{64}$'),
+ gas_wallet text NOT NULL CHECK(gas_wallet ~ '^0x[0-9a-f]{40}$'),
+ nonce bigint NOT NULL CHECK(nonce=0),
+ maximum_network_fee_wei numeric(78,0) NOT NULL CHECK(maximum_network_fee_wei>0),
+ transaction_value_wei numeric(78,0) NOT NULL CHECK(transaction_value_wei>0),
+ prepared_at bigint NOT NULL CHECK(prepared_at>0),
+ UNIQUE(gas_wallet,nonce),
+ FOREIGN KEY(job_id,generation) REFERENCES nevo_robinhood.protocol_fee_versioned_vouchers(job_id,generation)
+);
+CREATE FUNCTION nevo_robinhood.guard_versioned_dispatch() RETURNS trigger LANGUAGE plpgsql AS $guard$
+DECLARE a record; r nevo_robinhood.protocol_fee_reservations%ROWTYPE; v nevo_robinhood.protocol_fee_versioned_vouchers%ROWTYPE; t text; conflict boolean;
+BEGIN
+ IF TG_OP<>'INSERT' THEN RAISE EXCEPTION 'Versioned dispatch journal immutable'; END IF;
+ PERFORM pg_advisory_xact_lock(4663,8135);
+ PERFORM 1 FROM nevo_robinhood.jobs WHERE id=NEW.job_id AND status='pending' AND approval_signature IS NULL FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Versioned dispatch job not pending'; END IF;
+ SELECT * INTO a FROM nevo_robinhood.protocol_fee_current_authorization WHERE job_id=NEW.job_id;
+ IF NOT FOUND OR a.generation<>NEW.generation OR a.proof_digest<>NEW.proof_digest OR a.voucher_digest<>NEW.voucher_digest
+ THEN RAISE EXCEPTION 'Versioned dispatch not current'; END IF;
+ FOREACH t IN ARRAY ARRAY['protocol_fee_attempts','protocol_fee_hashes','protocol_fee_outcomes','protocol_fee_receipt_links','confirmed_job_payments','protocol_fee_generation_attempts','protocol_fee_generation_hashes','protocol_fee_generation_outcomes','protocol_fee_versioned_attempts','router_intents','payment_intents','local_settlement_attempts','native_settlement_reservations','settlement_reservations','external_job_proposals','privy_production_consents','privy_voucher_reservations','privy_execution_attempts','standard_job_consents','agent_aa_attempts','privy_voucher_handoffs','privy_execution_hashes','privy_execution_receipts','router_relay_attempts'] LOOP
+  IF to_regclass('nevo_robinhood.'||t) IS NULL THEN
+   IF t LIKE 'protocol_fee_%' OR t='confirmed_job_payments' THEN RAISE EXCEPTION 'Missing settlement journal'; END IF;
+  ELSE
+   EXECUTE format('SELECT EXISTS(SELECT 1 FROM nevo_robinhood.%I WHERE job_id=$1)',t) INTO conflict USING NEW.job_id;
+   IF conflict THEN RAISE EXCEPTION 'Versioned dispatch requires reconciliation'; END IF;
+  END IF;
+ END LOOP;
+ IF TG_TABLE_NAME='protocol_fee_versioned_vouchers' THEN
+  IF NEW.issued_at<a.verified_at OR a.deadline-NEW.issued_at<=60
+  OR NEW.packet->>'version' IS DISTINCT FROM '1'
+  OR NEW.packet->>'jobId' IS DISTINCT FROM NEW.job_id::text
+  OR NEW.packet->>'proofDigest' IS DISTINCT FROM NEW.proof_digest
+  OR NEW.packet->>'voucherDigest' IS DISTINCT FROM NEW.voucher_digest
+  OR NEW.packet->>'keyDigest' IS DISTINCT FROM NEW.key_digest
+  OR length(NEW.packet->>'ciphertext') IS DISTINCT FROM 512
+  OR NOT COALESCE((NEW.packet->>'ciphertext') ~ '^[A-Za-z0-9+/]+$',false)
+  OR (NEW.packet-ARRAY['version','jobId','proofDigest','voucherDigest','keyDigest','ciphertext'])<>'{}'::jsonb
+  THEN RAISE EXCEPTION 'Versioned voucher mismatch'; END IF;
+ ELSE
+  SELECT * INTO r FROM nevo_robinhood.protocol_fee_reservations WHERE job_id=NEW.job_id;
+  SELECT * INTO v FROM nevo_robinhood.protocol_fee_versioned_vouchers WHERE job_id=NEW.job_id AND generation=NEW.generation;
+  IF r.job_id IS NULL OR v.job_id IS NULL OR v.proof_digest<>NEW.proof_digest OR v.voucher_digest<>NEW.voucher_digest
+  OR NEW.prepared_at<v.issued_at OR a.deadline-NEW.prepared_at<=35 OR r.gas_wallet<>NEW.gas_wallet
+  OR NEW.transaction_value_wei<>r.fee_wei OR NEW.maximum_network_fee_wei>r.max_gas_wei
+  OR r.reward_wei+NEW.transaction_value_wei+NEW.maximum_network_fee_wei>r.max_total_wei
+  THEN RAISE EXCEPTION 'Versioned attempt mismatch'; END IF;
+  IF EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_attempts WHERE gas_wallet=NEW.gas_wallet AND nonce=NEW.nonce)
+  OR EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_generation_attempts WHERE gas_wallet=NEW.gas_wallet AND nonce=NEW.nonce)
+  THEN RAISE EXCEPTION 'Versioned nonce already reserved'; END IF;
+  IF to_regclass('nevo_robinhood.privy_execution_attempts') IS NOT NULL THEN
+   IF EXISTS(SELECT 1 FROM nevo_robinhood.privy_execution_attempts WHERE gas_wallet=NEW.gas_wallet AND nonce=NEW.nonce)
+   THEN RAISE EXCEPTION 'Versioned nonce already reserved'; END IF;
+  END IF;
+ END IF;
+ RETURN NEW;
+END; $guard$;
+DO $guard$ DECLARE t text; BEGIN
+ FOREACH t IN ARRAY ARRAY['protocol_fee_versioned_vouchers','protocol_fee_versioned_attempts'] LOOP
+  EXECUTE format('CREATE TRIGGER guard_versioned_dispatch BEFORE INSERT OR UPDATE OR DELETE ON nevo_robinhood.%I FOR EACH ROW EXECUTE FUNCTION nevo_robinhood.guard_versioned_dispatch()',t);
+  EXECUTE format('CREATE TRIGGER guard_versioned_dispatch_truncate BEFORE TRUNCATE ON nevo_robinhood.%I FOR EACH STATEMENT EXECUTE FUNCTION nevo_robinhood.guard_versioned_dispatch()',t);
+  EXECUTE format('ALTER TABLE nevo_robinhood.%I ENABLE ALWAYS TRIGGER guard_versioned_dispatch',t);
+  EXECUTE format('ALTER TABLE nevo_robinhood.%I ENABLE ALWAYS TRIGGER guard_versioned_dispatch_truncate',t);
+  EXECUTE format('REVOKE ALL ON nevo_robinhood.%I FROM PUBLIC',t);
+ END LOOP;
+END $guard$;
+CREATE FUNCTION nevo_robinhood.fence_versioned_nonce() RETURNS trigger LANGUAGE plpgsql AS $guard$
+BEGIN
+ PERFORM pg_advisory_xact_lock(4663,8135);
+ IF EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_versioned_attempts WHERE gas_wallet=NEW.gas_wallet AND nonce=NEW.nonce)
+ THEN RAISE EXCEPTION 'Versioned nonce already reserved'; END IF;
+ RETURN NEW;
+END; $guard$;
+DO $guard$ DECLARE t text; BEGIN
+ FOREACH t IN ARRAY ARRAY['protocol_fee_attempts','protocol_fee_generation_attempts','privy_execution_attempts'] LOOP
+  IF to_regclass('nevo_robinhood.'||t) IS NOT NULL THEN
+   EXECUTE format('CREATE TRIGGER a02_fence_versioned_nonce BEFORE INSERT ON nevo_robinhood.%I FOR EACH ROW EXECUTE FUNCTION nevo_robinhood.fence_versioned_nonce()',t);
+   EXECUTE format('ALTER TABLE nevo_robinhood.%I ENABLE ALWAYS TRIGGER a02_fence_versioned_nonce',t);
+  END IF;
+ END LOOP;
+END $guard$;
 COMMIT;
