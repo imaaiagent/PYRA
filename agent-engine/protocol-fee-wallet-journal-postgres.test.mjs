@@ -131,15 +131,16 @@ test("immutable fee wallet journal persists owner proof, rejects duplicate ident
  }finally{await pool.end();}
 });
 
-test("shared atomic persistence rolls back owner review on a failed reservation and commits only a valid pair",async()=>{
+for(const responseLost of [true,false])test("atomic persistence and one-shot worker: "+(responseLost?"lost response":"verified durable hash"),async()=>{
  const url=process.env.ROBINHOOD_DATABASE_URL;
  assert.ok(url);
  const u=new URL(url);assert.ok(["localhost","127.0.0.1"].includes(u.hostname));assert.equal(u.pathname,"/verion_fee_ci");
  const pool=new pg.Pool({connectionString:url,max:2});
  const owner=Wallet.createRandom(),gas=Wallet.createRandom(),old=Wallet.createRandom(),verifier=Wallet.createRandom();
- const jobId="81000000-0000-4000-8000-000000000301",rewardWei="10000000000000",feeWei="20000000000",now=1000,expiresAt=1240,deadline=1200,epoch="3",evidenceDigest=h("31");
- const legacy={walletId:"atomic-old-wallet",policyId:"atomic-old-policy",signerId:"atomic-old-signer",gasWallet:old.address.toLowerCase()};
- const binding={jobId,agentId:"2",owner:owner.address,gasWallet:gas.address,vault:d.vault,router:d.router,routerCodeHash:d.routerCodeHash,routeAddress:d.routeAddress,routeCodeHash:d.routeCodeHash,treasury:d.treasury,rewardWei,feeWei,appId:"atomic-app",walletId:"atomic-fee-wallet",policyId:"atomic-fee-policy",signerId:"atomic-fee-signer",policyOwnerId:"atomic-admin",policyDigest:h("32"),walletDigest:h("33")};
+ const suffix=responseLost?"lost":"ok";
+ const jobId=responseLost?"81000000-0000-4000-8000-000000000301":"81000000-0000-4000-8000-000000000302",rewardWei="10000000000000",feeWei="20000000000",now=1000,expiresAt=1240,deadline=1200,epoch="3",evidenceDigest=h("31");
+ const legacy={walletId:"atomic-old-wallet-"+suffix,policyId:"atomic-old-policy-"+suffix,signerId:"atomic-old-signer-"+suffix,gasWallet:old.address.toLowerCase()};
+ const binding={jobId,agentId:"2",owner:owner.address,gasWallet:gas.address,vault:d.vault,router:d.router,routerCodeHash:d.routerCodeHash,routeAddress:d.routeAddress,routeCodeHash:d.routeCodeHash,treasury:d.treasury,rewardWei,feeWei,appId:"atomic-app",walletId:"atomic-fee-wallet-"+suffix,policyId:"atomic-fee-policy-"+suffix,signerId:"atomic-fee-signer-"+suffix,policyOwnerId:"atomic-admin",policyDigest:h("32"),walletDigest:h("33")};
  const previous={...legacy,provider:"privy",owner:owner.address,appId:binding.appId,policyOwnerId:binding.policyOwnerId};
  const ownerReview={binding,legacy,expiresAt,signature:await owner.signMessage(feeWalletReviewMessage({binding,legacy,expiresAt}))};
  const job={id:jobId,payer_agent:"2",worker_agent:"1",reward_wei:rewardWei,result_digest:evidenceDigest.slice(2)};
@@ -188,23 +189,31 @@ test("shared atomic persistence rolls back owner review on a failed reservation 
  let calls=0;
  const args={pool,jobId,authorization:{now},verifierSignature,deadline,unsigned,observation,fixtureAuthKey,fixtureSecret:"fixture-worker",clock:()=>1000000,env:{ROBINHOOD_DATABASE_URL:url,VERION_PROTOCOL_FEE_WORKER_FIXTURE:"isolated-ci-only",VERION_PROTOCOL_FEE_AUTH_FIXTURE:"isolated-ci-only",SETTLEMENT_PAUSED:"true"},fixtureTransport:async()=>{
   calls++;
-  throw Error("simulated response loss after signing request");
+  if(responseLost)throw Error("simulated response loss after signing request");
+  return {httpStatus:200,body:{method:"eth_signTransaction",data:{signed_transaction:await gas.signTransaction(tx)}}};
  }};
  const blocked=await rehearseFeeWorker({...args,env:{...args.env,VERION_PROTOCOL_FEE_BROADCAST_ENABLED:"true"}});
  assert.equal(blocked.status,"disabled");assert.equal(calls,0);
  const outcomes=await Promise.all([rehearseFeeWorker(args),rehearseFeeWorker(args)]);
- assert.deepEqual(outcomes.map(x=>x.status).sort(),["attempt_response_unknown_manual_review","existing_attempt_manual_review"]);
+ if(responseLost)assert.deepEqual(outcomes.map(x=>x.status).sort(),["attempt_response_unknown_manual_review","existing_attempt_manual_review"]);
+ else{
+  assert.equal(outcomes.filter(x=>x.status==="isolated_worker_hash_journaled").length,1);
+  assert.equal(outcomes.filter(x=>["existing_attempt_manual_review","existing_hash_receipt_review"].includes(x.status)).length,1);
+ }
  assert.equal(calls,1);
  const restarted=await rehearseFeeWorker(args);
- assert.equal(restarted.status,"existing_attempt_manual_review");assert.equal(calls,1);
+ assert.equal(restarted.status,responseLost?"existing_attempt_manual_review":"existing_hash_receipt_review");assert.equal(calls,1);
  const {rows:[attempt]}=await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_attempts WHERE job_id=$1",[jobId]);
  const {rows:[reservation]}=await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_reservations WHERE job_id=$1",[jobId]);
  assert.equal(attempt.envelope_digest,keccak256(unsigned));
- const recovery=classifyFeeRecovery({reservation,attempt,settled:false,chainTimestamp:now});
- assert.equal(recovery.status,"attempt_hash_unknown_manual_reconciliation");
+ const {rows:[hashRecord]}=await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_hashes WHERE job_id=$1",[jobId]);
+ if(responseLost)assert.equal(hashRecord,undefined);
+ else{assert.equal(hashRecord.tx_hash,Transaction.from(await gas.signTransaction(tx)).hash);assert.equal(outcomes.find(x=>x.hashDurable)?.txHash,hashRecord.tx_hash);}
+ const recovery=classifyFeeRecovery({reservation,attempt,hashRecord,settled:false,chainTimestamp:now});
+ assert.equal(recovery.status,responseLost?"attempt_hash_unknown_manual_reconciliation":"canonical_receipt_review_required");
  assert.equal(recovery.retryAllowed,false);
- assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_hashes WHERE job_id=$1",[jobId])).rows[0].n,0);
+ assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_hashes WHERE job_id=$1",[jobId])).rows[0].n,responseLost?0:1);
  assert.deepEqual(await count(pool),{reviews:1,reservations:1});
- console.log("PASS concurrent one-shot worker and lost-response recovery: no retry");
+ console.log("PASS concurrent one-shot worker "+suffix+": no retry or broadcast");
  }finally{await pool.end();}
 });
