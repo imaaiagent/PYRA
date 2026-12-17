@@ -1,4 +1,5 @@
 import test from "node:test";
+import {assertLegacyFeeGeneration} from "./protocol-fee-generation-fence.mjs";
 import assert from "node:assert/strict";
 import {randomUUID,createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
@@ -241,5 +242,29 @@ test("additive generation review migration preserves legacy SQL guards and accou
   // Idempotent install preserves review rows and the old journal.
   await pool.query(sql("protocol-fee-generation-review.sql"));
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_successor_proposals")).rows[0].n,1);
+  // Actual legacy worker read gate and independent database insert fence.
+  assert.equal(await assertLegacyFeeGeneration({client:pool,jobId:old.jobId}),undefined);
+  await pool.query(sql("protocol-fee-generation-cutover.sql"));
+  assert.equal(await assertLegacyFeeGeneration({client:pool,jobId:old.jobId}),undefined);
+  const {rows:[proposal]}=await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_successor_proposals WHERE job_id=$1",[old.jobId]);
+  const cutover=(changes={})=>{
+   const x={jobId:old.jobId,previous:old.proof,proof:proposal.proof_digest,voucher:proposal.voucher_digest,at:1321,...changes};
+   return pool.query("INSERT INTO nevo_robinhood.protocol_fee_generation_cutovers(job_id,generation,previous_proof_digest,successor_proof_digest,successor_voucher_digest,cutover_at) VALUES($1,2,$2,$3,$4,$5)",[x.jobId,x.previous,x.proof,x.voucher,x.at]);
+  };
+  await assert.rejects(()=>cutover({at:1350}),/scope mismatch/);
+  await assert.rejects(()=>cutover({proof:hash("not-proposed")}),/scope mismatch/);
+  const cutoverRace=await Promise.allSettled([cutover(),cutover()]);
+  assert.equal(cutoverRace.filter(x=>x.status==="fulfilled").length,1);
+  await assert.rejects(()=>assertLegacyFeeGeneration({client:pool,jobId:old.jobId}),/generation fenced/);
+  assert.equal(await assertLegacyFeeGeneration({client:pool,jobId:attempted.jobId}),undefined);
+  await assert.rejects(()=>pool.query("INSERT INTO nevo_robinhood.protocol_fee_attempts(job_id,gas_wallet,nonce,envelope_digest,maximum_network_fee_wei,transaction_value_wei,prepared_at) VALUES($1,$2,0,$3,10000000000000,20000000000,1100)",[old.jobId,old.gasWallet,hash("backdated-envelope")]),/fenced by generation cutover/);
+  await assert.rejects(()=>pool.query("DELETE FROM nevo_robinhood.protocol_fee_generation_cutovers WHERE job_id=$1",[old.jobId]),/immutable/);
+  await assert.rejects(()=>pool.query("TRUNCATE nevo_robinhood.protocol_fee_generation_cutovers"),/immutable/);
+  await pool.query(sql("protocol-fee-generation-cutover.sql"));
+  const {rows:[cut]}=await pool.query("SELECT generation,state FROM nevo_robinhood.protocol_fee_generation_cutovers WHERE job_id=$1",[old.jobId]);
+  assert.deepEqual(cut,{generation:2,state:"blocked_pending_worker_upgrade"});
+  assert.deepEqual((await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_reservations ORDER BY job_id")).rows,reservationBefore.rows);
+  assert.deepEqual((await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_wallet_reviews ORDER BY job_id")).rows,reviewBefore.rows);
+
  }finally{await pool.end();}
 });
