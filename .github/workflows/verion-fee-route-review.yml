@@ -25,7 +25,7 @@ jobs:
           node-version: 22
       - run: npm install --ignore-scripts --no-audit --no-fund
         working-directory: agent-engine
-      - run: node --test protocol-fee-release.test.mjs protocol-fee-journal-recovery.test.mjs protocol-fee-wallet-binding.test.mjs protocol-fee-enforcement-review.test.mjs protocol-fee-provider-enforcement.test.mjs protocol-fee-owner-review.test.mjs protocol-fee-provisioning-plan.test.mjs protocol-fee-pilot-preflight.test.mjs protocol-fee-reward-budget.test.mjs protocol-fee-exact-quote.test.mjs protocol-fee-live-review.test.mjs protocol-fee-one-shot-pilot.test.mjs protocol-fee-authorization-preview.test.mjs protocol-fee-reservation.test.mjs protocol-fee-recovery-inspection.test.mjs protocol-fee-production-inspection.test.mjs protocol-fee-maintenance.test.mjs
+      - run: node --test protocol-fee-release.test.mjs protocol-fee-journal-recovery.test.mjs protocol-fee-wallet-binding.test.mjs protocol-fee-enforcement-review.test.mjs protocol-fee-provider-enforcement.test.mjs protocol-fee-owner-review.test.mjs protocol-fee-provisioning-plan.test.mjs protocol-fee-pilot-preflight.test.mjs protocol-fee-reward-budget.test.mjs protocol-fee-exact-quote.test.mjs protocol-fee-live-review.test.mjs protocol-fee-one-shot-pilot.test.mjs protocol-fee-authorization-preview.test.mjs protocol-fee-verifier-handoff.test.mjs protocol-fee-reservation.test.mjs protocol-fee-recovery-inspection.test.mjs protocol-fee-production-inspection.test.mjs protocol-fee-maintenance.test.mjs
         working-directory: agent-engine
       - run: node verify-verion-fee-route.mjs
         working-directory: agent-engine
