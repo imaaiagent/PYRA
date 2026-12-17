@@ -1,3 +1,5 @@
+import {installFrozenVersionedSchemaFixture,inspectVersionedFrozenSchema} from "./protocol-fee-versioned-schema.mjs";
+import {planHistoricalReferenceBudget,observeVersionedPreflight} from "./protocol-fee-versioned-preflight.mjs";
 import {readVersionedReceiptFixture,reconcileVersionedReceiptFixture} from "./protocol-fee-versioned-receipt.mjs";
 import {storeVersionedVoucherFixture,recordVersionedAttemptFixture} from "./protocol-fee-versioned-handoff.mjs";
 import {verifyFeeWalletReview} from "./protocol-fee-wallet-binding.mjs";
@@ -435,6 +437,20 @@ test("additive generation review migration preserves legacy SQL guards and accou
    // Use actual signed packages and the installed Generation 2 journal.
    // Roll back this independent lifecycle exercise so the existing
    // Generation 2 attempt/accounting regression can still run.
+   // Verify additive frozen installation independently, then roll back the
+   // fixture-only migration before exercising the full lifecycle.
+   const fc=await pool.connect();
+   try{
+    await fc.query("BEGIN");
+    assert.equal((await inspectVersionedFrozenSchema(fc)).status,"versioned_schema_absent");
+    const freezeArgs={client:fc,env,jobId:t.jobId};
+    const frozen=await installFrozenVersionedSchemaFixture(freezeArgs);
+    assert.equal(frozen.status,"versioned_schema_frozen");assert.equal(frozen.tableCount,5);assert.equal(frozen.executionReady,false);
+    assert.equal((await installFrozenVersionedSchemaFixture(freezeArgs)).status,"versioned_schema_frozen");
+    await fc.query("SAVEPOINT frozen_write");
+    await assert.rejects(()=>fc.query("INSERT INTO nevo_robinhood.protocol_fee_authorization_versions(job_id,generation) VALUES($1,3)",[t.jobId]),/schema is frozen/);
+    await fc.query("ROLLBACK TO SAVEPOINT frozen_write");
+   }finally{await fc.query("ROLLBACK");fc.release();}
    await pool.query(sql("protocol-fee-versioned-authorization.sql"));
    const lc=await pool.connect();
    try{
@@ -618,4 +634,14 @@ test("production activation is disabled without explicit paused release scope",a
  let calls=0;const fail=()=>{calls++;throw Error("unexpected access")};
  const result=await runGenerationSchemaActivation({pool:{connect:fail},provider:{getNetwork:fail},env:{}});
  assert.equal(result.status,"generation_schema_activation_disabled");assert.equal(result.broadcast,false);assert.equal(calls,0);
+});
+
+test("pre-consent reference uses production archive numbers and refuses missing evidence or excess gas",async()=>{
+ const incident={status:"incident_historical_estimates_observed",historicalReader:"archive",historicalAuthorizationVerified:true,historicalVoucherValid:true,historicalRouteSimulationPassed:true,nativeEstimateStatus:"observed",nodeEstimateStatus:"base_fee_mismatch",historicalNativeGas:"305944",historicalNodeGas:"305944",historicalParentGas:"0",historicalBaseFeeWei:"20308000",historicalNodeBaseFeeWei:"20370000"};
+ const input={incident,head:{baseFeePerGas:20308000n},feeData:{maxFeePerGas:40000000n,maxPriorityFeePerGas:1000000n},balanceWei:16438985372000n,maxGasWei:10000000000000n,maxTotalWei:20020000000000n,rewardWei:10000000000000n,feeWei:20000000000n};
+ const r=planHistoricalReferenceBudget(input);assert.equal(r.status,"reference_budget_covered");assert.equal(r.referenceGasLimit,"367133");assert.equal(r.exactSettlementQuote,false);assert.equal(r.authorizationAvailable,false);
+ assert.equal(planHistoricalReferenceBudget({...input,feeData:{...input.feeData,maxPriorityFeePerGas:2000000n}}).status,"reference_budget_blocked");
+ assert.throws(()=>planHistoricalReferenceBudget({...input,incident:{...incident,historicalVoucherValid:false}}));
+ assert.throws(()=>planHistoricalReferenceBudget({...input,incident:{...incident,historicalNodeBaseFeeWei:"100000000"}}));
+ assert.equal((await observeVersionedPreflight()).status,"versioned_preflight_disabled");
 });

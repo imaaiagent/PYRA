@@ -1,3 +1,4 @@
+import {observeVersionedPreflight} from "./protocol-fee-versioned-preflight.mjs";
 import {observeGenerationIncident} from "./protocol-fee-generation-incident.mjs";
 import {observeGenerationReadiness} from "./protocol-fee-generation-readiness.mjs";
 import {runGenerationSchemaActivation} from "./protocol-fee-generation-activation.mjs";
@@ -153,7 +154,11 @@ try{
  let nextCoordinatedPrivy=0,lastCoordinatedPrivyStatus="";
  if(process.env.STANDARD_PRIVY_PILOT_BUDGET_REVIEW_ENABLED==="true")console.log("VERION Privy pilot budget",JSON.stringify(await reviewPrivyPilotBudget({provider})));
  if(process.env.VERION_GENERATION_READINESS_ENABLED==="true")console.log("VERION generation readiness",JSON.stringify(await observeGenerationReadiness({pool,provider:provider,role:"payment",env:process.env})));
- if(process.env.VERION_GENERATION_INCIDENT_ENABLED==="true")console.log("VERION generation incident",JSON.stringify(await observeGenerationIncident({pool,provider,env:process.env})));
+ if(process.env.VERION_GENERATION_INCIDENT_ENABLED==="true"){
+  const incident=await observeGenerationIncident({pool,provider,env:process.env});
+  console.log("VERION generation incident",JSON.stringify(incident));
+  if(process.env.VERION_VERSIONED_PREFLIGHT_ENABLED==="true")console.log("VERION versioned preflight",JSON.stringify(await observeVersionedPreflight({pool,provider,env:process.env,incident})));
+ }
  let nextGenerationTick=0,lastGenerationStatus="",generationDispatchHalted=false;
  while(!stop){
  if(process.env.VERION_GENERATION_WORKER_ENABLED==="true"&&!generationDispatchHalted&&Date.now()>=nextGenerationTick){
