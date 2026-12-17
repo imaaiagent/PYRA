@@ -21,10 +21,17 @@ export async function recordGenerationReviewIntake({pool,env={},pkg,owner,observ
   if(r.status!=="fee_successor_package_reviewed_only"||r.recoveryAuthorized!==false||r.paymentAuthorized!==false)throw Error("Review failed");
   const {rows:[prior]}=await c.query("SELECT job_id FROM nevo_robinhood.protocol_fee_successor_proposals WHERE job_id=$1",[r.jobId]);
   if(prior){await c.query("ROLLBACK");return {...blocked,status:"generation_intake_already_exists"};}
-  await c.query("INSERT INTO nevo_robinhood.protocol_fee_successor_proposals(job_id,generation,previous_proof_digest,previous_voucher_digest,proof_digest,voucher_digest,epoch,deadline,observed_at,confirmed_timestamp,observed_block) VALUES($1,2,$2,$3,$4,$5,$6,$7,$8,$9,$10)",[r.jobId,r.previousProofDigest,r.previousVoucherDigest,r.proofDigest,r.voucherDigest,r.epoch,r.deadline,observation.timestamp,observation.confirmedTimestamp,observation.block]);
-  await c.query("INSERT INTO nevo_robinhood.protocol_fee_generation_cutovers(job_id,generation,previous_proof_digest,successor_proof_digest,successor_voucher_digest,cutover_at) VALUES($1,2,$2,$3,$4,$5)",[r.jobId,r.previousProofDigest,r.proofDigest,r.voucherDigest,now]);
-  await c.query("INSERT INTO nevo_robinhood.protocol_fee_generation_authorizations(job_id,generation,proof_digest,voucher_digest,package,verified_at) VALUES($1,2,$2,$3,$4,$5)",[r.jobId,r.proofDigest,r.voucherDigest,pkg,now]);
+  await writeVerifiedGenerationIntake(c,{r,pkg,observation,now});
   await c.query("COMMIT");
   return {...base,status:"generation_review_intake_recorded",jobId:r.jobId,generation:2,proofDigest:r.proofDigest,voucherDigest:r.voucherDigest};
  }catch{if(c)await c.query("ROLLBACK").catch(()=>{});return blocked;}finally{c?.release();}
+}
+
+// Internal primitive: caller owns common lock, fresh canonical observation,
+// verified owner proof, transaction, schema/role release checks and commit.
+export async function writeVerifiedGenerationIntake(c,{r,pkg,observation,now}){
+ if(r?.status!=="fee_successor_package_reviewed_only"||r.recoveryAuthorized!==false||r.paymentAuthorized!==false||r.broadcast!==false||!Number.isSafeInteger(now)||now<observation.timestamp||now-observation.timestamp>15)throw Error("Unverified successor");
+  await c.query("INSERT INTO nevo_robinhood.protocol_fee_successor_proposals(job_id,generation,previous_proof_digest,previous_voucher_digest,proof_digest,voucher_digest,epoch,deadline,observed_at,confirmed_timestamp,observed_block) VALUES($1,2,$2,$3,$4,$5,$6,$7,$8,$9,$10)",[r.jobId,r.previousProofDigest,r.previousVoucherDigest,r.proofDigest,r.voucherDigest,r.epoch,r.deadline,observation.timestamp,observation.confirmedTimestamp,observation.block]);
+  await c.query("INSERT INTO nevo_robinhood.protocol_fee_generation_cutovers(job_id,generation,previous_proof_digest,successor_proof_digest,successor_voucher_digest,cutover_at) VALUES($1,2,$2,$3,$4,$5)",[r.jobId,r.previousProofDigest,r.proofDigest,r.voucherDigest,now]);
+  await c.query("INSERT INTO nevo_robinhood.protocol_fee_generation_authorizations(job_id,generation,proof_digest,voucher_digest,package,verified_at) VALUES($1,2,$2,$3,$4,$5)",[r.jobId,r.proofDigest,r.voucherDigest,pkg,now]);
 }

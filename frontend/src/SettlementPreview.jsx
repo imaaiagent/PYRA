@@ -13,7 +13,39 @@ function FeeRecoveryPanel({jobId}){
  const {address}=useWalletSession();
  const [data,D]=useState(null),[busy,B]=useState(false),[error,E]=useState("");
  const [preview,P]=useState(null),[previewBusy,PB]=useState(false),[previewError,PE]=useState("");
- useEffect(()=>{D(null);E("");B(false);P(null);PE("");PB(false);},[address,jobId]);
+ const [authorizationBusy,AB]=useState(false),[authorizationStatus,AS]=useState("");
+ useEffect(()=>{D(null);E("");B(false);P(null);PE("");PB(false);AB(false);AS("");},[address,jobId]);
+ async function authorizeRecovery(){
+  if(authorizationBusy||authorizationStatus||preview?.authorizationAvailable!==true||preview.ownerAtRequest!==address)return;
+  AB(true);let submitted=false;
+  try{
+   const eth=walletProvider();
+   if(!eth||!address)throw Error("Sign in with the payer owner wallet");
+   const owner=getAddress(address);
+   async function checkWallet(){
+    const [account]=await eth.request({method:"eth_accounts"});
+    if(!account||getAddress(account)!==owner||await eth.request({method:"eth_chainId"})!==ELYSIUM.chainIdHex)throw Error("Wallet or chain changed");
+   }
+   await checkWallet();
+   const path="/api/fee-recovery-authorization/"+encodeURIComponent(jobId);
+   const response=await fetch(path,{cache:"no-store",signal:AbortSignal.timeout(15000)}),j=await response.json();
+   if(!response.ok||j.status!=="fee_recovery_signing_prompt"||j.jobId!==jobId||getAddress(j.owner)!==owner||j.payerAgent!==preview.payerAgent||j.workerAgent!==preview.workerAgent||j.rewardWei!==preview.rewardWei||j.feeWei!==preview.feeWei||j.maxGasWei!==preview.maxGasWei||j.maxTotalWei!==preview.maxTotalWei||j.paymentAuthorized!==false||j.broadcast!==false||j.retryAllowed!==false||!Number.isSafeInteger(j.deadline)||!/^0x[0-9a-f]{64}$/.test(j.proofDigest)||!/^0x[0-9a-f]{64}$/.test(j.voucherDigest)||!["identity","consent","release"].every(k=>typeof j.messages?.[k]==="string"&&j.messages[k].length<8192))throw Error("Authorization unavailable");
+   const signer=await new BrowserProvider(eth).getSigner(owner),signatures={};
+   for(const [key,field] of [["identity","identitySignature"],["consent","consentSignature"],["release","releaseSignature"]]){
+    await checkWallet();
+    if(j.deadline-Math.floor(Date.now()/1000)<=200)throw Error("Authorization window too short. No submission made.");
+    signatures[field]=await signer.signMessage(j.messages[key]);
+   }
+   await checkWallet();
+   if(j.deadline-Math.floor(Date.now()/1000)<=200)throw Error("Authorization window too short. No submission made.");
+   submitted=true;
+   const posted=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...signatures,deadline:j.deadline,proofDigest:j.proofDigest,voucherDigest:j.voucherDigest}),signal:AbortSignal.timeout(25000)}),result=await posted.json();
+   if(!posted.ok||result.status!=="fee_recovery_authorization_recorded"||result.jobId!==jobId||result.proofDigest!==j.proofDigest||result.voucherDigest!==j.voucherDigest||result.broadcast!==false||result.paymentAuthorized!==false)throw Error("Authorization outcome requires review");
+   AS("Authorization recorded. Payment is not confirmed.");
+  }catch{AS(submitted?"Submission outcome requires reconciliation. Do not resubmit.":"Authorization was not submitted. Recheck readiness before requesting a new prompt.");}
+  finally{AB(false);}
+ }
+
  async function checkPreview(){
   if(previewBusy||!address)return;
   const ownerAtRequest=address;PB(true);P(null);PE("");
@@ -37,7 +69,7 @@ function FeeRecoveryPanel({jobId}){
   return()=>c.abort();
  },[address,jobId]);
  return <div className="settlement-panel"><div className="settlement-heading"><span>Settlement recovery</span><strong>{busy?"Checking…":data?recoveryLabels[data.state]:"Payment paused"}</strong></div><div className="settlement-body" aria-live="polite">
- {!address?<p className="settlement-notice">Sign in with the payer owner wallet to view recovery status.</p>:error?<p className="settlement-notice" role="alert">{error}</p>:data?<><p>{data.onChainSettled?"On-chain settlement observed. Accounting must be reconciled.":"No settlement observed at the checked block."}</p>{data.state==="expired_reservation_review_required"&&<><button className="settlement-action" type="button" disabled={previewBusy} onClick={checkPreview}>{previewBusy?"Checking…":"Review recovery limits"}</button>{previewError&&<p role="alert">{previewError}</p>}{preview?.ownerAtRequest===address&&<dl className="settlement-technical"><dt>Reward</dt><dd>{formatEther(preview.rewardWei)} ETH</dd><dt>Protocol fee</dt><dd>{formatEther(preview.feeWei)} ETH (0.2%)</dd><dt>Maximum network fee</dt><dd>{formatEther(preview.maxGasWei)} ETH</dd><dt>Maximum total</dt><dd>{formatEther(preview.maxTotalWei)} ETH</dd></dl>}</>}<p className="settlement-notice">This is a read-only status check. Recovery approval and automatic payment are not available yet.</p></>:null}
+ {!address?<p className="settlement-notice">Sign in with the payer owner wallet to view recovery status.</p>:error?<p className="settlement-notice" role="alert">{error}</p>:data?<><p>{data.onChainSettled?"On-chain settlement observed. Accounting must be reconciled.":"No settlement observed at the checked block."}</p>{data.state==="expired_reservation_review_required"&&<><button className="settlement-action" type="button" disabled={previewBusy} onClick={checkPreview}>{previewBusy?"Checking…":"Review recovery limits"}</button>{previewError&&<p role="alert">{previewError}</p>}{preview?.ownerAtRequest===address&&<dl className="settlement-technical"><dt>Reward</dt><dd>{formatEther(preview.rewardWei)} ETH</dd><dt>Protocol fee</dt><dd>{formatEther(preview.feeWei)} ETH (0.2%)</dd><dt>Maximum network fee</dt><dd>{formatEther(preview.maxGasWei)} ETH</dd><dt>Maximum total</dt><dd>{formatEther(preview.maxTotalWei)} ETH</dd></dl>}{preview?.ownerAtRequest===address&&preview.authorizationAvailable===true&&<button type="button" className="settlement-action" disabled={authorizationBusy||Boolean(authorizationStatus)} onClick={authorizeRecovery}>{authorizationBusy?"Waiting for wallet…":"Authorize this job only"}</button>}{authorizationStatus&&<p role="status">{authorizationStatus}</p>}</>}<p className="settlement-notice">Payment is not confirmed. Authorization is available only after the backend release is ready.</p></>:null}
  </div></div>;
 }
 export default function SettlementPreview({jobId}){

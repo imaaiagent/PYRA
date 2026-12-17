@@ -24,3 +24,15 @@ test("website recovery preview refuses wrong job, owner, disabled flag and unpau
  }
  assert.equal(reads,0);
 });
+
+import {recoveryAuthorizationAvailable,recoverySignatureInput,assembleRecoveryPackage} from "./protocol-fee-browser-authorization.mjs";
+import {authorizeFeeRecoveryForOwner} from "./protocol-fee-expiry-observation.mjs";
+test("browser signing is disabled without full explicit configuration and unfrozen schema",async()=>{
+ const env={VERION_FEE_RECOVERY_AUTHORIZATION_ENABLED:"true",VERION_GENERATION_EXECUTION_RELEASE:"generation2-exact-job-v1",SETTLEMENT_PAUSED:"true",PAYMENT_EXECUTION_ENABLED:"false",SETTLEMENT_EXECUTION_ENABLED:"false"};
+ let calls=0;const client={query:async(sql,args)=>{calls++;return {rows:args[0].map(name=>({name,frozen:true}))};}};
+ assert.equal(await recoveryAuthorizationAvailable(client,{}),false);assert.equal(calls,0);
+ assert.equal(await recoveryAuthorizationAvailable(client,env),false);assert.equal(calls,1);
+ const no=await authorizeFeeRecoveryForOwner({env:{},mode:"prepare",jobId:"03cdefa7-c96b-47c7-aa89-5ec5915d4a4a",sessionOwner:"0x"+"11".repeat(20)});assert.equal(no.status,"fee_recovery_authorization_blocked");
+ const input={deadline:1234,proofDigest:"0x"+"11".repeat(32),voucherDigest:"0x"+"22".repeat(32),identitySignature:"0x"+"11".repeat(65),consentSignature:"0x"+"22".repeat(65),releaseSignature:"0x"+"33".repeat(65)};
+ assert.equal(recoverySignatureInput(input),input);assert.throws(()=>recoverySignatureInput({...input,rewardWei:"1"}));assert.throws(()=>recoverySignatureInput({...input,deadline:0}));assert.throws(()=>assembleRecoveryPackage({status:"fee_authorization_preview_only",deadline:1235,terms:{proofDigest:input.proofDigest,voucherDigest:input.voucherDigest}},input));
+});

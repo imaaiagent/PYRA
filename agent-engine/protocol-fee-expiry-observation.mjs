@@ -1,3 +1,4 @@
+import {recoveryAuthorizationConfigured,recoveryAuthorizationAvailable,recoverySignatureInput,recoverySigningPrompt,assembleRecoveryPackage} from "./protocol-fee-browser-authorization.mjs";
 import {readFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
 import {Contract,JsonRpcProvider,id,getAddress,keccak256} from "ethers";
@@ -24,11 +25,14 @@ export function classifyFeeRecovery(s){
  return out("expired_reservation_no_attempt_observed");
 }
 // Exact job read-only observation, no keys, signatures, raw payloads or URLs in output.
-async function inspectRecovery({pool,provider,env=process.env,pkg,clock=Date.now,previewOwner}={}){
+async function inspectRecovery({pool,provider,env=process.env,pkg,clock=Date.now,previewOwner,authorizationMode,input}={}){
  const blocked={...closed,status:"recovery_observation_incomplete"};
  let c;
  try{
  const browserPreview=previewOwner!==undefined;
+ const signing=authorizationMode==="prepare"||authorizationMode==="submit",submitting=authorizationMode==="submit";
+ if(signing&&!recoveryAuthorizationConfigured(env))return blocked;
+ if(submitting)recoverySignatureInput(input);
  const unsafeFlags=["VERION_PROTOCOL_FEE_BROADCAST_ENABLED","PAYMENT_EXECUTION_ENABLED","SETTLEMENT_EXECUTION_ENABLED","ROBINHOOD_SETTLEMENT_RELEASE","SETTLEMENT_AUTO_APPROVAL_ENABLED","NATIVE_SETTLEMENT_EXECUTION_ENABLED","NATIVE_AUTONOMOUS_EXECUTION_ENABLED","NATIVE_SETTLEMENT_RESERVATION_ENABLED","LOCAL_SETTLEMENT_PILOT_ENABLED","ROUTER_RUNTIME_ENABLED","ROUTER_BROADCAST_PILOT_ENABLED","ROUTER_ISSUER_WORKER_ENABLED","ROUTER_RELAYER_WORKER_ENABLED","STANDARD_AGENT_EXECUTION_ENABLED","STANDARD_PRIVY_LIVE_BROADCAST_ENABLED","STANDARD_PRIVY_LIVE_PAYMENT_WORKER_ENABLED","STANDARD_PRIVY_AUTH_TRANSPORT_ENABLED","VERION_PROTOCOL_FEE_RESERVATION_ENABLED","VERION_PROTOCOL_FEE_ATOMIC_IDENTITY_RESERVATION_ENABLED","VERION_PROTOCOL_FEE_ACCOUNTING_ENABLED"];
  if(env.SETTLEMENT_PAUSED!=="true"||unsafeFlags.some(k=>env[k]==="true")||!env.ROBINHOOD_DATABASE_URL||pool?.options?.connectionString!==env.ROBINHOOD_DATABASE_URL||new URL(env.ROBINHOOD_DATABASE_URL).hostname!=="postgres-f-so.railway.internal")return blocked;
  if(browserPreview){
@@ -37,7 +41,9 @@ async function inspectRecovery({pool,provider,env=process.env,pkg,clock=Date.now
  if((await provider.getNetwork()).chainId!==4663n)return blocked;
  await verifyFeeRouteRelease(provider);
  c=await pool.connect();
- await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+ await c.query(submitting?"BEGIN":"BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+ if(submitting){await c.query("SET LOCAL lock_timeout='3s'");await c.query("SELECT pg_advisory_xact_lock(4663,8135)");await c.query("SELECT id FROM nevo_robinhood.jobs WHERE id=$1 FOR UPDATE",[target.jobId]);}
+ if(signing&&!await recoveryAuthorizationAvailable(c,env))return blocked;
  await c.query("SET LOCAL statement_timeout='10000ms'; SET LOCAL idle_in_transaction_session_timeout='45000ms'");
  const {rows:[j]}=await c.query("SELECT status,approval_signature IS NOT NULL AS approved FROM nevo_robinhood.jobs WHERE id=$1",[target.jobId]);
  if(!j)return blocked;
@@ -74,7 +80,7 @@ async function inspectRecovery({pool,provider,env=process.env,pkg,clock=Date.now
     if(n?.n!==0)return blocked;
    }
   }
-  const scoped=await readCanonicalJobFeeScope({client:c,provider,jobId:target.jobId,sessionOwner:previewOwner,deadline:head.timestamp+300,maxGasWei:"10000000000000",maxTotalWei:"20020000000000"});
+  const scoped=await readCanonicalJobFeeScope({client:c,provider,jobId:target.jobId,sessionOwner:previewOwner,deadline:submitting?input.deadline:head.timestamp+300,maxGasWei:"10000000000000",maxTotalWei:"20020000000000"});
   if(scoped.status==="job_fee_scope_budget_blocked")return {...closed,status:"fee_recovery_preview_budget_blocked",jobId:target.jobId,authorizationEnabled:false};
   if(scoped.status!=="job_fee_scope_reviewed_only")return blocked;
   const {candidate,identity,gasWalletBalanceWei:balance}=scoped;
@@ -82,7 +88,29 @@ async function inspectRecovery({pool,provider,env=process.env,pkg,clock=Date.now
   const preview=buildFeeAuthorizationPreview({binding:identity.binding,legacy:identity.legacy,candidate,nonce:nonceLatest,gasWalletBalanceWei:balance,now:candidate.head.timestamp});
   const tip=await provider.getBlock("latest");
   if(!tip?.hash||tip.timestamp<candidate.head.timestamp||tip.timestamp-candidate.head.timestamp>15||(await provider.getBlock(head.number))?.hash!==head.hash||(await provider.getBlock(confirmed.number))?.hash!==confirmed.hash||(await provider.getBlock(candidate.head.number))?.hash!==candidate.head.hash||await provider.getTransactionCount(wallet,"latest")!==0||await provider.getTransactionCount(wallet,"pending")!==0)return blocked;
-  return {...closed,status:"fee_recovery_preview_reviewed_only",jobId:target.jobId,authorizationEnabled:false,payerAgent:target.payerAgent,workerAgent:target.workerAgent,rewardWei:preview.terms.rewardWei,feeWei:preview.terms.feeWei,maxGasWei:preview.terms.maxGasWei,maxTotalWei:preview.terms.maxTotalWei,epoch:preview.epoch,observedBlock:candidate.head.number};
+  if(signing){
+   const now=Math.floor(clock()/1000);
+   if(!Number.isSafeInteger(now)||now<observation.timestamp||now-observation.timestamp>15||preview.deadline-now<=190)return blocked;
+   // Reject changes to the historical fixed fee/owner/verifier scope before
+   // requesting signatures. The full cryptographic check is repeated on POST.
+   const {rows:[prior]}=await c.query("SELECT consent,fee_terms FROM nevo_robinhood.protocol_fee_reservations WHERE job_id=$1",[target.jobId]);
+   const {isDeepStrictEqual}=await import("node:util");
+   const withoutExpiry=({expiresAt,...rest})=>rest;
+   if(!prior||!isDeepStrictEqual(withoutExpiry(prior.consent),withoutExpiry(preview.consent))||!isDeepStrictEqual(prior.fee_terms,preview.feeTerms))return blocked;
+   if(!submitting)return recoverySigningPrompt(preview,previewOwner);
+   const pkg=assembleRecoveryPackage(preview,input);
+   const {reviewFeeSuccessorFromJournal}=await import("./protocol-fee-successor-review.mjs");
+   const reviewed=await reviewFeeSuccessorFromJournal({client:c,pkg,owner:previewOwner,observation,now});
+   if(reviewed.status!=="fee_successor_package_reviewed_only"||!await recoveryAuthorizationAvailable(c,env))return blocked;
+   const finalHead=await provider.getBlock("latest");
+   if(!finalHead?.hash||finalHead.timestamp<observation.timestamp||finalHead.timestamp-observation.timestamp>15||preview.deadline-Math.floor(clock()/1000)<=190||(await provider.getBlock(head.number))?.hash!==head.hash||await provider.getTransactionCount(wallet,"latest")!==0||await provider.getTransactionCount(wallet,"pending")!==0)return blocked;
+   const {writeVerifiedGenerationIntake}=await import("./protocol-fee-generation-intake.mjs");
+   await writeVerifiedGenerationIntake(c,{r:reviewed,pkg,observation,now});
+   await c.query("COMMIT");
+   return {...closed,status:"fee_recovery_authorization_recorded",jobId:target.jobId,proofDigest:reviewed.proofDigest,voucherDigest:reviewed.voucherDigest,generation:2};
+  }
+  const authorizationAvailable=await recoveryAuthorizationAvailable(c,env);
+  return {...closed,status:"fee_recovery_preview_reviewed_only",jobId:target.jobId,authorizationEnabled:false,authorizationAvailable,payerAgent:target.payerAgent,workerAgent:target.workerAgent,rewardWei:preview.terms.rewardWei,feeWei:preview.terms.feeWei,maxGasWei:preview.terms.maxGasWei,maxTotalWei:preview.terms.maxTotalWei,epoch:preview.epoch,observedBlock:candidate.head.number};
  }
  if(pkg===undefined)return observation;
  if(observation.status!=="expired_reservation_no_attempt_observed"||env.VERION_PROTOCOL_FEE_SUCCESSOR_REVIEW_ENABLED!=="true"||env.STANDARD_PRIVY_HANDOFF_ROLE!=="payment")return blocked;
@@ -114,6 +142,13 @@ export async function previewFeeRecoveryForOwner({pool,provider,env=process.env,
  const result=await inspectRecovery({pool,provider,env,previewOwner:sessionOwner});
  if(!["fee_recovery_preview_reviewed_only","fee_recovery_preview_budget_blocked"].includes(result.status))return denied;
  return result;
+}
+// Authenticated session route, no request-controlled policy or amounts.
+export async function authorizeFeeRecoveryForOwner({pool,provider,env=process.env,sessionOwner,jobId,mode,input}={}){
+ const denied={...closed,status:"fee_recovery_authorization_blocked"};
+ if(jobId!==target.jobId||typeof sessionOwner!=="string"||!["prepare","submit"].includes(mode)||!recoveryAuthorizationConfigured(env))return denied;
+ const result=await inspectRecovery({pool,provider,env,previewOwner:sessionOwner,authorizationMode:mode,input});
+ return ["fee_recovery_signing_prompt","fee_recovery_authorization_recorded"].includes(result.status)?result:denied;
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  let pool,provider;

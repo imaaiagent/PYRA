@@ -1,4 +1,4 @@
-import {previewFeeRecoveryForOwner} from "./protocol-fee-expiry-observation.mjs";
+import {previewFeeRecoveryForOwner,authorizeFeeRecoveryForOwner} from "./protocol-fee-expiry-observation.mjs";
 import {readFeeRecoveryStatus} from "./protocol-fee-recovery-status.mjs";
 import {prepareLocalAttempt,reconcileLocalAttempt} from "./local-settlement-attempt.mjs";
 import {startLocalReconciliation} from "./local-reconciliation-worker.mjs";
@@ -181,6 +181,24 @@ http.createServer(async(req,res)=>{
    const result=await reserveNativeApproval({pool,provider:rpc,vault,vaultAddress:robinhoodVaultAddress(),sessionOwner:owner,approval:input.approval,signature:input.signature,recoveryHash:input.recoveryHash??null});
    return send(201,result);
   }catch{return send(400,{error:"Native reservation rejected. Check current ownership, consent, expiry, budget and job evidence."});}
+ }
+ const feeAuthorizationRoute=/^\/fee-recovery-authorization\/([0-9a-f-]{36})$/.exec(req.url);
+ if(feeAuthorizationRoute&&["GET","POST"].includes(req.method)){
+  if(!authorized(req.headers.authorization))return send(401,{error:"Unauthorized"});
+  if(process.env.VERION_FEE_RECOVERY_AUTHORIZATION_ENABLED!=="true")return send(404,{error:"Recovery authorization unavailable"});
+  if(!pool)return send(503,{error:"Database unavailable"});
+  const owner=req.headers["x-nevo-owner"];
+  if(typeof owner!=="string"||!/^0x[0-9a-f]{40}$/.test(owner))return send(401,{error:"Owner required"});
+  try{
+   let input;
+   if(req.method==="POST"){
+    if(!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||""))return send(415,{error:"JSON required"});
+    let body="";for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>2048)return send(413,{error:"Too large"});}
+    input=JSON.parse(body);
+   }
+   const result=await authorizeFeeRecoveryForOwner({pool,provider:rpc,sessionOwner:owner,jobId:feeAuthorizationRoute[1],mode:req.method==="GET"?"prepare":"submit",input});
+   return send(result.status==="fee_recovery_authorization_blocked"?409:200,result);
+  }catch{return send(400,{error:"Recovery authorization rejected"});}
  }
  const feePreviewRoute=/^\/fee-recovery-preview\/([0-9a-f-]{36})$/.exec(req.url);
  if(feePreviewRoute&&req.method==="GET"){
