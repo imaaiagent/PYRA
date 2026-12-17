@@ -14,6 +14,8 @@ const same=(row,keys,values)=>!!row&&keys.every((k,i)=>String(row[k])===String(v
 // Exported to exercise SQL with synthetic CI receipts, not to grant authority.
 export async function persistReviewedFeeOutcome(c,{observed:o,reservation:r,attempt:a,job}){
  if(o?.receiptVerified!==true||o.paymentAuthorized!==false||o.broadcast!==false||o.retryAllowed!==false||o.proofDigest!==r.proof_digest||o.jobId!==job.id||!hash(o.txHash)||!hash(o.blockHash)||!Number.isSafeInteger(o.blockNumber)||o.blockNumber<1||!uint(o.actualNetworkFeeWei)||BigInt(o.actualNetworkFeeWei)>BigInt(a.maximum_network_fee_wei)||!["protocol_fee_receipt_observed","fee_receipt_reverted"].includes(o.status))throw Error("Unverified accounting outcome");
+ const {rows:[hashRecord]}=await c.query("SELECT tx_hash FROM nevo_robinhood.protocol_fee_hashes WHERE job_id=$1",[job.id]);
+ if(r.job_id!==job.id||a.job_id!==job.id||hashRecord?.tx_hash!==o.txHash||addr(a.gas_wallet)!==addr(r.gas_wallet))throw Error("Accounting hash journal mismatch");
  const success=o.status==="protocol_fee_receipt_observed",fee=success?o.amountWei:"0",index=success?o.eventIndex:null;
  if(success&&(o.chainId!==4663||o.source!=="platform_fee"||!uint(fee)||BigInt(fee)<=0n||fee!==String(r.fee_wei)||o.rewardWei!==String(r.reward_wei)||addr(o.treasuryAddress)!==addr(d.treasury)||addr(o.feePayerAddress)!==addr(a.gas_wallet)||!Number.isSafeInteger(index)||index<0))throw Error("Fee receipt mismatch");
  const values=[job.id,o.txHash,success?"confirmed":"reverted",o.blockNumber,o.blockHash,o.actualNetworkFeeWei,fee,index];
