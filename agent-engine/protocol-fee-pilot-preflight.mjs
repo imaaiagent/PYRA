@@ -71,7 +71,7 @@ export async function preflightFeePilot({pool,provider,env=process.env,fetchImpl
   // Nothing is signed or persisted. All three messages share one deadline.
   const tip=await provider.getBlock("latest");
   if(!tip?.hash||!Number.isSafeInteger(tip.timestamp))throw deny();
-  const candidate=await prepareRouterCandidate({pool,provider,routerAddress:d.router,routerCodeHash:d.routerCodeHash,vaultAddress:d.vault,jobId:target.jobId,sessionOwner:previous.owner,deadline:tip.timestamp+180});
+  const candidate=await prepareRouterCandidate({pool,provider,routerAddress:d.router,routerCodeHash:d.routerCodeHash,vaultAddress:d.vault,jobId:target.jobId,sessionOwner:previous.owner,deadline:tip.timestamp+300});
   const reward=await observeFeeRewardBudget({provider,candidate});
   if(reward.status!=="reward_budget_observed")throw deny();
   const [nonce,pendingNonce,balance,pendingBalance]=await Promise.all([provider.getTransactionCount(binding.gasWallet,"latest"),provider.getTransactionCount(binding.gasWallet,"pending"),provider.getBalance(binding.gasWallet,candidate.head.number),provider.getBalance(binding.gasWallet,"pending")]);

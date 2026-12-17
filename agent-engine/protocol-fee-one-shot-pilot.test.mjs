@@ -17,7 +17,7 @@ test("live release is a distinct signed exact-job proof; changes and expired app
  const approval={terms,signature:await owner.signMessage(feePilotReleaseMessage(terms))};
  const args={approval,owner:owner.address,now:1000,reviewed};
  assert.equal(verifyFeePilotRelease(args),true);
- for(const change of [{now:1120},{now:900},{owner:other.address},{reviewed:{...reviewed,voucherDigest:h("33")}},{reviewed:{...reviewed,maximumNetworkFeeWei:"10000000000001"}},{approval:{...approval,terms:{...terms,nonce:1}}},{approval:{...approval,terms:{...terms,feeWei:"20000000001"}}},{approval:{...approval,terms:{...terms,maxGasWei:"20000000000000",maxTotalWei:"30020000000000"}}}])assert.throws(()=>verifyFeePilotRelease({...args,...change}));
+ for(const change of [{now:1120},{now:800},{owner:other.address},{reviewed:{...reviewed,voucherDigest:h("33")}},{reviewed:{...reviewed,maximumNetworkFeeWei:"10000000000001"}},{approval:{...approval,terms:{...terms,nonce:1}}},{approval:{...approval,terms:{...terms,feeWei:"20000000001"}}},{approval:{...approval,terms:{...terms,maxGasWei:"20000000000000",maxTotalWei:"30020000000000"}}}])assert.throws(()=>verifyFeePilotRelease({...args,...change}));
 });
 test("candidate disabled before database or network access without exact signed owner release",async()=>{
  let calls=0;const fail=()=>{calls++;throw Error("unexpected access")};

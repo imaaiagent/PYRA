@@ -22,7 +22,7 @@ export function feePilotReleaseMessage(a){
 }
 export function verifyFeePilotRelease({approval,owner,now,reviewed}){
  const a=approval?.terms,e=reviewed?.privateEnvelope;
- if(!a||!e||Object.keys(approval).sort().join(",")!=="signature,terms"||!Number.isSafeInteger(now)||a.expiresAt<=now||a.expiresAt-now>180||a.expiresAt>e.deadline||a.proofDigest!==reviewed.proofDigest||a.voucherDigest!==reviewed.voucherDigest||a.nonce!==e.observation.nonce||a.maxGasWei!==e.ownerGasCapWei||a.maxTotalWei!==e.ownerTotalCapWei||BigInt(reviewed.maximumNetworkFeeWei)>BigInt(a.maxGasWei)||!/^0x[0-9a-f]{130}$/i.test(approval.signature||"")||addr(verifyMessage(feePilotReleaseMessage(a),approval.signature))!==addr(owner))throw deny();
+ if(!a||!e||Object.keys(approval).sort().join(",")!=="signature,terms"||!Number.isSafeInteger(now)||a.expiresAt<=now||a.expiresAt-now>300||a.expiresAt>e.deadline||a.proofDigest!==reviewed.proofDigest||a.voucherDigest!==reviewed.voucherDigest||a.nonce!==e.observation.nonce||a.maxGasWei!==e.ownerGasCapWei||a.maxTotalWei!==e.ownerTotalCapWei||BigInt(reviewed.maximumNetworkFeeWei)>BigInt(a.maxGasWei)||!/^0x[0-9a-f]{130}$/i.test(approval.signature||"")||addr(verifyMessage(feePilotReleaseMessage(a),approval.signature))!==addr(owner))throw deny();
  return true;
 }
 // Private release candidate. NOT imported by any production startup, API or
@@ -38,7 +38,7 @@ export async function executeOneShotFeePilot({pool,provider,verifierSignature,ap
  if(new URL(env.ROBINHOOD_DATABASE_URL).hostname!=="postgres-f-so.railway.internal"||addr(env.VERION_PROTOCOL_FEE_WALLET_ADDRESS)!==addr(target.feeWalletAddress))throw deny();
  const owner=addr(env.ROUTER_TEST_OWNER),now=Math.floor(clock()/1000);
  // Verify the explicit owner release before any connection or signer use.
- if(!Number.isSafeInteger(now)||approval.terms.expiresAt<=now||approval.terms.expiresAt-now>180||addr(verifyMessage(feePilotReleaseMessage(approval.terms),approval.signature))!==owner)throw deny();
+ if(!Number.isSafeInteger(now)||approval.terms.expiresAt<=now||approval.terms.expiresAt-now>300||addr(verifyMessage(feePilotReleaseMessage(approval.terms),approval.signature))!==owner)throw deny();
  const keyText=env.VERION_PROTOCOL_FEE_RUNTIME_AUTH_KEY,secret=env.VERION_PROTOCOL_FEE_RUNTIME_APP_SECRET;
  const fingerprint=k=>createPublicKey(parsePrivyAuthorizationKey(k)).export({format:"der",type:"spki"}).toString("base64");
  const fp=fingerprint(keyText);
