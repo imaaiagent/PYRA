@@ -1,7 +1,7 @@
-import {reviewStoredGenerationAuthorization} from "./protocol-fee-generation-authorization.mjs";
+import {reviewStoredGenerationAuthorization,reviewStoredGenerationEnvelope} from "./protocol-fee-generation-authorization.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
-import {Wallet,id} from "ethers";
+import {Wallet,id,Interface,Transaction,keccak256} from "ethers";
 import {readFileSync} from "node:fs";
 import {feeRouteIdentity as d} from "./protocol-fee-release.mjs";
 import {routerTypedData} from "./router-settlement.mjs";
@@ -73,6 +73,21 @@ test("combined owner preview binds exact job and caps to one deadline, without i
  assert.equal((await readStored(stored,{now:1620})).status,"generation_authorization_blocked");
  assert.equal((await readStored(stored,{owner:old.address})).status,"generation_authorization_blocked");
  assert.equal((await readStored(stored,{client:storedClient(stored,"railway")})).status,"generation_authorization_blocked");
+ // The existing exact-envelope reviewer must bind to the successor, never
+ // the expired generation. All keys and transaction data here are offline.
+ const voucherSig=await verifier.signTypedData(nextTyped.domain,nextTyped.types,nextTyped.message);
+ const abi=new Interface(["function settleWithFee((bytes32 jobId,uint256 payer,uint256 worker,uint256 reward,bytes32 evidenceDigest,uint256 epoch,uint256 deadline),bytes) payable"]);
+ const tx={type:2,chainId:4663,to:d.routeAddress,data:abi.encodeFunctionData("settleWithFee",[nextTyped.message,voucherSig]),value:BigInt(t.feeWei),nonce:0,gasLimit:100000n,maxFeePerGas:10000000n,maxPriorityFeePerGas:1000000n,accessList:[]};
+ const unsigned=Transaction.from(tx).unsignedSerialized;
+ const envelopeObservation={canonical:true,evidenceRechecked:true,noConflictingPayments:true,providerSnapshotsMatch:true,legacyGasDisabled:true,recipientAllowed:true,now:1322,chainId:4663,routeCodeHash:d.routeCodeHash,routerCodeHash:d.routerCodeHash,epoch:"5",gasWalletBalanceWei:"10020000000000",remainingRewardWei:t.rewardWei,nonce:0,pendingNonce:0,policyExpiresAt:2000,owner:owner.address,gasWallet:binding.gasWallet,vaultOperator:d.router,verifier:verifier.address,routeRouter:d.router,routeTreasury:d.treasury,routeFeeBps:20,policyDigest:binding.policyDigest,walletDigest:binding.walletDigest,feeWalletReviewDigest:id(fresh.identityMessage)};
+ const envelopeArgs={client:storedClient(stored),jobId:t.jobId,owner:owner.address,now:1322,verifierSignature:voucherSig,unsigned,observation:envelopeObservation};
+ const envelope=await reviewStoredGenerationEnvelope(envelopeArgs);
+ assert.equal(envelope.status,"generation_envelope_reviewed_only");assert.equal(envelope.proofDigest,fresh.terms.proofDigest);assert.equal(envelope.envelopeDigest,keccak256(unsigned));
+ assert.equal(envelope.maximumNetworkFeeWei,"1000000000000");assert.equal(envelope.feeWei,t.feeWei);
+ for(const k of ["paymentAuthorized","broadcast","retryAllowed","recoveryAuthorized","executionReady"])assert.equal(envelope[k],false);
+ for(const k of ["unsigned","signature","package"])assert.equal(Object.hasOwn(envelope,k),false);
+ for(const patch of [{verifierSignature:await verifier.signTypedData(typed.domain,typed.types,typed.message)},{observation:{...envelopeObservation,feeWalletReviewDigest:id(p.identityMessage)}},{observation:{...envelopeObservation,epoch:"4"}},{observation:{...envelopeObservation,pendingNonce:1}},{unsigned:Transaction.from({...tx,value:0n}).unsignedSerialized},{unsigned:Transaction.from({...tx,maxFeePerGas:100000001n}).unsignedSerialized},{now:1585,observation:{...envelopeObservation,now:1585}}])assert.equal((await reviewStoredGenerationEnvelope({...envelopeArgs,...patch})).status,"generation_envelope_blocked");
+
 
  for(const [table,patch] of [["jobs",{approved:true}],["jobs",{result_digest:"wrong"}],["native_job_evidence",{authorized:true}],["native_job_evidence",{state:"pending"}],["protocol_fee_reservations",{max_total_wei:"1"}],["protocol_fee_reservations",{policy_digest:"wrong"}],["protocol_fee_wallet_reviews",{owner_signature:pkg.ownerSignature}]]){
   assert.equal((await fromJournal({...journal,[table]:{...journal[table],...patch}})).status,"fee_successor_package_blocked");
