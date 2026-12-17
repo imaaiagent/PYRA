@@ -5,6 +5,7 @@ import {readFileSync} from "node:fs";
 import pg from "pg";
 import {reduceCoordination,replayCoordination,appendCoordinationEvent} from "./protocol-fee-coordination.mjs";
 import {readFixtureCoordination,tickFixtureCoordination} from "./protocol-fee-coordination-fixture.mjs";
+import {storeFixturePayload,readFixturePayload} from "./protocol-fee-coordination-payload.fixture.mjs";
 const hash=x=>"0x"+createHash("sha256").update(x).digest("hex");
 const scope=()=>({jobId:randomUUID(),epoch:"5",deadline:1300,proofDigest:hash("proof"),voucherDigest:hash("voucher")});
 const event=(s,type,at,txHash=null)=>({scope:s,type,at,txHash,eventId:hash(s.jobId+":"+type+":"+at)});
@@ -65,7 +66,20 @@ test("disposable PostgreSQL: CAS, idempotence, competing claims, immutable histo
   // End-to-end backend role simulation: no manual handoff, no real RPC or signing.
   const q=scope();await append(event(q,"authorized",1000),0);
   let now=1010;const calls=[];
-  const adapters={reserve:async()=>{calls.push("reserve");return {fixture:true,ok:true};},issue:async()=>{calls.push("issue");return {fixture:true,ok:true};},dispatch:async()=>{calls.push("dispatch");return {fixture:true,ok:true,txHash:hash("fixture-tx")};}};
+  const payload=(role,kind,body)=>storeFixturePayload({pool,env,role,scope:q,kind,body});
+  const load=(role,kind,scope=q)=>readFixturePayload({pool,env,role,scope,kind});
+  const auth={fixture:true,token:"fixture:authorization"},voucher={fixture:true,token:"fixture:encrypted-voucher"};
+  assert.equal((await payload("intake","authorization",auth)).status,"recorded");
+  assert.equal((await payload("intake","authorization",auth)).status,"already_recorded");
+  await assert.rejects(()=>payload("intake","authorization",{fixture:true,token:"fixture:changed"}));
+  await assert.rejects(()=>payload("intake","authorization",{...auth,signature:"not-allowed"}));
+  await assert.rejects(()=>payload("payment","voucher",voucher));
+  await assert.rejects(()=>load("payment","authorization"));
+  const adapters={
+   reserve:async()=>{assert.deepEqual(await load("payment","authorization"),auth);calls.push("reserve");return {fixture:true,ok:true};},
+   issue:async()=>{assert.deepEqual(await load("verifier","authorization"),auth);assert.equal((await payload("verifier","voucher",voucher)).status,"recorded");await assert.rejects(()=>load("verifier","voucher"));calls.push("issue");return {fixture:true,ok:true};},
+   dispatch:async()=>{assert.deepEqual(await load("payment","authorization"),auth);assert.deepEqual(await load("payment","voucher"),voucher);await assert.rejects(()=>load("payment","voucher",{...q,proofDigest:hash("wrong-proof")}));calls.push("dispatch");return {fixture:true,ok:true,txHash:hash("fixture-tx")};}
+  };
   const tick=(role,jobId=q.jobId,a=adapters)=>tickFixtureCoordination({pool,jobId,role,env,clock:()=>now,adapters:a});
   assert.equal((await tick("verifier")).status,"no_action");
   await Promise.all([tick("payment"),tick("payment")]);
@@ -77,6 +91,8 @@ test("disposable PostgreSQL: CAS, idempotence, competing claims, immutable histo
   assert.equal((await tick("payment")).status,"no_action");
   const submitted=await readFixtureCoordination({pool,jobId:q.jobId,env});
   assert.equal(submitted.phase,"submitted");assert.equal(submitted.txHash,hash("fixture-tx"));
+  await assert.rejects(()=>load("payment","voucher"));
+  await assert.rejects(()=>pool.query("DELETE FROM nevo_robinhood.protocol_fee_coordination_payloads WHERE job_id=$1",[q.jobId]));
   assert.equal((await append(event(q,"confirmed",1400,submitted.txHash),submitted.revision)).state.phase,"confirmed");
   // An ambiguous adapter failure is not automatically retried after restart.
   const failed=scope();await append(event(failed,"authorized",1000),0);now=1010;
