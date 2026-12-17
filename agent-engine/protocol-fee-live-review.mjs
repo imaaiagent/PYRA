@@ -1,3 +1,4 @@
+import {assertLegacyFeeGeneration} from "./protocol-fee-generation-fence.mjs";
 import {getAddress,keccak256,Transaction,Interface} from "ethers";
 import {readFileSync} from "node:fs";
 import {feeRouteIdentity as d,verifyFeeRouteRelease} from "./protocol-fee-release.mjs";
@@ -32,6 +33,7 @@ async function reviewCandidate({pool,provider,verifierSignature,env={},fetchImpl
  stage="journal";c=lockedClient??await pool.connect();
  if(!lockedClient){await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");await c.query("SET LOCAL statement_timeout='10s'; SET LOCAL idle_in_transaction_session_timeout='45s'");}
  const jobId=target.jobId;
+ await assertLegacyFeeGeneration({client:c,jobId});
  const {rows:[j]}=await c.query("SELECT id,payer_agent::text,worker_agent::text,reward_wei::text,status,approval_signature,result->>'digest' AS result_digest FROM nevo_robinhood.jobs WHERE id=$1",[jobId]);
  const {rows:[r]}=await c.query("SELECT * FROM nevo_robinhood.protocol_fee_reservations WHERE job_id=$1",[jobId]);
  const identity=await readJournaledFeeIdentity({client:c,jobId});
