@@ -1,0 +1,81 @@
+{
+  "schemaVersion": 1,
+  "jobId": "03cdefa7-c96b-47c7-aa89-5ec5915d4a4a",
+  "payerAgent": "2",
+  "workerAgent": "1",
+  "rewardWei": "10000000000000",
+  "feeBps": 20,
+  "feeWei": "20000000000",
+  "rewardPlusFeeWei": "10020000000000",
+  "chainId": 4663,
+  "routeAddress": "0xdab8ed2a468e6e6317e63151eb5e84c41a6592c6",
+  "routeCodeHash": "0xbf17198278fd2a068ec1edca1d524926bdbb0bf4c915da446995b4f18aba7ae1",
+  "treasury": "0x5eBC4D1fb9dF0018174AcdA8Ce61fB5102227644",
+  "source": "Owner-provided job details screenshot and full evidence digest; provider identifiers supplied by owner. Not independent backend evidence.",
+  "evidenceDigest": "0x96ef4f86c474e295ef6fd019c551a84a99dc4b11d93999ce34eecb40e95537bc",
+  "backendJournalVerified": false,
+  "providerEnforcementVerified": false,
+  "productionActivated": false,
+  "paymentAuthorized": false,
+  "broadcast": false,
+  "blockers": [
+    "Vault daily remaining budget is zero; respect daily rollover and recheck",
+    "Router total budget exhausted; owner-approved new policy epoch required",
+    "Production migration and trusted worker integration not deployed",
+    "Provider enforcement and canonical full preflight still unverified",
+    "Full network fee quote and separate fresh job-specific payment authorization"
+  ],
+  "feeWalletAddress": "0xb455986ce4644C7d29292CCdbfF22778e99aB321",
+  "operatorObserved": {
+    "source": "Owner-provided screenshots of read-only diagnostics run over production SSH; point-in-time observations, not independently attested release proofs.",
+    "database": {
+      "jobFound": true,
+      "status": "pending",
+      "payerMatches": true,
+      "workerMatches": true,
+      "rewardMatches": true,
+      "evidenceMatches": true,
+      "alreadyApproved": false,
+      "checkedConflictTables": [
+        "payment_intents",
+        "router_intents",
+        "local_settlement_attempts",
+        "native_settlement_reservations",
+        "settlement_reservations",
+        "external_job_proposals",
+        "privy_production_consents",
+        "privy_voucher_reservations",
+        "privy_execution_attempts"
+      ],
+      "observedConflictCount": 0,
+      "missingObservedTable": "protocol_fee_attempts"
+    },
+    "provider": {
+      "walletHTTP": 200,
+      "policyHTTP": 200,
+      "ownerMatches": true,
+      "policyMatches": true,
+      "signerMatches": true,
+      "overrideMatches": true,
+      "policyOwnerMatches": true,
+      "reportedAddress": "0xb455986ce4644C7d29292CCdbfF22778e99aB321"
+    },
+    "chain": {
+      "chainId": 4663,
+      "priorObservedBlock": 139580067,
+      "alreadySettled": false,
+      "routerCodeMatches": true,
+      "routeCodeMatches": true,
+      "routerTotalWei": "10000000000000",
+      "routerSpentTotalWei": "10000000000000",
+      "vaultBalanceWei": "70000000000000",
+      "vaultDailyRemainingWei": "0",
+      "vaultMaxPaymentWei": "10000000000000",
+      "legacyEscrowWei": "5000000000000",
+      "legacyBountyWei": "0",
+      "currentEpoch": "3",
+      "feeWalletBalanceWei": "0",
+      "resetSimulationRun": false
+    }
+  }
+}

@@ -107,3 +107,10 @@ CREATE OR REPLACE VIEW nevo_robinhood.confirmed_job_payments AS
  AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents p WHERE p.job_id=r.job_id OR p.tx_hash=r.tx_hash)
  AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts a WHERE a.job_id=r.job_id OR a.tx_hash=r.tx_hash)
  AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.router_intents i WHERE i.job_id=r.job_id OR i.tx_hash=r.tx_hash);
+
+-- Optional paid-route accounting survives baseline or Privy schema reinitialization.
+DO $fee_view$ BEGIN
+ IF to_regprocedure('nevo_robinhood.refresh_protocol_fee_payment_view()') IS NOT NULL THEN
+  PERFORM nevo_robinhood.refresh_protocol_fee_payment_view();
+ END IF;
+END $fee_view$;
