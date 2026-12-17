@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import pg from "pg";
 import {readFile} from "node:fs/promises";
 import {initializeRobinhoodSchema} from "./robinhood-schema.mjs";
-import {rehearseProtocolFeeMigration,commitProtocolFeeMigrationFixture} from "./protocol-fee-migration-rehearsal.mjs";
+import {rehearseProtocolFeeMigration,commitProtocolFeeMigrationFixture,installApprovedProtocolFeeSchema,validateProductionMigrationGate,feeMigrationSqlDigest} from "./protocol-fee-migration-rehearsal.mjs";
 test("migration rehearsal rejects production-like database targets before connecting",async()=>{
  const url="postgresql://localhost/production";
  await assert.rejects(rehearseProtocolFeeMigration({pool:{options:{connectionString:url},connect(){throw Error("unexpected connection")}},env:{ROBINHOOD_DATABASE_URL:url,SETTLEMENT_PAUSED:"true",VERION_FEE_MIGRATION_REHEARSAL:"isolated-ci-only"}}),/Disposable local database required/);
@@ -42,4 +42,20 @@ test("fee migration rehearses actual legacy schema and rolls back every new tabl
  await assert.rejects(commitProtocolFeeMigrationFixture({pool,env:fixtureEnv}),/partially installed fee schema/);
  
  }finally{await pool.end();}
+});
+
+test("production migration requires exact, unexpired maintenance manifest before any connection",async()=>{
+ const url="postgresql://fixture:fixture@postgres-f-so.railway.internal/verion";
+ const commit="a".repeat(40),now=1700000000000;
+ let connections=0;
+ const pool={options:{connectionString:url},connect(){connections++;throw Error("unexpected connect");}};
+ const env={ROBINHOOD_DATABASE_URL:url,RAILWAY_GIT_COMMIT_SHA:commit,SETTLEMENT_PAUSED:"true",STANDARD_PRIVY_CREDENTIAL_SCOPE:"read_only",VERION_FEE_PRODUCTION_MIGRATION:"explicit-maintenance-v1"};
+ const approval={action:"install-fee-schema-only",databaseHost:"postgres-f-so.railway.internal",databaseName:"verion",backupRestoreReviewed:true,allSettlementServicesPaused:true,compatibleStartupDeployed:true,compatibleCommit:commit,backupId:"f9855bd2-6da8-41ed-b95e-585e53defdda",ledgerDigest:"b".repeat(64),sqlDigest:await feeMigrationSqlDigest(),expiresAt:now+60000};
+ assert.equal(await validateProductionMigrationGate({pool,env,approval,now}),true);
+ for(const patch of [{backupRestoreReviewed:false},{allSettlementServicesPaused:false},{compatibleStartupDeployed:false},{compatibleCommit:"c".repeat(40)},{ledgerDigest:"invalid"},{sqlDigest:"c".repeat(64)},{databaseName:"wrong"},{expiresAt:now}]){
+  await assert.rejects(validateProductionMigrationGate({pool,env,approval:{...approval,...patch},now}),/manifest/);
+ }
+ await assert.rejects(installApprovedProtocolFeeSchema({pool,env:{...env,VERION_FEE_PRODUCTION_MIGRATION:"false"},approval}),/disabled/);
+ await assert.rejects(installApprovedProtocolFeeSchema({pool,env:{...env,VERION_PROTOCOL_FEE_RESERVATION_ENABLED:"true"},approval}),/disabled/);
+ assert.equal(connections,0);
 });
