@@ -1,0 +1,53 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {Wallet,Interface,Transaction,keccak256} from "ethers";
+import {generateKeyPairSync,verify} from "node:crypto";
+import {feePilotReleaseMessage,verifyFeePilotRelease,executeOneShotFeePilot} from "./protocol-fee-one-shot-pilot.mjs";
+import {prepareFeeTransportRequest,verifyFeeTransportResponse,requestReviewedFeeSignature} from "./protocol-fee-live-transport.mjs";
+import {canonicalPrivyRequest} from "./standard-privy-auth-transport.mjs";
+import {routerTypedData} from "./router-settlement.mjs";
+import {feeRouteIdentity as d} from "./protocol-fee-release.mjs";
+import {readFileSync} from "node:fs";
+const target=JSON.parse(readFileSync(new URL("./protocol-fee-pilot-target.json",import.meta.url)));
+const h=x=>"0x"+x.repeat(32);
+const terms={chainId:4663,jobId:target.jobId,wallet:target.feeWalletAddress,rewardWei:target.rewardWei,feeWei:target.feeWei,maxGasWei:"10000000000000",maxTotalWei:"20020000000000",proofDigest:h("11"),voucherDigest:h("22"),nonce:0,expiresAt:1120};
+test("live release is a distinct signed exact-job proof; changes and expired approvals are denied",async()=>{
+ const owner=Wallet.createRandom(),other=Wallet.createRandom();
+ const reviewed={proofDigest:terms.proofDigest,voucherDigest:terms.voucherDigest,maximumNetworkFeeWei:"9000000000000",privateEnvelope:{deadline:1180,observation:{nonce:0},ownerGasCapWei:terms.maxGasWei,ownerTotalCapWei:terms.maxTotalWei}};
+ const approval={terms,signature:await owner.signMessage(feePilotReleaseMessage(terms))};
+ const args={approval,owner:owner.address,now:1000,reviewed};
+ assert.equal(verifyFeePilotRelease(args),true);
+ for(const change of [{now:1120},{now:900},{owner:other.address},{reviewed:{...reviewed,voucherDigest:h("33")}},{reviewed:{...reviewed,maximumNetworkFeeWei:"10000000000001"}},{approval:{...approval,terms:{...terms,nonce:1}}},{approval:{...approval,terms:{...terms,feeWei:"20000000001"}}},{approval:{...approval,terms:{...terms,maxGasWei:"20000000000000",maxTotalWei:"30020000000000"}}}])assert.throws(()=>verifyFeePilotRelease({...args,...change}));
+});
+test("candidate disabled before database or network access without exact signed owner release",async()=>{
+ let calls=0;const fail=()=>{calls++;throw Error("unexpected access")};
+ const owner=Wallet.createRandom(),url="postgresql://fixture@postgres-f-so.railway.internal/railway";
+ const env={VERION_PROTOCOL_FEE_ONE_SHOT_RELEASE:"reviewed-exact-job-v1",VERION_PROTOCOL_FEE_ONE_SHOT_ENABLED:"true",SETTLEMENT_PAUSED:"true",STANDARD_PRIVY_CREDENTIAL_SCOPE:"read_only",VERION_PROTOCOL_FEE_TEST_JOB_ID:target.jobId,VERION_PROTOCOL_FEE_WALLET_ADDRESS:target.feeWalletAddress,ROBINHOOD_DATABASE_URL:url,ROUTER_TEST_OWNER:owner.address};
+ const args={pool:{options:{connectionString:url},connect:fail},provider:{getNetwork:fail,broadcastTransaction:fail},fetchImpl:fail,clock:()=>1000000};
+ for(const patch of [{},{VERION_PROTOCOL_FEE_ONE_SHOT_ENABLED:"false"},{VERION_PROTOCOL_FEE_BROADCAST_ENABLED:"true"},{SETTLEMENT_PAUSED:"false"}]){
+  const r=await executeOneShotFeePilot({...args,env:{...env,...patch}});
+  assert.equal(r.status,"disabled");assert.equal(r.broadcast,false);
+ }
+ const bad=await executeOneShotFeePilot({...args,env,approval:{terms,signature:"0x"+"11".repeat(65)}});
+ assert.equal(bad.status,"one_shot_blocked");assert.equal(bad.broadcast,false);assert.equal(calls,0);
+ await assert.rejects(requestReviewedFeeSignature({env,fetchImpl:fail}));assert.equal(calls,0);
+});
+test("pinned live transport formats exact authenticated request using disposable key only",async()=>{
+ const verifier=Wallet.createRandom(),binding={jobId:target.jobId,gasWallet:target.feeWalletAddress,walletId:"qqc98bqwoawn60bpp44dd3v0",policyId:"bh3pwdxt5thtew4k8jjvk697",signerId:"f1ojsx51vsmz3tfzyk7spy5k",appId:"fixture-app"};
+ const typed=routerTypedData({routerAddress:d.router,job:{id:target.jobId,payer_agent:target.payerAgent,worker_agent:target.workerAgent,reward_wei:target.rewardWei,result_digest:target.evidenceDigest.slice(2)},epoch:"4",deadline:1200});
+ const sig=await verifier.signTypedData(typed.domain,typed.types,typed.message);
+ const abi=new Interface(["function settleWithFee((bytes32 jobId,uint256 payer,uint256 worker,uint256 reward,bytes32 evidenceDigest,uint256 epoch,uint256 deadline),bytes) payable"]);
+ const tx={type:2,chainId:4663,to:d.routeAddress,value:BigInt(target.feeWei),data:abi.encodeFunctionData("settleWithFee",[typed.message,sig]),nonce:0,gasLimit:200000n,maxFeePerGas:40000000n,maxPriorityFeePerGas:1000000n,accessList:[]};
+ const unsigned=Transaction.from(tx).unsignedSerialized,keys=generateKeyPairSync("ec",{namedCurve:"prime256v1"});
+ const args={binding,unsigned,envelopeDigest:keccak256(unsigned),authKey:keys.privateKey.export({format:"der",type:"pkcs8"}).toString("base64"),appSecret:"fixture-secret",now:1000000,expiresAt:1120000,maximumNetworkFeeWei:terms.maxGasWei,ownerTotalCapWei:terms.maxTotalWei};
+ const req=prepareFeeTransportRequest(args);
+ const headers=Object.fromEntries(Object.entries(req.headers).filter(([k])=>["privy-app-id","privy-request-expiry","privy-idempotency-key"].includes(k)));
+ assert.equal(req.url,"https://api.privy.io/v1/wallets/"+binding.walletId+"/rpc");
+ assert.equal(req.body.method,"eth_signTransaction");
+ assert.equal(req.body.params.transaction.value,"0x4a817c800");
+ assert.equal(headers["privy-request-expiry"],"1015000");
+ assert.ok(verify("sha256",Buffer.from(canonicalPrivyRequest({version:1,method:"POST",url:req.url,body:req.body,headers})),keys.publicKey,Buffer.from(req.headers["privy-authorization-signature"],"base64")));
+ for(const patch of [{maximumNetworkFeeWei:"1"},{ownerTotalCapWei:"1"},{expiresAt:1201000},{binding:{...binding,walletId:"wrong"}},{envelopeDigest:h("aa")}])assert.throws(()=>prepareFeeTransportRequest({...args,...patch}));
+ const wrong=await Wallet.createRandom().signTransaction(tx);
+ assert.throws(()=>verifyFeeTransportResponse({binding,unsigned,httpStatus:200,response:{method:"eth_signTransaction",data:{signed_transaction:wrong}}}));
+});
