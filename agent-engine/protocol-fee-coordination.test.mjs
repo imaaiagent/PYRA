@@ -4,6 +4,7 @@ import {randomUUID,createHash} from "node:crypto";
 import {readFileSync} from "node:fs";
 import pg from "pg";
 import {reduceCoordination,replayCoordination,appendCoordinationEvent} from "./protocol-fee-coordination.mjs";
+import {readFixtureCoordination,tickFixtureCoordination} from "./protocol-fee-coordination-fixture.mjs";
 const hash=x=>"0x"+createHash("sha256").update(x).digest("hex");
 const scope=()=>({jobId:randomUUID(),epoch:"5",deadline:1300,proofDigest:hash("proof"),voucherDigest:hash("voucher")});
 const event=(s,type,at,txHash=null)=>({scope:s,type,at,txHash,eventId:hash(s.jobId+":"+type+":"+at)});
@@ -61,5 +62,36 @@ test("disposable PostgreSQL: CAS, idempotence, competing claims, immutable histo
   assert.deepEqual(rows.map(x=>x.revision),[1,2,3,4,5,6,7]);
   await assert.rejects(()=>pool.query("DELETE FROM nevo_robinhood.protocol_fee_coordination_events WHERE job_id=$1",[s.jobId]));
   await assert.rejects(()=>pool.query("UPDATE nevo_robinhood.protocol_fee_coordination_events SET event=event WHERE job_id=$1",[s.jobId]));
+  // End-to-end backend role simulation: no manual handoff, no real RPC or signing.
+  const q=scope();await append(event(q,"authorized",1000),0);
+  let now=1010;const calls=[];
+  const adapters={reserve:async()=>{calls.push("reserve");return {fixture:true,ok:true};},issue:async()=>{calls.push("issue");return {fixture:true,ok:true};},dispatch:async()=>{calls.push("dispatch");return {fixture:true,ok:true,txHash:hash("fixture-tx")};}};
+  const tick=(role,jobId=q.jobId,a=adapters)=>tickFixtureCoordination({pool,jobId,role,env,clock:()=>now,adapters:a});
+  assert.equal((await tick("verifier")).status,"no_action");
+  await Promise.all([tick("payment"),tick("payment")]);
+  assert.deepEqual(calls,["reserve"]);now=1060;
+  await Promise.all([tick("verifier"),tick("verifier")]);
+  assert.deepEqual(calls,["reserve","issue"]);now=1150;
+  await Promise.all([tick("payment"),tick("payment")]);
+  assert.deepEqual(calls,["reserve","issue","dispatch"]);
+  assert.equal((await tick("payment")).status,"no_action");
+  const submitted=await readFixtureCoordination({pool,jobId:q.jobId,env});
+  assert.equal(submitted.phase,"submitted");assert.equal(submitted.txHash,hash("fixture-tx"));
+  assert.equal((await append(event(q,"confirmed",1400,submitted.txHash),submitted.revision)).state.phase,"confirmed");
+  // An ambiguous adapter failure is not automatically retried after restart.
+  const failed=scope();await append(event(failed,"authorized",1000),0);now=1010;
+  let failures=0;const bad={reserve:async()=>{failures++;throw Error("fixture crash");}};
+  assert.equal((await tick("payment",failed.jobId,bad)).status,"reconciliation_required");
+  assert.equal((await tick("payment",failed.jobId,bad)).status,"no_action");
+  assert.equal(failures,1);
+  // A process crash between durable claim and adapter return also never retries.
+  const crashed=scope();await append(event(crashed,"authorized",1000),0);
+  await append(event(crashed,"reserve_claimed",1010),1);
+  assert.equal((await tick("payment",crashed.jobId,bad)).status,"no_action");
+  assert.equal(failures,1);
+  const late=scope();await append(event(late,"authorized",1000),0);now=1171;
+  assert.equal((await tick("payment",late.jobId,bad)).status,"insufficient_runway");
+  assert.equal(failures,1);
+
  }finally{await pool.end();}
 });
