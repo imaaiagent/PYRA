@@ -103,6 +103,7 @@ try{
  let nextCoordinatedPrivy=0,lastCoordinatedPrivyStatus="";
  
  if(process.env.VERION_GENERATION_READINESS_ENABLED==="true")console.log("VERION generation readiness",JSON.stringify(await observeGenerationReadiness({pool,provider:rpc,role:"verifier",env:process.env})));
+ if(process.env.VERION_VERSIONED_READINESS_ENABLED==="true")console.log("VERION versioned readiness",JSON.stringify(await observeGenerationReadiness({pool,provider:rpc,role:"verifier",env:process.env,versioned:true})));
  let nextGenerationTick=0,lastGenerationStatus="";
  while(!stopping){
  if(process.env.VERION_GENERATION_WORKER_ENABLED==="true"&&Date.now()>=nextGenerationTick){

@@ -1,3 +1,4 @@
+import {readVersionedJournalMetadata} from "./protocol-fee-versioned-scope.mjs";
 // Owner-only read model for the exact fee recovery pilot. No mutation.
 import {getAddress} from "ethers";
 import {readFileSync} from "node:fs";
@@ -27,6 +28,13 @@ export async function readFeeRecoveryStatus({pool,provider,vault,sessionOwner,jo
    counts[t]=r.n;
   }
   const router=new Contract(d.router,ROUTER_ABI,provider);
+  const {rows:[versionedPresent]}=await c.query("SELECT to_regclass($1) IS NOT NULL AS present",["nevo_robinhood.protocol_fee_authorization_versions"]);
+  let lifecycle=null;
+  if(versionedPresent?.present===true){
+   lifecycle=await readVersionedJournalMetadata(c,jobId);
+   // After schema activation, do not use the legacy expiry state to expose
+   // any recovery prompt. This release is intentionally read-only.
+  }
   const head=await provider.getBlock("latest");
   if(!head?.hash||!Number.isSafeInteger(head.timestamp))throw Error("Unavailable");
   const settled=await router.settled(id("VERION_JOB_V1:"+jobId),{blockTag:head.number});
@@ -46,7 +54,10 @@ export async function readFeeRecoveryStatus({pool,provider,vault,sessionOwner,jo
    const deadline=Number(r?.deadline);
    if(Number.isSafeInteger(deadline)&&deadline>0&&head.timestamp>=deadline)state="expired_reservation_review_required";
   }
+  if(lifecycle&&!["receipt_review_required","attempt_review_required"].includes(state)){
+   state=lifecycle.schemaStatus==="versioned_schema_frozen"?"versioned_schema_frozen":"versioned_reconciliation_required";
+  }
   // A status is not an expiry proof, release or execution permission.
-  return {...closed,jobId,mode:"read_only_fee_recovery",state,onChainSettled:settled,jobStatus:j.status};
+  return {...closed,jobId,mode:"read_only_fee_recovery",state,onChainSettled:settled,jobStatus:j.status,...(lifecycle?{lifecycleSchema:lifecycle.schemaStatus,authorizationGeneration:lifecycle.generation,authorizationAvailable:false}:{})};
  }finally{await c.query("ROLLBACK").catch(()=>{});c.release();}
 }

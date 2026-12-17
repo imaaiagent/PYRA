@@ -1,3 +1,4 @@
+import {readVersionedJournalMetadata} from "./protocol-fee-versioned-scope.mjs";
 import {installFrozenVersionedSchemaFixture,inspectVersionedFrozenSchema,runFrozenVersionedSchemaRelease,versionedSchemaReleaseConfigured} from "./protocol-fee-versioned-schema.mjs";
 import {planHistoricalReferenceBudget,observeVersionedPreflight} from "./protocol-fee-versioned-preflight.mjs";
 import {readVersionedReceiptFixture,reconcileVersionedReceiptFixture} from "./protocol-fee-versioned-receipt.mjs";
@@ -446,6 +447,7 @@ test("additive generation review migration preserves legacy SQL guards and accou
     const freezeArgs={client:fc,env,jobId:t.jobId};
     const frozen=await installFrozenVersionedSchemaFixture(freezeArgs);
     assert.equal(frozen.status,"versioned_schema_frozen");assert.equal(frozen.tableCount,5);assert.equal(frozen.executionReady,false);
+    const metadata=await readVersionedJournalMetadata(fc,t.jobId);assert.equal(metadata.schemaStatus,"versioned_schema_frozen");assert.equal(metadata.generation,2);assert.equal(metadata.deadline,1620);
     assert.equal((await installFrozenVersionedSchemaFixture(freezeArgs)).status,"versioned_schema_frozen");
     await fc.query("SAVEPOINT frozen_write");
     await assert.rejects(()=>fc.query("INSERT INTO nevo_robinhood.protocol_fee_authorization_versions(job_id,generation) VALUES($1,3)",[t.jobId]),/schema is frozen/);

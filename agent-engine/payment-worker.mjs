@@ -155,6 +155,7 @@ try{
  let nextCoordinatedPrivy=0,lastCoordinatedPrivyStatus="";
  if(process.env.STANDARD_PRIVY_PILOT_BUDGET_REVIEW_ENABLED==="true")console.log("VERION Privy pilot budget",JSON.stringify(await reviewPrivyPilotBudget({provider})));
  if(process.env.VERION_GENERATION_READINESS_ENABLED==="true")console.log("VERION generation readiness",JSON.stringify(await observeGenerationReadiness({pool,provider:provider,role:"payment",env:process.env})));
+ if(process.env.VERION_VERSIONED_READINESS_ENABLED==="true")console.log("VERION versioned readiness",JSON.stringify(await observeGenerationReadiness({pool,provider:provider,role:"payment",env:process.env,versioned:true})));
  if(process.env.VERION_GENERATION_INCIDENT_ENABLED==="true"){
   const incident=await observeGenerationIncident({pool,provider,env:process.env});
   console.log("VERION generation incident",JSON.stringify(incident));
