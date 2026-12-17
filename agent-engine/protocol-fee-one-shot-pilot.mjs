@@ -1,6 +1,6 @@
 import {readFileSync} from "node:fs";
 import {createPublicKey} from "node:crypto";
-import {Contract,Transaction,getAddress,keccak256,verifyMessage} from "ethers";
+import {Contract,Transaction,Interface,getAddress,keccak256,verifyMessage} from "ethers";
 import {feeRouteIdentity as d} from "./protocol-fee-release.mjs";
 import {reviewLockedFeeCandidate} from "./protocol-fee-live-review.mjs";
 import {prepareFeeTransportRequest,verifyFeeTransportResponse} from "./protocol-fee-live-transport.mjs";
@@ -30,8 +30,8 @@ export function verifyFeePilotRelease({approval,owner,now,reviewed}){
 // require separate explicit approval; the current production pin lacks this file.
 export async function executeOneShotFeePilot({pool,provider,verifierSignature,approval,env={},fetchImpl=globalThis.fetch,clock=Date.now}={}){
  const result=(status,extra={})=>({...closed,paymentAuthorized:false,broadcast:false,status,...extra});
- // Keep a hard release interlock until the full integration has independent
- // review. This is an actual candidate implementation, not authorization.
+ // Explicit opt-in release gates; a cryptographic owner approval is mandatory.
+ // This branch is not deployed and has no startup or CLI invocation.
  if(env.VERION_PROTOCOL_FEE_ONE_SHOT_RELEASE!=="reviewed-exact-job-v1"||env.VERION_PROTOCOL_FEE_ONE_SHOT_ENABLED!=="true"||env.SETTLEMENT_PAUSED!=="true"||env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||flags.some(k=>env[k]==="true")||env.VERION_PROTOCOL_FEE_TEST_JOB_ID!==target.jobId||!approval?.terms||!env.ROBINHOOD_DATABASE_URL||pool?.options?.connectionString!==env.ROBINHOOD_DATABASE_URL)return result("disabled");
  let c,stage="configuration",attemptDurable=false,hashDurable=false,txHash;
  try{
@@ -67,10 +67,11 @@ export async function executeOneShotFeePilot({pool,provider,verifierSignature,ap
  async function fresh(){
   const h=await provider.getBlock("latest"),seconds=Math.floor(clock()/1000);
   if(!h?.hash||!Number.isSafeInteger(h.timestamp)||!Number.isSafeInteger(h.number)||h.timestamp<e.observation.now||h.timestamp-e.observation.now>15||h.timestamp>=e.deadline||seconds>=approval.terms.expiresAt||h.timestamp>=approval.terms.expiresAt||(await provider.getNetwork()).chainId!==4663n||(await provider.getBlock(e.observation.block))?.hash!==e.observation.blockHash||keccak256(await provider.getCode(d.routeAddress,h.number))!==d.routeCodeHash||keccak256(await provider.getCode(d.router,h.number))!==d.routerCodeHash||await provider.getCode(b.gasWallet,h.number)!=="0x"||await provider.getTransactionCount(b.gasWallet,"latest")!==tx.nonce||await provider.getTransactionCount(b.gasWallet,"pending")!==tx.nonce||await provider.getBalance(b.gasWallet,"pending")<tx.gasLimit*tx.maxFeePerGas+tx.value||typeof h.baseFeePerGas!=="bigint"||h.baseFeePerGas+tx.maxPriorityFeePerGas>tx.maxFeePerGas)throw deny();
-  const router=new Contract(d.router,ROUTER_ABI,provider),[v,sig]=new (await import("ethers")).Interface(["function settleWithFee((bytes32 jobId,uint256 payer,uint256 worker,uint256 reward,bytes32 evidenceDigest,uint256 epoch,uint256 deadline),bytes) payable"]).decodeFunctionData("settleWithFee",tx.data);
+  const router=new Contract(d.router,ROUTER_ABI,provider),[v,sig]=new Interface(["function settleWithFee((bytes32 jobId,uint256 payer,uint256 worker,uint256 reward,bytes32 evidenceDigest,uint256 epoch,uint256 deadline),bytes) payable"]).decodeFunctionData("settleWithFee",tx.data);
   if(await router.checkVoucher(v,sig,{blockTag:h.number})!==reviewed.voucherDigest||(await provider.getBlock(h.number))?.hash!==h.hash)throw deny();
   const p=await probeFeeWalletIdentity({binding:b,legacy:identity.legacy,provider,env:{...env,VERION_PROTOCOL_FEE_WALLET_PROBE_ENABLED:"true"},fetchImpl});
-  if(p.status!=="fee_wallet_identity_observed"||p.snapshotsMatch!==true||Math.floor(clock()/1000)>=approval.terms.expiresAt)throw deny();
+  const last=await provider.getBlock("latest");
+  if(p.status!=="fee_wallet_identity_observed"||p.snapshotsMatch!==true||!last?.hash||last.timestamp<h.timestamp||last.timestamp-e.observation.now>15||last.timestamp>=e.deadline||last.timestamp>=approval.terms.expiresAt||Math.floor(clock()/1000)>=approval.terms.expiresAt||(await provider.getBlock(h.number))?.hash!==h.hash||await provider.getTransactionCount(b.gasWallet,"pending")!==tx.nonce||await provider.getBalance(b.gasWallet,"pending")<tx.gasLimit*tx.maxFeePerGas+tx.value)throw deny();
  }
  await fresh();
  stage="attempt";
