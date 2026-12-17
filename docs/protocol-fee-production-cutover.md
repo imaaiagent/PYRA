@@ -21,3 +21,10 @@ The deployed router-intents.sql rebuilds confirmed_job_payments without the opti
 7. Conduct one bounded pilot, reconcile canonical receipt and verify reward and treasury credit. Keep public release separate.
 
 The immutable reservation has no automatic unlock or retry path. The review branch is not an executable production payment worker. Do not describe the pilot as live before every gate is satisfied.
+
+## December 17 operator observations
+
+- Owner-provided read-only screenshot at block 140035891 (chain 4663): UTC daily rollover observed, Agent 2 vault balance 70000000000000 wei, remaining daily capacity 10000000000000 wei. Not an execution authorization.
+- Subsequent read-only owner configure estimate succeeded: current epoch 3, proposed epoch 4, max/daily/total each 10000000000000 wei, recipient Agent 1, unchanged verifier and expiry from the live policy, zero transaction value. Estimated renewal network fee 6203568168000 wei; owner balance 14777433032035422 wei. Actual gas can differ. No broadcast. The current expiry and all state must be refreshed before an owner signs.
+- PR #3 startup compatibility CI 49832459367 passed on current GitHub production base. PR marked ready for review and mergeable; not merged or deployed. Railway worker still at 6a01e30. Existing backup records found for both PostgreSQL services, but the actual Robinhood database target and fresh restore point still require verification.
+- Do not renew the router yet simply because simulation passed. Wait until the compatible deployment, provider enforcement and worker readiness are verified; recheck budget, recipient, current epoch, expiry and preserved escrow immediately before the owner-approved policy transaction. No old payment approval is reused.
