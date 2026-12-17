@@ -282,6 +282,26 @@ test("additive generation review migration preserves legacy SQL guards and accou
   await assert.rejects(()=>pool.query("TRUNCATE nevo_robinhood.protocol_fee_generation_authorizations"),/immutable/);
   await pool.query(sql("protocol-fee-generation-authorization.sql"));
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_generation_authorizations")).rows[0].n,1);
+  await pool.query(sql("protocol-fee-generation-attempt.sql"));
+  const attempt=(changes={})=>{
+   const x={proof:proposal.proof_digest,voucher:proposal.voucher_digest,envelope:hash("successor-envelope"),gasWallet:old.gasWallet,nonce:0,gas:"1000000000000",fee:"20000000000",at:1400,...changes};
+   return pool.query("INSERT INTO nevo_robinhood.protocol_fee_generation_attempts(job_id,generation,proof_digest,voucher_digest,envelope_digest,gas_wallet,nonce,maximum_network_fee_wei,transaction_value_wei,prepared_at) VALUES($1,2,$2,$3,$4,$5,$6,$7,$8,$9)",[old.jobId,x.proof,x.voucher,x.envelope,x.gasWallet,x.nonce,x.gas,x.fee,x.at]);
+  };
+  await assert.rejects(()=>attempt({proof:old.proof}),/scope mismatch/);
+  await assert.rejects(()=>attempt({voucher:old.voucher}),/scope mismatch/);
+  await assert.rejects(()=>attempt({gas:"10000000000001"}),/scope mismatch/);
+  await assert.rejects(()=>attempt({fee:"1"}),/scope mismatch/);
+  await assert.rejects(()=>attempt({at:1585}),/scope mismatch/);
+  const attemptRace=await Promise.allSettled([attempt(),attempt({envelope:hash("other-successor-envelope")})]);
+  assert.equal(attemptRace.filter(x=>x.status==="fulfilled").length,1);
+  assert.equal(attemptRace.filter(x=>x.status==="rejected").length,1);
+  await assert.rejects(()=>attempt(),/duplicate key/);
+  await assert.rejects(()=>pool.query("DELETE FROM nevo_robinhood.protocol_fee_generation_attempts WHERE job_id=$1",[old.jobId]),/immutable/);
+  await assert.rejects(()=>pool.query("TRUNCATE nevo_robinhood.protocol_fee_generation_attempts"),/immutable/);
+  await assert.rejects(()=>pool.query("INSERT INTO nevo_robinhood.protocol_fee_attempts(job_id,gas_wallet,nonce,envelope_digest,maximum_network_fee_wei,transaction_value_wei,prepared_at) VALUES($1,$2,0,$3,10000000000000,20000000000,1100)",[old.jobId,old.gasWallet,hash("legacy-replay")]));
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_generation_attempts")).rows[0].n,1);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.confirmed_job_payments")).rows[0].n,0);
+
   await assert.rejects(()=>assertLegacyFeeGeneration({client:pool,jobId:old.jobId}),/generation fenced/);
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.confirmed_job_payments")).rows[0].n,0);
 
