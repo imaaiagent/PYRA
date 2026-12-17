@@ -47,6 +47,7 @@ test("fee accounting commits exactly once, blocks failed receipt completion, rol
  const s=await seed(pool,101,"10"),r=await seed(pool,102,"20");
  await assert.rejects(pool.query("UPDATE nevo_robinhood.jobs SET status='completed' WHERE id=$1",[s.jobId]),/immutable/);
  await assert.rejects(persist(pool,s,true,{amountWei:"20000000001"}),/mismatch/);
+ await assert.rejects(persist(pool,s,true,{txHash:r.txHash}),/hash journal mismatch/);
  assert.deepEqual(await counts(pool,s),{status:"pending",outcomes:0,payments:0,links:0,revenues:0});
  const result=await Promise.all([persist(pool,s,true),persist(pool,s,true)]);
  assert.deepEqual(result.map(x=>x.status).sort(),["fee_accounting_already_recorded","fee_accounting_recorded"]);
