@@ -9,7 +9,7 @@ import {buildFeeAuthorizationPreview} from "./protocol-fee-authorization-preview
 import {verifyFeeWalletReview} from "./protocol-fee-wallet-binding.mjs";
 import {verifyProtocolFeeConsent} from "./protocol-fee-consent.mjs";
 import {verifyFeePilotRelease} from "./protocol-fee-one-shot-pilot.mjs";
-import {reviewFeeSuccessorPackage} from "./protocol-fee-successor-review.mjs";
+import {reviewFeeSuccessorPackage,reviewFeeSuccessorFromJournal} from "./protocol-fee-successor-review.mjs";
 const t=JSON.parse(readFileSync(new URL("./protocol-fee-pilot-target.json",import.meta.url)));
 test("combined owner preview binds exact job and caps to one deadline, without issuing voucher",async()=>{
  const owner=Wallet.createRandom(),old=Wallet.createRandom(),verifier=Wallet.createRandom();
@@ -42,6 +42,26 @@ test("combined owner preview binds exact job and caps to one deadline, without i
  assert.equal(reviewed.status,"fee_successor_package_reviewed_only");assert.equal(reviewed.proofDigest,fresh.terms.proofDigest);assert.equal(reviewed.previousProofDigest,p.terms.proofDigest);
  for(const k of ["paymentAuthorized","broadcast","retryAllowed","recoveryAuthorized"])assert.equal(reviewed[k],false);
  assert.equal(Object.hasOwn(reviewed,"signature"),false);
+ // Exercise actual journal column mapping and the existing signature verifier.
+ const journal={
+  protocol_fee_wallet_reviews:{job_id:t.jobId,agent_id:t.payerAgent,binding:pkg.ownerReview.binding,legacy_identity:pkg.ownerReview.legacy,review_digest:id(p.identityMessage),owner_signature:pkg.ownerReview.signature,reviewed_at:"1000",expires_at:"1300"},
+  protocol_fee_reservations:{job_id:t.jobId,consent:pkg.consent,fee_terms:pkg.feeTerms,epoch:pkg.epoch,evidence_digest:pkg.evidenceDigest,deadline:"1300",owner_signature:pkg.ownerSignature,reserved_at:"1000",proof_digest:p.terms.proofDigest,voucher_digest:p.voucherDigest,gas_wallet:pkg.ownerReview.binding.gasWallet,policy_digest:pkg.ownerReview.binding.policyDigest,wallet_digest:pkg.ownerReview.binding.walletDigest,reward_wei:t.rewardWei,fee_wei:t.feeWei,max_gas_wei:pkg.consent.maxGasWei,max_total_wei:pkg.feeTerms.maxTotalWei},
+  jobs:{id:t.jobId,payer_agent:t.payerAgent,worker_agent:t.workerAgent,reward_wei:t.rewardWei,status:"pending",approved:false,result_digest:t.evidenceDigest.slice(2)},
+  native_job_evidence:{result_digest:t.evidenceDigest.slice(2),state:"evidence_verified",authorized:false}
+ };
+ const journalClient=records=>({query:async(sql,params)=>{
+  assert.ok(sql.startsWith("SELECT "));assert.deepEqual(params,[t.jobId]);
+  const table=sql.match(/FROM nevo_robinhood\.(\w+)/)[1];
+  assert.ok(Object.hasOwn(records,table));
+  return {rows:records[table]?[records[table]]:[]};
+ }});
+ const fromJournal=records=>reviewFeeSuccessorFromJournal({client:journalClient(records),pkg:freshPkg,owner:owner.address,observation,now:1320});
+ assert.deepEqual(await fromJournal(journal),reviewed);
+ for(const [table,patch] of [["jobs",{approved:true}],["jobs",{result_digest:"wrong"}],["native_job_evidence",{authorized:true}],["native_job_evidence",{state:"pending"}],["protocol_fee_reservations",{max_total_wei:"1"}],["protocol_fee_reservations",{policy_digest:"wrong"}],["protocol_fee_wallet_reviews",{owner_signature:pkg.ownerSignature}]]){
+  assert.equal((await fromJournal({...journal,[table]:{...journal[table],...patch}})).status,"fee_successor_package_blocked");
+ }
+ assert.equal((await fromJournal({...journal,native_job_evidence:null})).status,"fee_successor_package_blocked");
+
  for(const patch of [{pkg},{owner:old.address},{now:1340},{observation:{...observation,confirmedTimestamp:1299}},{observation:{...observation,proofDigest:fresh.terms.proofDigest}},{observation:{...observation,counts:{...observation.counts,protocol_fee_attempts:1}}},{observation:{...observation,noncePending:1}},{previous:{...previous,review:{...previous.review,signature:pkg.ownerSignature}}},{pkg:{...freshPkg,ownerSignature:pkg.ownerSignature}},{pkg:{...freshPkg,approval:{...freshPkg.approval,signature:pkg.approval.signature}}}])assert.equal(reviewFeeSuccessorPackage({...reviewArgs,...patch}).status,"fee_successor_package_blocked");
 
  let calls=0;const fail=()=>{calls++;throw Error("unexpected access")};
