@@ -8,7 +8,7 @@ const deny=()=>{throw Error("Invalid coordination transition");};
 const keys=(o,k)=>o&&Object.keys(o).sort().join(",")===k;
 const scopeKeys="deadline,epoch,jobId,proofDigest,voucherDigest";
 const terminal=new Set(["expired_before_dispatch","reconciliation_required","confirmed"]);
-const types=new Set(["authorized","reserved","voucher_ready","dispatch_claimed","submitted","confirmed","expired","uncertain"]);
+const types=new Set(["authorized","reserve_claimed","reserved","voucher_claimed","voucher_ready","dispatch_claimed","submitted","confirmed","expired","uncertain"]);
 function validateScope(s){
  if(!keys(s,scopeKeys)||!uuid(s.jobId)||!digest(s.proofDigest)||!digest(s.voucherDigest)||!positive(s.deadline)||typeof s.epoch!=="string"||! /^(0|[1-9][0-9]*)$/.test(s.epoch))deny();
 }
@@ -30,14 +30,18 @@ export function reduceCoordination(state,event){
  let phase=type,nextHash=state.txHash;
  if(type==="expired"){
   if(remaining>0)deny();
-  phase=["dispatch_claimed","submitted"].includes(state.phase)?"reconciliation_required":"expired_before_dispatch";
+  phase=["reserve_claimed","voucher_claimed","dispatch_claimed","submitted"].includes(state.phase)?"reconciliation_required":"expired_before_dispatch";
  }else if(type==="uncertain"){
-  if(!["dispatch_claimed","submitted"].includes(state.phase))deny();
+  if(!["reserve_claimed","voucher_claimed","dispatch_claimed","submitted"].includes(state.phase))deny();
   phase="reconciliation_required";
+ }else if(type==="reserve_claimed"){
+  if(state.phase!=="authorized"||remaining<130)deny();
  }else if(type==="reserved"){
-  if(state.phase!=="authorized"||remaining<120)deny();
- }else if(type==="voucher_ready"){
+  if(state.phase!=="reserve_claimed"||remaining<120)deny();
+ }else if(type==="voucher_claimed"){
   if(state.phase!=="reserved"||remaining<=60)deny();
+ }else if(type==="voucher_ready"){
+  if(state.phase!=="voucher_claimed"||remaining<=60)deny();
  }else if(type==="dispatch_claimed"){
   if(state.phase!=="voucher_ready"||remaining<=35)deny();
  }else if(type==="submitted"){
