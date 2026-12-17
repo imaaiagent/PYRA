@@ -1,11 +1,13 @@
 // Disposable handoff integration. Never uses production credentials or signs.
 import {readFileSync} from "node:fs";
+import {Interface,Transaction} from "ethers";
 import {routerTypedData} from "./router-settlement.mjs";
 import {feeRouteIdentity as d} from "./protocol-fee-release.mjs";
 import {encryptFeeVoucher,decryptFeeVoucher} from "./protocol-fee-verifier-handoff.mjs";
 import {reviewStoredGenerationAuthorization} from "./protocol-fee-generation-authorization.mjs";
 import {recordGenerationReviewAttempt} from "./protocol-fee-generation-attempt.mjs";
 const t=JSON.parse(readFileSync(new URL("./protocol-fee-pilot-target.json",import.meta.url)));
+const abi=new Interface(["function settleWithFee((bytes32 jobId,uint256 payer,uint256 worker,uint256 reward,bytes32 evidenceDigest,uint256 epoch,uint256 deadline),bytes) payable"]);
 const blocked={paymentAuthorized:false,broadcast:false,retryAllowed:false,executionReady:false,status:"generation_handoff_blocked"};
 function guard(pool,env,role){
  const url=env.VERION_COORDINATION_TEST_DATABASE_URL;
@@ -39,7 +41,7 @@ export async function storeGenerationReviewVoucher({pool,env={},jobId,owner,now,
 // Packet is loaded from the journal, not from the caller. The signature
 // remains local; immutable storage plus the attempt adapter's transaction
 // lock ensures a second payment tick cannot record a second attempt.
-export async function consumeGenerationReviewVoucher({pool,env={},jobId,owner,now,keyDigest,privateKey,unsigned,observation}={}){
+export async function consumeGenerationReviewVoucher({pool,env={},jobId,owner,now,keyDigest,privateKey,quote,observation}={}){
  let c;
  try{
   guard(pool,env,"payment");
@@ -50,6 +52,8 @@ export async function consumeGenerationReviewVoucher({pool,env={},jobId,owner,no
   const {rows:[v]}=await c.query("SELECT * FROM nevo_robinhood.protocol_fee_generation_vouchers WHERE job_id=$1",[jobId]);
   if(!v||v.proof_digest!==s.terms.proofDigest||v.voucher_digest!==s.terms.voucherDigest||v.key_digest!==keyDigest||Number(v.issued_at)>now)throw Error("Voucher unavailable");
   const verifierSignature=decryptFeeVoucher({typed:s.typed,verifier:s.verifier,privateKey,terms:s.terms,packet:v.packet});
+  if(!quote||Object.keys(quote).sort().join(",")!=="gasLimit,maxFeePerGas,maxPriorityFeePerGas"||!Object.values(quote).every(x=>typeof x==="string"&&/^(0|[1-9][0-9]{0,77})$/.test(x)))throw Error("Invalid fixture quote");
+  const unsigned=Transaction.from({type:2,chainId:4663,to:d.routeAddress,data:abi.encodeFunctionData("settleWithFee",[s.typed.message,verifierSignature]),value:BigInt(t.feeWei),nonce:observation.nonce,gasLimit:BigInt(quote.gasLimit),maxFeePerGas:BigInt(quote.maxFeePerGas),maxPriorityFeePerGas:BigInt(quote.maxPriorityFeePerGas),accessList:[]}).unsignedSerialized;
   await c.query("ROLLBACK");c.release();c=null;
   return await recordGenerationReviewAttempt({pool,env,jobId,owner,now,verifierSignature,unsigned,observation});
  }catch{if(c)await c.query("ROLLBACK").catch(()=>{});return blocked;}finally{c?.release();}
