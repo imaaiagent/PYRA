@@ -2,6 +2,7 @@ import test from "node:test";
 import {generateKeyPairSync,verify} from "node:crypto";
 import {canonicalPrivyRequest} from "./standard-privy-auth-transport.mjs";
 import {rehearseFeeWorker} from "./protocol-fee-worker-rehearsal.mjs";
+import {reconcileJournaledFeeAccounting} from "./protocol-fee-accounting.mjs";
 import {classifyFeeRecovery} from "./protocol-fee-recovery-inspection.mjs";
 import {rehearseAuthenticatedFeeEnvelope} from "./protocol-fee-authenticated-envelope.mjs";
 import assert from "node:assert/strict";
@@ -214,6 +215,31 @@ for(const responseLost of [true,false])test("atomic persistence and one-shot wor
  assert.equal(recovery.retryAllowed,false);
  assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_hashes WHERE job_id=$1",[jobId])).rows[0].n,responseLost?0:1);
  assert.deepEqual(await count(pool),{reviews:1,reservations:1});
+ // Run the actual locked accounting entrypoint against the worker journal.
+ // No receipt or fewer than 12 confirmations must leave every ledger unchanged.
+ const accountingEnv={ROBINHOOD_DATABASE_URL:url,VERION_PROTOCOL_FEE_ACCOUNTING_ENABLED:"true",VERION_PROTOCOL_FEE_ACCOUNTING_ACK:"canonical-paid-route-receipt-v1",VERION_PROTOCOL_FEE_ACCOUNTING_JOB_ID:jobId,VERION_PROTOCOL_FEE_ACCOUNTING_PROOF_DIGEST:proof.proofDigest,VERION_PROTOCOL_FEE_POLICY_ID:binding.policyId,STANDARD_PRIVY_TEST_POLICY_ID:legacy.policyId,STANDARD_PRIVY_CREDENTIAL_SCOPE:"read_only",SETTLEMENT_PAUSED:"true"};
+ const ledgerCounts=async()=>{
+ const {rows:[r]}=await pool.query("SELECT (SELECT status FROM nevo_robinhood.jobs WHERE id=$1) AS status,(SELECT count(*)::int FROM nevo_robinhood.protocol_fee_outcomes WHERE job_id=$1) AS outcomes,(SELECT count(*)::int FROM nevo_robinhood.confirmed_job_payments WHERE job_id=$1) AS payments,(SELECT count(*)::int FROM nevo_robinhood.protocol_fee_receipt_links WHERE job_id=$1) AS links",[jobId]);
+ return r;
+ };
+ const empty={status:"pending",outcomes:0,payments:0,links:0};
+ assert.deepEqual(await ledgerCounts(),empty);
+ const provider={getNetwork:async()=>({chainId:4663n}),getTransaction:async()=>null};
+ const missing=await reconcileJournaledFeeAccounting({pool,provider,env:accountingEnv});
+ assert.equal(missing.status,responseLost?"hash_unresolved":"receipt_unresolved");assert.equal(missing.accountingUpdated,false);
+ assert.deepEqual(await ledgerCounts(),empty);
+ if(!responseLost){
+  const signed=Transaction.from(await gas.signTransaction(tx)),blockNumber=d.deploymentBlock+100,blockHash=h("55"),headHash=h("56");
+  const mined={hash:signed.hash,chainId:signed.chainId,type:signed.type,from:signed.from,to:signed.to,nonce:signed.nonce,value:signed.value,accessList:signed.accessList,gasLimit:signed.gasLimit,maxFeePerGas:signed.maxFeePerGas,maxPriorityFeePerGas:signed.maxPriorityFeePerGas,data:signed.data,blockNumber,blockHash};
+  const receipt={hash:signed.hash,from:signed.from,to:signed.to,blockNumber,blockHash,status:1,logs:[]};
+  const chain={getNetwork:provider.getNetwork,getTransaction:async()=>mined,getTransactionReceipt:async()=>receipt,getBlock:async n=>n==="latest"?{number:blockNumber+3,hash:headHash,timestamp:now+4}:{number:blockNumber,hash:blockHash,timestamp:now+1}};
+  const pending=await reconcileJournaledFeeAccounting({pool,provider:chain,env:accountingEnv});
+  assert.equal(pending.status,"receipt_unconfirmed");assert.equal(pending.accountingUpdated,false);
+  const drift=await reconcileJournaledFeeAccounting({pool,provider:{...chain,getTransaction:async()=>({...mined,value:mined.value+1n})},env:accountingEnv});
+  assert.equal(drift.status,"fee_journal_recovery_blocked");assert.equal(drift.accountingUpdated,false);
+  assert.deepEqual(await ledgerCounts(),empty);
+ }
+ console.log("PASS worker journal to locked receipt accounting "+suffix+": no false completion");
  console.log("PASS concurrent one-shot worker "+suffix+": no retry or broadcast");
  }finally{await pool.end();}
 });
