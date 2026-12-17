@@ -1,9 +1,14 @@
 // Test-only private review adapter. Never returns owner signatures or package.
+import {keccak256} from "ethers";
+import {verifyFeeWalletReview} from "./protocol-fee-wallet-binding.mjs";
+import {reviewProtocolFeeEnvelope} from "./protocol-fee-consent.mjs";
+import {verifyFeePilotRelease} from "./protocol-fee-one-shot-pilot.mjs";
+import {feeRouteIdentity as d} from "./protocol-fee-release.mjs";
 import {verifyFeeOperatorPackage} from "./protocol-fee-operator.mjs";
 import {readFileSync} from "node:fs";
 const target=JSON.parse(readFileSync(new URL("./protocol-fee-pilot-target.json",import.meta.url)));
 const closed={paymentAuthorized:false,broadcast:false,retryAllowed:false,recoveryAuthorized:false};
-export async function reviewStoredGenerationAuthorization({client,jobId,owner,now}={}){
+async function readReviewedAuthorization({client,jobId,owner,now}={}){
  const blocked={...closed,status:"generation_authorization_blocked"};
  try{
   if(jobId!==target.jobId||!Number.isSafeInteger(now)||now<=0)return blocked;
@@ -17,6 +22,26 @@ export async function reviewStoredGenerationAuthorization({client,jobId,owner,no
   const historical=verifyFeeOperatorPackage({pkg:r.package,owner,now:verifiedAt});
   const current=verifyFeeOperatorPackage({pkg:r.package,owner,now});
   if(historical.jobId!==jobId||current.proofDigest!==r.proof_digest||current.voucherDigest!==r.voucher_digest||historical.proofDigest!==current.proofDigest||historical.voucherDigest!==current.voucherDigest)return blocked;
-  return {...closed,status:"generation_authorization_reviewed_only",jobId,generation:2,proofDigest:r.proof_digest,voucherDigest:r.voucher_digest,deadline,epoch:r.epoch};
+  return {summary:{...closed,status:"generation_authorization_reviewed_only",jobId,generation:2,proofDigest:r.proof_digest,voucherDigest:r.voucher_digest,deadline,epoch:r.epoch},pkg:r.package};
+ }catch{return blocked;}
+}
+
+export async function reviewStoredGenerationAuthorization(args={}){
+ const result=await readReviewedAuthorization(args);
+ return result.summary??result;
+}
+// Reuse the existing exact-envelope verifier on the selected successor only.
+// Observation is a trusted internal fixture input, not a browser request.
+// No raw transaction, signature, signer call or execution permission returned.
+export async function reviewStoredGenerationEnvelope({client,jobId,owner,now,verifierSignature,unsigned,observation}={}){
+ const blocked={...closed,executionReady:false,status:"generation_envelope_blocked"};
+ try{
+  const {summary,pkg}=await readReviewedAuthorization({client,jobId,owner,now});
+  if(!summary||!pkg||summary.deadline-now<=35||observation?.epoch!==summary.epoch||observation?.nonce!==pkg.approval.terms.nonce)return blocked;
+  const identity=verifyFeeWalletReview({binding:pkg.ownerReview.binding,legacy:pkg.ownerReview.legacy,expiresAt:pkg.ownerReview.expiresAt,signature:pkg.ownerReview.signature,now});
+  if(observation.feeWalletReviewDigest!==identity.reviewDigest||observation.policyDigest!==identity.binding.policyDigest||observation.walletDigest!==identity.binding.walletDigest)return blocked;
+  const review=reviewProtocolFeeEnvelope({authorization:{binding:identity.binding,consent:pkg.consent,epoch:pkg.epoch,evidenceDigest:pkg.evidenceDigest,feeTerms:pkg.feeTerms,signature:pkg.ownerSignature,now,env:{VERION_PROTOCOL_TREASURY_ADDRESS:d.treasury,VERION_PROTOCOL_FEE_ROUTE_ADDRESS:d.routeAddress,VERION_PROTOCOL_FEE_ROUTE_CODE_HASH:d.routeCodeHash}},verifierSignature,deadline:pkg.deadline,unsigned,observation});
+  if(review.proofDigest!==summary.proofDigest||!verifyFeePilotRelease({approval:pkg.approval,owner,now,reviewed:{...review,voucherDigest:summary.voucherDigest,privateEnvelope:{deadline:pkg.deadline,observation,ownerGasCapWei:pkg.consent.maxGasWei,ownerTotalCapWei:pkg.feeTerms.maxTotalWei}}}))return blocked;
+  return {...summary,status:"generation_envelope_reviewed_only",executionReady:false,envelopeDigest:keccak256(unsigned),maximumNetworkFeeWei:review.maximumNetworkFeeWei,maximumWalletDebitWei:review.maximumWalletDebitWei,maximumTotalWei:review.maximumTotalWei,feeWei:review.feeWei};
  }catch{return blocked;}
 }
