@@ -78,6 +78,8 @@ export async function reserveReviewedFeeJob({pool,provider,sessionOwner,jobId,co
  const fresh=await prepareRouterCandidate({pool:c,provider,routerAddress:d.router,routerCodeHash:d.routerCodeHash,vaultAddress:d.vault,jobId,sessionOwner,deadline});
  if(fresh.typed.digest!==candidate.typed.digest||fresh.head.timestamp< head.timestamp||fresh.head.timestamp>=deadline||identity.expiresAt<=fresh.head.timestamp||(await observeFeeRewardBudget({provider,candidate:fresh})).status!=="reward_budget_observed")throw deny();
  const now=fresh.head.timestamp;
+ // An exact-job operator must not commit an immutable pair without runway.
+ if(env.VERION_PROTOCOL_FEE_OPERATOR_ACTION==="reserve"&&deadline-now<120)throw deny();
  const proof=verifyProtocolFeeConsent({binding:identity.binding,consent,epoch,evidenceDigest,feeTerms,env,signature:ownerSignature,now});
  if(proof.feeWei!==identity.binding.feeWei)throw deny();
  let reviewValues;

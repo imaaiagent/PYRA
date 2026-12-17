@@ -60,7 +60,7 @@ export async function issueReviewedFeeHandoff({pool,provider,approval,env={}}={}
  if(j?.status!=="pending"||j.approval_signature!==null||!r||!identity||attempt||a.proofDigest!==r.proof_digest||a.voucherDigest!==r.voucher_digest||a.maxGasWei!==String(r.max_gas_wei)||a.maxTotalWei!==String(r.max_total_wei)||a.expiresAt>Number(r.deadline)||r.evidence_digest!==target.evidenceDigest||String(r.reward_wei)!==target.rewardWei||String(r.fee_wei)!==target.feeWei||addr(identity.binding.owner)!==addr(env.ROUTER_TEST_OWNER)||addr(r.consent.verifier)!==addr(verifier.address))throw deny();
  const candidate=await prepareRouterCandidate({pool:c,provider,routerAddress:d.router,routerCodeHash:d.routerCodeHash,vaultAddress:d.vault,jobId,sessionOwner:identity.binding.owner,deadline:Number(r.deadline)});
  const now=candidate.head.timestamp;
- if(a.expiresAt<=now||a.expiresAt-now>180||candidate.typed.digest!==r.voucher_digest||addr(candidate.verifier)!==addr(verifier.address)||(await observeFeeRewardBudget({provider,candidate})).status!=="reward_budget_observed")throw deny();
+ if(a.expiresAt<=now||a.expiresAt-now>300||candidate.typed.digest!==r.voucher_digest||addr(candidate.verifier)!==addr(verifier.address)||(await observeFeeRewardBudget({provider,candidate})).status!=="reward_budget_observed")throw deny();
  const proof=verifyProtocolFeeConsent({binding:identity.binding,consent:r.consent,epoch:String(r.epoch),evidenceDigest:r.evidence_digest,feeTerms:r.fee_terms,signature:r.owner_signature,now,env:{VERION_PROTOCOL_FEE_ROUTE_ADDRESS:d.routeAddress,VERION_PROTOCOL_FEE_ROUTE_CODE_HASH:d.routeCodeHash,VERION_PROTOCOL_TREASURY_ADDRESS:d.treasury}});
  if(proof.proofDigest!==r.proof_digest)throw deny();
  const tip=await provider.getBlock("latest");

@@ -1,7 +1,7 @@
 name: VERION pinned fee pilot candidate
 on:
   push:
-    branches: [verion-fee-pilot-payment-release, verion-fee-pilot-verifier-release]
+    branches: [verion-fee-pilot-payment-window-review, verion-fee-pilot-verifier-window-review]
 permissions:
   contents: read
 jobs:
