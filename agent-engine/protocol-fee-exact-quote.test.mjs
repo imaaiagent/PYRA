@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {Interface,Wallet,Transaction,keccak256,toQuantity} from "ethers";
 import {feeRouteIdentity as d} from "./protocol-fee-release.mjs";
 import {routerTypedData} from "./router-settlement.mjs";
-import {planExactFeeEnvelope,observeExactFeeQuote,quoteVerifiedFeeCall} from "./protocol-fee-exact-quote.mjs";
+import {planExactFeeEnvelope,observeExactFeeQuote,quoteVerifiedFeeCall,selectConservativeQuoteBaseFee} from "./protocol-fee-exact-quote.mjs";
 const base={gasEstimate:200000n,parentGas:30000n,baseFee:20000000n,feeData:{maxFeePerGas:40000000n,maxPriorityFeePerGas:1000000n},maxGasWei:10000000000000n,balanceWei:10020000000000n,feeWei:20000000000n};
 test("exact quote includes parent gas, 20 percent headroom, separate protocol fee and hard cap",()=>{
  const p=planExactFeeEnvelope(base);
@@ -73,6 +73,25 @@ test("verified read-only quote uses exact calldata, larger estimate, and rejects
  assert.equal(lowCap.status,"exact_fee_budget_blocked");
  const inconsistent={...provider,send:async(method,params)=>params[0].to==="0x00000000000000000000000000000000000000c8"?node.encodeFunctionResult("gasEstimateComponents",[200000n,30000n,1n,1n]):provider.send(method,params)};
  await assert.rejects(quoteVerifiedFeeCall({...args,provider:inconsistent,allowNativeEstimate:true}));
+ await assert.rejects(quoteVerifiedFeeCall({...args,provider:inconsistent,allowBoundedDrift:true}));
+ const slightDrift={...provider,send:async(method,params)=>params[0].to==="0x00000000000000000000000000000000000000c8"?node.encodeFunctionResult("gasEstimateComponents",[200000n,30000n,20062000n,1n]):provider.send(method,params)};
+ await assert.rejects(quoteVerifiedFeeCall({...args,provider:slightDrift}));
+ const conservative=await quoteVerifiedFeeCall({...args,provider:slightDrift,allowBoundedDrift:true});
+ assert.equal(conservative.estimationMethod,"native_and_node_conservative_base_fee");
+ assert.equal(conservative.budgetBaseFeeWei,"20062000");assert.equal(conservative.parentGasBreakdownAvailable,true);
+ assert.ok(BigInt(conservative.maximumNetworkFeeWei)<=BigInt(c.maxGasWei));
+ await assert.rejects(quoteVerifiedFeeCall({...args,provider:{...slightDrift,getBlock:async n=>n==="latest"?{...head,baseFeePerGas:20100000n}:head},allowBoundedDrift:true}));
  await assert.rejects(quoteVerifiedFeeCall({...args,provider:{...noNode,send:async(method,params)=>{if(method==="eth_estimateGas")throw Error("native unavailable");return noNode.send(method,params);}},allowNativeEstimate:true}));
  await assert.rejects(quoteVerifiedFeeCall({...args,provider:{...noNode,getTransactionCount:async(_,tag)=>tag==="pending"?8:7},allowNativeEstimate:true}));
+});
+
+test("observed production base fee discrepancy stays within exact signed gas cap using higher base fee",()=>{
+ const blockBaseFee=20308000n,nodeBaseFee=20370000n;
+ assert.throws(()=>selectConservativeQuoteBaseFee({blockBaseFee,nodeBaseFee}));
+ const higher=selectConservativeQuoteBaseFee({blockBaseFee,nodeBaseFee,allowBoundedDrift:true});assert.equal(higher,nodeBaseFee);
+ assert.equal(selectConservativeQuoteBaseFee({blockBaseFee:nodeBaseFee,nodeBaseFee:blockBaseFee,allowBoundedDrift:true}),nodeBaseFee);
+ const input={gasEstimate:305944n,parentGas:0n,baseFee:higher,feeData:{maxFeePerGas:40000000n,maxPriorityFeePerGas:1000000n},maxGasWei:10000000000000n,balanceWei:10020000000000n,feeWei:20000000000n};
+ const p=planExactFeeEnvelope(input);assert.equal(p.gasLimit,367133n);assert.equal(p.covered,true);assert.ok(p.maximumNetworkFeeWei<=input.maxGasWei);assert.ok(p.maximumWalletDebitWei<=input.balanceWei);
+ assert.equal(planExactFeeEnvelope({...input,feeData:{...input.feeData,maxPriorityFeePerGas:2000000n}}).covered,false);
+ for(const bad of [0n,-1n,1n,21000000n])assert.throws(()=>selectConservativeQuoteBaseFee({blockBaseFee,nodeBaseFee:bad,allowBoundedDrift:true}));
 });
