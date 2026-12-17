@@ -75,3 +75,7 @@ December 17, 2026: operator screenshot from pinned production payment worker 34c
 ## Verifier role confirmation (operator evidence)
 
 December 17, 2026: operator entered existing nevocops-job-worker (RAILWAY_SERVICE_NAME verified) and derived its configured verifier public address locally without displaying key material. Screenshot reports chainMatches=true, verifierMatches=true, configuredVerifierMatches=true, paused=true, broadcast=false. The earlier payment-worker invalid-private-key error was from the wrong service; no credential changes were made. This establishes observed verifier identity consistency only, not voucher issuance or successful live execution. Existing RSA handoff pair still needs a cross-service digest check. CI #218 passed isolated handoff tests. No additional signing, funding, policy changes or payment authorized.
+
+## Existing encrypted handoff key pair confirmation
+
+December 17, 2026: operator screenshots from nevocops-job-worker and nevocops-payment-worker confirm respective roles verifier/payment, RSA modulus 3072 bits, keyMatches=true in both services, and identical locally derived public SPKI SHA-256 digest 0xd3c7d641d571aec70040331dad11e5f7b14ad102fd7fa98c3dfcec76f7c3f344. No private key material was displayed or transferred. broadcast=false. Existing key pair can be retained; this observation does not prove live voucher issuance, transport, or payment execution. Keep settlement paused. No policy renewal, funding or transaction authorized by this audit.
