@@ -1,3 +1,4 @@
+import {recordGenerationReviewIntake} from "./protocol-fee-generation-intake.mjs";
 import {generateKeyPairSync,createHash} from "node:crypto";
 import {storeGenerationReviewVoucher,consumeGenerationReviewVoucher} from "./protocol-fee-generation-handoff.mjs";
 import {reviewGenerationReceipt,reconcileGenerationAccountingReview} from "./protocol-fee-generation-receipt.mjs";
@@ -62,6 +63,43 @@ test("combined owner preview binds exact job and caps to one deadline, without i
  }});
  const fromJournal=records=>reviewFeeSuccessorFromJournal({client:journalClient(records),pkg:freshPkg,owner:owner.address,observation,now:1320});
  assert.deepEqual(await fromJournal(journal),reviewed);
+ // Atomic intake adapter: valid offline owner signatures, synthetic observation,
+ // and a transaction-aware mock. SQL constraints are exercised independently
+ // in the disposable PostgreSQL migration test.
+ const intakeUrl="postgresql://fixture@127.0.0.1/verion_coordination_test";
+ const intakeEnv={NODE_ENV:"test",VERION_COORDINATION_TEST_ONLY:"true",SETTLEMENT_PAUSED:"true",PAYMENT_EXECUTION_ENABLED:"false",SETTLEMENT_EXECUTION_ENABLED:"false",VERION_COORDINATION_TEST_DATABASE_URL:intakeUrl};
+ const intakeStatements=[];let pendingWrites=[],committedWrites=[],failAt=0;
+ const intakeClient={query:async(sql,params)=>{
+  intakeStatements.push(sql);
+  if(sql==="BEGIN"){pendingWrites=[];return {rows:[]};}
+  if(sql==="ROLLBACK"){pendingWrites=[];return {rows:[]};}
+  if(sql==="COMMIT"){committedWrites.push(...pendingWrites);pendingWrites=[];return {rows:[]};}
+  if(sql==="SELECT current_database() AS name")return {rows:[{name:"verion_coordination_test"}]};
+  if(sql.startsWith("SELECT job_id FROM nevo_robinhood.protocol_fee_successor_proposals"))return {rows:committedWrites.length?[{job_id:t.jobId}]:[]};
+  if(sql.startsWith("INSERT INTO")){
+   assert.equal(params[0],t.jobId);pendingWrites.push(sql);
+   if(pendingWrites.length===failAt)throw Error("synthetic SQL failure");
+   return {rowCount:1};
+  }
+  if(sql.startsWith("SELECT ")&&!sql.includes("pg_advisory_xact_lock"))return journalClient(journal).query(sql,params);
+  return {rows:[]};
+ },release(){}};
+ const intakePool={options:{connectionString:intakeUrl},connect:async()=>intakeClient};
+ const intakeArgs={pool:intakePool,env:intakeEnv,pkg:freshPkg,owner:owner.address,observation:{...observation,block:145},now:1320};
+ for(const failure of [1,2,3]){
+  failAt=failure;
+  assert.equal((await recordGenerationReviewIntake(intakeArgs)).status,"generation_intake_blocked");
+  assert.equal(committedWrites.length,0);assert.equal(pendingWrites.length,0);
+ }
+ failAt=0;
+ assert.equal((await recordGenerationReviewIntake({...intakeArgs,pkg})).status,"generation_intake_blocked");
+ assert.equal(committedWrites.length,0);
+ assert.equal((await recordGenerationReviewIntake({...intakeArgs,env:{...intakeEnv,NODE_ENV:"production"}})).status,"generation_intake_blocked");
+ const intake=await recordGenerationReviewIntake(intakeArgs);
+ assert.equal(intake.status,"generation_review_intake_recorded");assert.equal(intake.paymentAuthorized,false);assert.equal(intake.recoveryAuthorized,false);
+ assert.equal(committedWrites.length,3);assert.ok(committedWrites[0].includes("successor_proposals"));assert.ok(committedWrites[1].includes("generation_cutovers"));assert.ok(committedWrites[2].includes("generation_authorizations"));
+ assert.equal((await recordGenerationReviewIntake(intakeArgs)).status,"generation_intake_already_exists");assert.equal(committedWrites.length,3);
+
  const stored={job_id:t.jobId,generation:2,proof_digest:fresh.terms.proofDigest,voucher_digest:fresh.voucherDigest,package:freshPkg,verified_at:"1321",deadline:"1620",epoch:"5",state:"blocked_pending_worker_upgrade",successor_proof_digest:fresh.terms.proofDigest,successor_voucher_digest:fresh.voucherDigest};
  const storedClient=(r,db="verion_coordination_test")=>({query:async(sql,args)=>{
   if(sql==="SELECT current_database() AS name")return {rows:[{name:db}]};
