@@ -1,3 +1,4 @@
+import {reviewStoredGenerationAuthorization} from "./protocol-fee-generation-authorization.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {Wallet,id} from "ethers";
@@ -57,6 +58,22 @@ test("combined owner preview binds exact job and caps to one deadline, without i
  }});
  const fromJournal=records=>reviewFeeSuccessorFromJournal({client:journalClient(records),pkg:freshPkg,owner:owner.address,observation,now:1320});
  assert.deepEqual(await fromJournal(journal),reviewed);
+ const stored={job_id:t.jobId,generation:2,proof_digest:fresh.terms.proofDigest,voucher_digest:fresh.voucherDigest,package:freshPkg,verified_at:"1321",deadline:"1620",epoch:"5",state:"blocked_pending_worker_upgrade",successor_proof_digest:fresh.terms.proofDigest,successor_voucher_digest:fresh.voucherDigest};
+ const storedClient=(r,db="verion_coordination_test")=>({query:async(sql,args)=>{
+  if(sql==="SELECT current_database() AS name")return {rows:[{name:db}]};
+  assert.ok(sql.startsWith("SELECT a.job_id"));assert.deepEqual(args,[t.jobId]);return {rows:r?[r]:[]};
+ }});
+ const readStored=(r,extra={})=>reviewStoredGenerationAuthorization({client:storedClient(r),jobId:t.jobId,owner:owner.address,now:1322,...extra});
+ const storedReview=await readStored(stored);
+ assert.equal(storedReview.status,"generation_authorization_reviewed_only");
+ assert.equal(storedReview.proofDigest,fresh.terms.proofDigest);
+ for(const k of ["paymentAuthorized","broadcast","retryAllowed","recoveryAuthorized"])assert.equal(storedReview[k],false);
+ assert.equal(Object.hasOwn(storedReview,"package"),false);
+ for(const patch of [{generation:1},{state:"active"},{verified_at:"1323"},{proof_digest:p.terms.proofDigest},{successor_voucher_digest:p.voucherDigest},{package:pkg},{package:{...freshPkg,ownerSignature:pkg.ownerSignature}}])assert.equal((await readStored({...stored,...patch})).status,"generation_authorization_blocked");
+ assert.equal((await readStored(stored,{now:1620})).status,"generation_authorization_blocked");
+ assert.equal((await readStored(stored,{owner:old.address})).status,"generation_authorization_blocked");
+ assert.equal((await readStored(stored,{client:storedClient(stored,"railway")})).status,"generation_authorization_blocked");
+
  for(const [table,patch] of [["jobs",{approved:true}],["jobs",{result_digest:"wrong"}],["native_job_evidence",{authorized:true}],["native_job_evidence",{state:"pending"}],["protocol_fee_reservations",{max_total_wei:"1"}],["protocol_fee_reservations",{policy_digest:"wrong"}],["protocol_fee_wallet_reviews",{owner_signature:pkg.ownerSignature}]]){
   assert.equal((await fromJournal({...journal,[table]:{...journal[table],...patch}})).status,"fee_successor_package_blocked");
  }
