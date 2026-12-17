@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm install --ignore-scripts --no-audit --no-fund
         working-directory: agent-engine
       - run: node --test protocol-fee-authorization-preview.test.mjs protocol-fee-verifier-handoff.test.mjs protocol-fee-one-shot-pilot.test.mjs protocol-fee-live-review.test.mjs protocol-fee-exact-quote.test.mjs protocol-fee-reservation.test.mjs protocol-fee-release.test.mjs protocol-fee-reward-budget.test.mjs protocol-fee-wallet-binding.test.mjs protocol-fee-pilot-preflight.test.mjs
         working-directory: agent-engine
