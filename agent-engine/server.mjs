@@ -1,3 +1,4 @@
+import {readFeeRecoveryStatus} from "./protocol-fee-recovery-status.mjs";
 import {prepareLocalAttempt,reconcileLocalAttempt} from "./local-settlement-attempt.mjs";
 import {startLocalReconciliation} from "./local-reconciliation-worker.mjs";
 import {localSettlementError} from "./local-settlement-diagnostics.mjs";
@@ -179,6 +180,16 @@ http.createServer(async(req,res)=>{
    const result=await reserveNativeApproval({pool,provider:rpc,vault,vaultAddress:robinhoodVaultAddress(),sessionOwner:owner,approval:input.approval,signature:input.signature,recoveryHash:input.recoveryHash??null});
    return send(201,result);
   }catch{return send(400,{error:"Native reservation rejected. Check current ownership, consent, expiry, budget and job evidence."});}
+ }
+ const feeRecoveryRoute=/^\/fee-recovery-status\/([0-9a-f-]{36})$/.exec(req.url);
+ if(feeRecoveryRoute&&req.method==="GET"){
+  if(!authorized(req.headers.authorization))return send(401,{error:"Unauthorized"});
+  if(process.env.VERION_FEE_RECOVERY_STATUS_ENABLED!=="true")return send(404,{error:"Recovery status unavailable"});
+  if(!pool)return send(503,{error:"Database unavailable"});
+  const owner=req.headers["x-nevo-owner"];
+  if(typeof owner!=="string"||!/^0x[0-9a-f]{40}$/.test(owner))return send(401,{error:"Owner required"});
+  try{return send(200,await readFeeRecoveryStatus({pool,provider:rpc,vault,sessionOwner:owner,jobId:feeRecoveryRoute[1]}));}
+  catch{return send(404,{error:"Recovery status unavailable"});}
  }
  const nativeSettlementRoute=/^\/settlement-preview\/([0-9a-f-]{36})$/.exec(req.url);
  if(nativeSettlementRoute&&req.method==="GET"){
