@@ -34,7 +34,13 @@ jobs:
           node-version: 22
       - run: npm install --ignore-scripts --no-audit --no-fund
         working-directory: agent-engine
-      - run: node --test protocol-fee-coordination.test.mjs protocol-fee-expiry-observation.test.mjs protocol-fee-authorization-preview.test.mjs protocol-fee-verifier-handoff.test.mjs protocol-fee-one-shot-pilot.test.mjs protocol-fee-live-review.test.mjs protocol-fee-exact-quote.test.mjs protocol-fee-reservation.test.mjs protocol-fee-release.test.mjs protocol-fee-reward-budget.test.mjs protocol-fee-wallet-binding.test.mjs protocol-fee-pilot-preflight.test.mjs
+      - run: node --test protocol-fee-recovery-status.test.mjs protocol-fee-coordination.test.mjs protocol-fee-expiry-observation.test.mjs protocol-fee-authorization-preview.test.mjs protocol-fee-verifier-handoff.test.mjs protocol-fee-one-shot-pilot.test.mjs protocol-fee-live-review.test.mjs protocol-fee-exact-quote.test.mjs protocol-fee-reservation.test.mjs protocol-fee-release.test.mjs protocol-fee-reward-budget.test.mjs protocol-fee-wallet-binding.test.mjs protocol-fee-pilot-preflight.test.mjs
         working-directory: agent-engine
       - run: node --input-type=module -e 'await import("./protocol-fee-operator.mjs"); await import("./protocol-fee-role-audit.mjs"); await import("./protocol-fee-pilot-preflight.mjs"); console.log("Explicit CLI modules import without startup side effects")'
         working-directory: agent-engine
+      - run: node --check server.mjs
+        working-directory: agent-engine
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: frontend
+      - run: npm run build && node --check serve.mjs
+        working-directory: frontend
