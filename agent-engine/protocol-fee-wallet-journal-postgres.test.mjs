@@ -1,6 +1,8 @@
 import test from "node:test";
 import {generateKeyPairSync,verify} from "node:crypto";
 import {canonicalPrivyRequest} from "./standard-privy-auth-transport.mjs";
+import {rehearseFeeWorker} from "./protocol-fee-worker-rehearsal.mjs";
+import {classifyFeeRecovery} from "./protocol-fee-recovery-inspection.mjs";
 import {rehearseAuthenticatedFeeEnvelope} from "./protocol-fee-authenticated-envelope.mjs";
 import assert from "node:assert/strict";
 import pg from "pg";
@@ -175,5 +177,34 @@ test("shared atomic persistence rolls back owner review on a failed reservation 
  assert.deepEqual(await count(pool),{reviews:1,reservations:1});
  assert.equal((await readJournaledFeeIdentity({client:pool,jobId})).reviewDigest,identity.reviewDigest);
  }finally{await c.query("ROLLBACK").catch(()=>{});c.release();}
+ // A separate committed journal is the starting point for concurrent worker
+ // invocations. Only one may cross the one-shot fence, even on lost response.
+ const verifierSignature=await verifier.signTypedData(typed.domain,typed.types,typed.message);
+ const abi=new Interface(["function settleWithFee((bytes32 jobId,uint256 payer,uint256 worker,uint256 reward,bytes32 evidenceDigest,uint256 epoch,uint256 deadline),bytes) payable"]);
+ const tx={type:2,chainId:4663,to:d.routeAddress,value:BigInt(feeWei),nonce:7,gasLimit:200000n,maxFeePerGas:20000000n,maxPriorityFeePerGas:1000000n,data:abi.encodeFunctionData("settleWithFee",[typed.message,verifierSignature]),accessList:[]};
+ const unsigned=Transaction.from(tx).unsignedSerialized;
+ const observation={canonical:true,evidenceRechecked:true,noConflictingPayments:true,providerSnapshotsMatch:true,legacyGasDisabled:true,recipientAllowed:true,now,chainId:4663,routeCodeHash:d.routeCodeHash,routerCodeHash:d.routerCodeHash,epoch,gasWalletBalanceWei:"100000000000000",remainingRewardWei:rewardWei,nonce:7,pendingNonce:7,policyExpiresAt:1300,owner:binding.owner,gasWallet:binding.gasWallet,vaultOperator:d.router,verifier:verifier.address,routeRouter:d.router,routeTreasury:d.treasury,routeFeeBps:20,policyDigest:binding.policyDigest,walletDigest:binding.walletDigest,feeWalletReviewDigest:identity.reviewDigest};
+ const fixtureAuthKey=generateKeyPairSync("ec",{namedCurve:"prime256v1"}).privateKey.export({format:"der",type:"pkcs8"}).toString("base64");
+ let calls=0;
+ const args={pool,jobId,authorization:{now},verifierSignature,deadline,unsigned,observation,fixtureAuthKey,fixtureSecret:"fixture-worker",clock:()=>1000000,env:{ROBINHOOD_DATABASE_URL:url,VERION_PROTOCOL_FEE_WORKER_FIXTURE:"isolated-ci-only",VERION_PROTOCOL_FEE_AUTH_FIXTURE:"isolated-ci-only",SETTLEMENT_PAUSED:"true"},fixtureTransport:async()=>{
+  calls++;
+  throw Error("simulated response loss after signing request");
+ }};
+ const blocked=await rehearseFeeWorker({...args,env:{...args.env,VERION_PROTOCOL_FEE_BROADCAST_ENABLED:"true"}});
+ assert.equal(blocked.status,"disabled");assert.equal(calls,0);
+ const outcomes=await Promise.all([rehearseFeeWorker(args),rehearseFeeWorker(args)]);
+ assert.deepEqual(outcomes.map(x=>x.status).sort(),["attempt_response_unknown_manual_review","existing_attempt_manual_review"]);
+ assert.equal(calls,1);
+ const restarted=await rehearseFeeWorker(args);
+ assert.equal(restarted.status,"existing_attempt_manual_review");assert.equal(calls,1);
+ const {rows:[attempt]}=await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_attempts WHERE job_id=$1",[jobId]);
+ const {rows:[reservation]}=await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_reservations WHERE job_id=$1",[jobId]);
+ assert.equal(attempt.envelope_digest,keccak256(unsigned));
+ const recovery=classifyFeeRecovery({reservation,attempt,settled:false,chainTimestamp:now});
+ assert.equal(recovery.status,"attempt_hash_unknown_manual_reconciliation");
+ assert.equal(recovery.retryAllowed,false);
+ assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_hashes WHERE job_id=$1",[jobId])).rows[0].n,0);
+ assert.deepEqual(await count(pool),{reviews:1,reservations:1});
+ console.log("PASS concurrent one-shot worker and lost-response recovery: no retry");
  }finally{await pool.end();}
 });
