@@ -1,3 +1,4 @@
+import {runtimeQuorumPublicKey} from "./protocol-fee-runtime-quorum.mjs";
 // Production read-only readiness. Never signs a voucher, signs a transaction,
 // writes a journal, submits a payment or accepts an owner package.
 import {readFileSync} from "node:fs";
@@ -52,8 +53,8 @@ export async function observeGenerationReadiness({pool,provider,role,env={},fetc
    if(!response.ok){stage=response.status===401?"runtime_quorum_unauthenticated":response.status===403?"runtime_quorum_forbidden":response.status===404?"runtime_quorum_not_found":"runtime_quorum_http_error";throw deny();}
    stage="runtime_quorum_response";const raw=await response.text();if(Buffer.byteLength(raw)>65536)throw deny();
    const q=JSON.parse(raw);
-   stage="runtime_quorum_identity";if(q.id!==b.signerId||q.authorization_threshold!==1||!Array.isArray(q.public_keys)||q.public_keys.length!==1)throw deny();
-   stage="runtime_quorum_public_key";if(q.public_keys[0]!==fp)throw deny();
+   stage="runtime_quorum_identity";const actual=runtimeQuorumPublicKey(q,b.signerId);
+   stage="runtime_quorum_public_key";if(actual!==fp)throw deny();
   }
   stage="freshness";const tip=await provider.getBlock("latest");
   if(!tip?.hash||tip.timestamp<s.candidate.head.timestamp||tip.timestamp-s.candidate.head.timestamp>15||(await provider.getBlock(s.candidate.head.number))?.hash!==s.candidate.head.hash||await provider.getTransactionCount(b.gasWallet,"latest")!==0||await provider.getTransactionCount(b.gasWallet,"pending")!==0)throw deny();

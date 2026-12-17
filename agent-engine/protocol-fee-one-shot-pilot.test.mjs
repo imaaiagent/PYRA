@@ -69,3 +69,14 @@ test("successor worker never accesses RPC, DB or signer when release gates or ro
 
 import {observeGenerationReadiness} from "./protocol-fee-generation-readiness.mjs";
 test("readiness cannot access DB, RPC or provider when disabled or execution enabled",async()=>{let calls=0;const fail=()=>{calls++;throw Error("unexpected access")};for(const env of [{},{VERION_GENERATION_READINESS_ENABLED:"true",VERION_GENERATION_WORKER_ENABLED:"true"},{VERION_GENERATION_READINESS_ENABLED:"true",VERION_GENERATION_WORKER_ENABLED:"false",VERION_FEE_RECOVERY_AUTHORIZATION_ENABLED:"true"}]){const r=await observeGenerationReadiness({pool:{connect:fail},provider:{getNetwork:fail},fetchImpl:fail,role:"payment",env});assert.equal(r.status,"generation_readiness_disabled");assert.equal(r.broadcast,false);}assert.equal(calls,0);});
+
+import {assertRuntimeQuorum,runtimeQuorumPublicKey} from "./protocol-fee-runtime-quorum.mjs";
+test("Privy response quorum is exactly one matching P-256 authorization key and no other members",()=>{
+ const k=generateKeyPairSync("ec",{namedCurve:"prime256v1"}),fp=k.publicKey.export({format:"der",type:"spki"}).toString("base64");
+ const q={id:"fixture-quorum",authorization_threshold:1,authorization_keys:[{public_key:fp,display_name:null}],user_ids:null,key_quorum_ids:[]};
+ assert.equal(runtimeQuorumPublicKey(q,q.id),fp);assert.doesNotThrow(()=>assertRuntimeQuorum(q,q.id,fp));
+ assert.equal(runtimeQuorumPublicKey({...q,authorization_keys:[{public_key:fp.slice(0,60)+"\n"+fp.slice(60)}]},q.id),fp);
+ for(const patch of [{id:"other"},{authorization_threshold:2},{authorization_keys:[]},{authorization_keys:[...q.authorization_keys,...q.authorization_keys]},{user_ids:["user"]},{key_quorum_ids:["nested"]},{public_keys:[fp]},{authorization_keys:[{public_key:"AAAA"}]}])assert.throws(()=>assertRuntimeQuorum({...q,...patch},q.id,fp));
+ const other=generateKeyPairSync("ec",{namedCurve:"prime256v1"}).publicKey.export({format:"der",type:"spki"}).toString("base64");
+ assert.throws(()=>assertRuntimeQuorum(q,q.id,other));
+});

@@ -1,3 +1,4 @@
+import {assertRuntimeQuorum} from "./protocol-fee-runtime-quorum.mjs";
 import {generationWorkerGate,assertGenerationSchemaReady} from "./protocol-fee-generation-live-scope.mjs";
 import {readFileSync} from "node:fs";
 import {createPublicKey} from "node:crypto";
@@ -67,7 +68,7 @@ export async function executeOneShotFeePilot({pool,provider,verifierSignature,ap
  if(!qr.ok)throw deny();
  const qtext=await qr.text();if(Buffer.byteLength(qtext)>65536)throw deny();
  const q=JSON.parse(qtext);
- if(q.id!==b.signerId||q.authorization_threshold!==1||!Array.isArray(q.public_keys)||q.public_keys.length!==1||q.public_keys[0]!==fp)throw deny();
+ assertRuntimeQuorum(q,b.signerId,fp);
  async function fresh(){
   const h=await provider.getBlock("latest"),seconds=Math.floor(clock()/1000);
   if(!h?.hash||!Number.isSafeInteger(h.timestamp)||!Number.isSafeInteger(h.number)||h.timestamp<e.observation.now||h.timestamp-e.observation.now>15||h.timestamp>=e.deadline||seconds>=approval.terms.expiresAt||h.timestamp>=approval.terms.expiresAt||(await provider.getNetwork()).chainId!==4663n||(await provider.getBlock(e.observation.block))?.hash!==e.observation.blockHash||keccak256(await provider.getCode(d.routeAddress,h.number))!==d.routeCodeHash||keccak256(await provider.getCode(d.router,h.number))!==d.routerCodeHash||await provider.getCode(b.gasWallet,h.number)!=="0x"||await provider.getTransactionCount(b.gasWallet,"latest")!==tx.nonce||await provider.getTransactionCount(b.gasWallet,"pending")!==tx.nonce||await provider.getBalance(b.gasWallet,"pending")<tx.gasLimit*tx.maxFeePerGas+tx.value||typeof h.baseFeePerGas!=="bigint"||h.baseFeePerGas+tx.maxPriorityFeePerGas>tx.maxFeePerGas)throw deny();
