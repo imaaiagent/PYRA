@@ -21,6 +21,24 @@ export function prepareAtomicFeeIdentity({job,previous,sessionOwner,ownerReview,
  const proof=verifyFeeWalletReview({binding:b,legacy,expiresAt:ownerReview.expiresAt,signature:ownerReview.signature,now});
  return {binding:proof.binding,legacy,reviewDigest:proof.reviewDigest,reviewedAt:now,expiresAt:ownerReview.expiresAt};
 }
+// Internal persistence helper, called ONLY inside the candidate's existing
+// transaction after canonical checks, owner proofs and common lock.
+// A savepoint prevents a failed second insert leaving a partial pair even if
+// an internal caller catches the error. It grants no execution capability.
+export async function writeFeeReservationRecords({client,reviewValues,reservationValues}){
+ if(!Array.isArray(reservationValues)||reservationValues.length!==17||
+  (reviewValues!==undefined&&(!Array.isArray(reviewValues)||reviewValues.length!==9||reviewValues[0]!==reservationValues[0])))throw deny();
+ await client.query("SAVEPOINT fee_reservation_pair");
+ try{
+  if(reviewValues!==undefined)await client.query("INSERT INTO nevo_robinhood.protocol_fee_wallet_reviews(job_id,agent_id,binding,legacy_identity,review_digest,owner_signature,reviewed_at,expires_at,provider_block) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",reviewValues);
+  await client.query("INSERT INTO nevo_robinhood.protocol_fee_reservations(job_id,proof_digest,voucher_digest,evidence_digest,consent,fee_terms,owner_signature,epoch,gas_wallet,policy_digest,wallet_digest,reward_wei,fee_wei,max_gas_wei,max_total_wei,reserved_at,deadline) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",reservationValues);
+  await client.query("RELEASE SAVEPOINT fee_reservation_pair");
+ }catch(e){
+  await client.query("ROLLBACK TO SAVEPOINT fee_reservation_pair");
+  await client.query("RELEASE SAVEPOINT fee_reservation_pair");
+  throw e;
+ }
+}
 // Internal candidate; not called by production startup, a browser endpoint or a live worker.
 // Reservation is immutable and may block the job indefinitely: do not enable before
 // a separately reviewed recovery plan, provider enforcement and deployment approval.
@@ -62,12 +80,13 @@ export async function reserveReviewedFeeJob({pool,provider,sessionOwner,jobId,co
  const now=fresh.head.timestamp;
  const proof=verifyProtocolFeeConsent({binding:identity.binding,consent,epoch,evidenceDigest,feeTerms,env,signature:ownerSignature,now});
  if(proof.feeWei!==identity.binding.feeWei)throw deny();
+ let reviewValues;
  if(ownerReview!==undefined){
   const checked=prepareAtomicFeeIdentity({job:j,previous,sessionOwner,ownerReview,now});
   if(checked.reviewDigest!==identity.reviewDigest||!Number.isSafeInteger(snapshot.block)||snapshot.block<=0)throw deny();
-  await c.query("INSERT INTO nevo_robinhood.protocol_fee_wallet_reviews(job_id,agent_id,binding,legacy_identity,review_digest,owner_signature,reviewed_at,expires_at,provider_block) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",[jobId,j.payer_agent,checked.binding,checked.legacy,checked.reviewDigest,ownerReview.signature.toLowerCase(),now,checked.expiresAt,snapshot.block]);
+  reviewValues=[jobId,j.payer_agent,checked.binding,checked.legacy,checked.reviewDigest,ownerReview.signature.toLowerCase(),now,checked.expiresAt,snapshot.block];
  }
- await c.query("INSERT INTO nevo_robinhood.protocol_fee_reservations(job_id,proof_digest,voucher_digest,evidence_digest,consent,fee_terms,owner_signature,epoch,gas_wallet,policy_digest,wallet_digest,reward_wei,fee_wei,max_gas_wei,max_total_wei,reserved_at,deadline) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",[jobId,proof.proofDigest,fresh.typed.digest,evidenceDigest,consent,feeTerms,ownerSignature.toLowerCase(),epoch,addr(identity.binding.gasWallet),identity.binding.policyDigest,identity.binding.walletDigest,consent.rewardWei,proof.feeWei,consent.maxGasWei,proof.maxTotalWei,now,deadline]);
+ await writeFeeReservationRecords({client:c,reviewValues,reservationValues:[jobId,proof.proofDigest,fresh.typed.digest,evidenceDigest,consent,feeTerms,ownerSignature.toLowerCase(),epoch,addr(identity.binding.gasWallet),identity.binding.policyDigest,identity.binding.walletDigest,consent.rewardWei,proof.feeWei,consent.maxGasWei,proof.maxTotalWei,now,deadline]});
  await c.query("COMMIT");
  return {...closed,status:"fee_reservation_recorded",identityJournaledAtomically:ownerReview!==undefined,jobId,proofDigest:proof.proofDigest,voucherDigest:fresh.typed.digest};
  }catch(e){await c.query("ROLLBACK").catch(()=>{});throw e;}finally{c.release();}
