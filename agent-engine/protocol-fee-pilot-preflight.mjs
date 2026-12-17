@@ -1,3 +1,4 @@
+import {buildFeeAuthorizationPreview} from "./protocol-fee-authorization-preview.mjs";
 import {readFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
 import {JsonRpcProvider,getAddress} from "ethers";
@@ -16,10 +17,10 @@ const deny=()=>Error("Preflight blocked");
 const flags=["NATIVE_SETTLEMENT_RESERVATION_ENABLED","SETTLEMENT_CONSENT_STORAGE_PILOT_ENABLED","STANDARD_PRIVY_CONSENT_RENEWAL_ENABLED","STANDARD_PRIVY_SIGN_ONLY_PILOT_ENABLED","STANDARD_PRIVY_ENFORCEMENT_PROBE_ENABLED","STANDARD_PRIVY_COORDINATED_PILOT_ENABLED","STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED","STANDARD_PRIVY_ATTEMPT_STAGE_ENABLED","STANDARD_PRIVY_HANDOFF_ENABLED","VERION_PROTOCOL_FEE_RESERVATION_ENABLED","VERION_PROTOCOL_FEE_ACCOUNTING_ENABLED","VERION_PROTOCOL_FEE_WALLET_JOURNAL_ENABLED","ROBINHOOD_SETTLEMENT_RELEASE","PAYMENT_EXECUTION_ENABLED","SETTLEMENT_EXECUTION_ENABLED","SETTLEMENT_AUTO_APPROVAL_ENABLED","NATIVE_SETTLEMENT_EXECUTION_ENABLED","NATIVE_AUTONOMOUS_EXECUTION_ENABLED","LOCAL_SETTLEMENT_PILOT_ENABLED","ROUTER_RUNTIME_ENABLED","ROUTER_BROADCAST_PILOT_ENABLED","ROUTER_ISSUER_WORKER_ENABLED","ROUTER_RELAYER_WORKER_ENABLED","STANDARD_AGENT_EXECUTION_ENABLED","STANDARD_PRIVY_LIVE_BROADCAST_ENABLED","STANDARD_PRIVY_LIVE_PAYMENT_WORKER_ENABLED","STANDARD_PRIVY_AUTH_TRANSPORT_ENABLED","VERION_PROTOCOL_FEE_BROADCAST_ENABLED"];
 // Internal operator diagnostic. No provisioning, signing, reservations, writes
 // or transaction simulation requiring a signature. Does not authorize execution.
-export async function preflightFeePilot({pool,provider,env=process.env,fetchImpl=globalThis.fetch,identityOnly=false}){
+export async function preflightFeePilot({pool,provider,env=process.env,fetchImpl=globalThis.fetch,identityOnly=false,authorizationPreview=false}){
  let stage="configuration",c,budget;
  try{
- if(typeof identityOnly!=="boolean"||(identityOnly?env.VERION_PROTOCOL_FEE_IDENTITY_PREVIEW_ENABLED:env.VERION_PROTOCOL_FEE_PREFLIGHT_ENABLED)!=="true"||env.SETTLEMENT_PAUSED!=="true"||env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||flags.some(k=>env[k]==="true")||env.VERION_PROTOCOL_FEE_TEST_JOB_ID!==target.jobId||!env.ROBINHOOD_DATABASE_URL||pool?.options?.connectionString!==env.ROBINHOOD_DATABASE_URL||addr(env.VERION_PROTOCOL_FEE_WALLET_ADDRESS)!==addr(target.feeWalletAddress)||env.VERION_PROTOCOL_FEE_ROUTE_CODE_HASH!==d.routeCodeHash||addr(env.VERION_PROTOCOL_FEE_ROUTE_ADDRESS)!==addr(d.routeAddress)||addr(env.VERION_PROTOCOL_TREASURY_ADDRESS)!==addr(d.treasury))throw deny();
+ if(typeof identityOnly!=="boolean"||typeof authorizationPreview!=="boolean"||identityOnly&&authorizationPreview||authorizationPreview&&env.VERION_PROTOCOL_FEE_AUTHORIZATION_PREVIEW_ENABLED!=="true"||(identityOnly?env.VERION_PROTOCOL_FEE_IDENTITY_PREVIEW_ENABLED:env.VERION_PROTOCOL_FEE_PREFLIGHT_ENABLED)!=="true"||env.SETTLEMENT_PAUSED!=="true"||env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||flags.some(k=>env[k]==="true")||env.VERION_PROTOCOL_FEE_TEST_JOB_ID!==target.jobId||!env.ROBINHOOD_DATABASE_URL||pool?.options?.connectionString!==env.ROBINHOOD_DATABASE_URL||addr(env.VERION_PROTOCOL_FEE_WALLET_ADDRESS)!==addr(target.feeWalletAddress)||env.VERION_PROTOCOL_FEE_ROUTE_CODE_HASH!==d.routeCodeHash||addr(env.VERION_PROTOCOL_FEE_ROUTE_ADDRESS)!==addr(d.routeAddress)||addr(env.VERION_PROTOCOL_TREASURY_ADDRESS)!==addr(d.treasury))throw deny();
  stage="contract";await verifyFeeRouteRelease(provider);
  stage="database";c=await pool.connect();await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");await c.query("SET LOCAL statement_timeout='10000ms'; SET LOCAL idle_in_transaction_session_timeout='45000ms'");
  const {rows:[j]}=await c.query("SELECT j.id,j.status,j.payer_agent::text,j.worker_agent::text,j.reward_wei::text,j.approval_signature,j.result->>'digest' AS result_digest,e.result_digest AS evidence_digest FROM nevo_robinhood.jobs j JOIN nevo_robinhood.native_job_evidence e ON e.job_id=j.id WHERE j.id=$1",[target.jobId]);
@@ -64,6 +65,21 @@ export async function preflightFeePilot({pool,provider,env=process.env,fetchImpl
    binding,legacy,expiresAt,reviewMessage:feeWalletReviewMessage({binding,legacy,expiresAt}),
    rewardBudgetVerified:false,jobExecutionEvidenceRechecked:false,walletUnfundedObserved:true,requiresFreshOwnerReview:true};
  }
+ if(authorizationPreview){
+  stage="authorization_preview";
+  // Re-run the exact candidate checks after the provider snapshot roundtrip.
+  // Nothing is signed or persisted. All three messages share one deadline.
+  const tip=await provider.getBlock("latest");
+  if(!tip?.hash||!Number.isSafeInteger(tip.timestamp))throw deny();
+  const candidate=await prepareRouterCandidate({pool,provider,routerAddress:d.router,routerCodeHash:d.routerCodeHash,vaultAddress:d.vault,jobId:target.jobId,sessionOwner:previous.owner,deadline:tip.timestamp+180});
+  const reward=await observeFeeRewardBudget({provider,candidate});
+  if(reward.status!=="reward_budget_observed")throw deny();
+  const [nonce,pendingNonce,balance,pendingBalance]=await Promise.all([provider.getTransactionCount(binding.gasWallet,"latest"),provider.getTransactionCount(binding.gasWallet,"pending"),provider.getBalance(binding.gasWallet,candidate.head.number),provider.getBalance(binding.gasWallet,"pending")]);
+  if(nonce!==pendingNonce||balance!==pendingBalance||(await provider.getBlock(candidate.head.number))?.hash!==candidate.head.hash)throw deny();
+  const finalTip=await provider.getBlock("latest");
+  if(!finalTip?.hash||finalTip.timestamp<candidate.head.timestamp||finalTip.timestamp-candidate.head.timestamp>15||(await provider.getNetwork()).chainId!==4663n)throw deny();
+  return buildFeeAuthorizationPreview({binding,legacy,candidate,nonce,gasWalletBalanceWei:balance,now:candidate.head.timestamp});
+ }
  // Evidence is a point-in-time read, not a reservation; recheck at execution.
  return {...closed,status:"pilot_preflight_observed",jobId:target.jobId,policyDigest:binding.policyDigest,walletDigest:binding.walletDigest,verifiedBlock:observed.block,rewardWei:target.rewardWei,feeWei:target.feeWei,remaining:["durable owner identity review","provider enforcement","trusted worker integration","exact network fee quote","fresh job-specific payment authorization"]};
  }catch{if(c)await c.query("ROLLBACK").catch(()=>{});return {...closed,status:"pilot_preflight_blocked",stage};}finally{if(c)c.release();}
@@ -75,12 +91,12 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  try{
  const env=process.env;
  const mode=process.argv[2]??"preflight";
- if(process.argv.length>3||!["preflight","identity-preview"].includes(mode))throw deny();
- const identityOnly=mode==="identity-preview";
+ if(process.argv.length>3||!["preflight","identity-preview","authorization-preview"].includes(mode))throw deny();
+ const identityOnly=mode==="identity-preview",authorizationPreview=mode==="authorization-preview";
  if(!env.ROBINHOOD_DATABASE_URL||new URL(env.ROBINHOOD_DATABASE_URL).hostname!=="postgres-f-so.railway.internal"||(identityOnly?env.VERION_PROTOCOL_FEE_IDENTITY_PREVIEW_ENABLED:env.VERION_PROTOCOL_FEE_PREFLIGHT_ENABLED)!=="true")throw deny();
  const rpc=env.ROBINHOOD_RPC_URL||"https://rpc.mainnet.chain.robinhood.com";
  if(new URL(rpc).protocol!=="https:")throw deny();
  provider=new JsonRpcProvider(rpc);pool=new pg.Pool({connectionString:env.ROBINHOOD_DATABASE_URL,max:1,connectionTimeoutMillis:5000});
- const result=await preflightFeePilot({pool,provider,env,identityOnly});console.log(JSON.stringify(result));if(result.status!==(identityOnly?"fee_identity_preview_observed":"pilot_preflight_observed"))process.exitCode=1;
+ const result=await preflightFeePilot({pool,provider,env,identityOnly,authorizationPreview});console.log(JSON.stringify(result));if(result.status!==(identityOnly?"fee_identity_preview_observed":authorizationPreview?"fee_authorization_preview_only":"pilot_preflight_observed"))process.exitCode=1;
  }catch{console.log(JSON.stringify({...closed,status:"pilot_preflight_blocked",stage:"cli_configuration"}));process.exitCode=1;}finally{provider?.destroy();if(pool)await pool.end();}
 }
