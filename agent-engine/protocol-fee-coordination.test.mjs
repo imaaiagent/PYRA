@@ -283,6 +283,23 @@ test("additive generation review migration preserves legacy SQL guards and accou
   await pool.query(sql("protocol-fee-generation-authorization.sql"));
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_generation_authorizations")).rows[0].n,1);
   await pool.query(sql("protocol-fee-generation-attempt.sql"));
+  await pool.query(sql("protocol-fee-generation-handoff.sql"));
+  // Synthetic ciphertext exercises SQL shape only; RSA round-trip is
+  // separately checked by the offline cryptographic adapter tests.
+  const voucherKey=hash("fixture-rsa-key"),packet={version:1,jobId:old.jobId,proofDigest:proposal.proof_digest,voucherDigest:proposal.voucher_digest,keyDigest:voucherKey,ciphertext:"A".repeat(512)};
+  const storeVoucher=(body=packet,at=1323)=>pool.query("INSERT INTO nevo_robinhood.protocol_fee_generation_vouchers(job_id,proof_digest,voucher_digest,key_digest,packet,issued_at) VALUES($1,$2,$3,$4,$5,$6)",[old.jobId,proposal.proof_digest,proposal.voucher_digest,voucherKey,body,at]);
+  await assert.rejects(()=>storeVoucher({...packet,signature:sig}),/scope mismatch/);
+  await assert.rejects(()=>storeVoucher({...packet,proofDigest:old.proof}),/scope mismatch/);
+  await assert.rejects(()=>storeVoucher({...packet,ciphertext:"not-a-packet"}),/scope mismatch/);
+  await assert.rejects(()=>storeVoucher(packet,1560),/scope mismatch/);
+  const voucherRace=await Promise.allSettled([storeVoucher(),storeVoucher()]);
+  assert.equal(voucherRace.filter(x=>x.status==="fulfilled").length,1);
+  assert.equal(voucherRace.filter(x=>x.status==="rejected").length,1);
+  await assert.rejects(()=>pool.query("DELETE FROM nevo_robinhood.protocol_fee_generation_vouchers WHERE job_id=$1",[old.jobId]),/immutable/);
+  await assert.rejects(()=>pool.query("TRUNCATE nevo_robinhood.protocol_fee_generation_vouchers"),/immutable/);
+  await pool.query(sql("protocol-fee-generation-handoff.sql"));
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_generation_vouchers")).rows[0].n,1);
+
   const attempt=(changes={})=>{
    const x={proof:proposal.proof_digest,voucher:proposal.voucher_digest,envelope:hash("successor-envelope"),gasWallet:old.gasWallet,nonce:0,gas:"1000000000000",fee:"20000000000",at:1400,...changes};
    return pool.query("INSERT INTO nevo_robinhood.protocol_fee_generation_attempts(job_id,generation,proof_digest,voucher_digest,envelope_digest,gas_wallet,nonce,maximum_network_fee_wei,transaction_value_wei,prepared_at) VALUES($1,2,$2,$3,$4,$5,$6,$7,$8,$9)",[old.jobId,x.proof,x.voucher,x.envelope,x.gasWallet,x.nonce,x.gas,x.fee,x.at]);
