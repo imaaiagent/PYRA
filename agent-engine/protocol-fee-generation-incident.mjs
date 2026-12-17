@@ -1,7 +1,7 @@
 // Post-incident diagnostic only. No owner request, journal mutation, voucher
 // issuance, transaction signing, broadcast, replacement or retry.
 import {readFileSync} from "node:fs";
-import {Contract,Interface,getAddress,id,toQuantity} from "ethers";
+import {Contract,Interface,getAddress,id,toQuantity,keccak256} from "ethers";
 import {feeRouteIdentity as d,verifyFeeRouteRelease} from "./protocol-fee-release.mjs";
 import {ROUTER_ABI,routerTypedData} from "./router-settlement.mjs";
 import {verifyFeeOperatorPackage} from "./protocol-fee-operator.mjs";
@@ -19,6 +19,19 @@ export function classifyGenerationIncident({counts,settled,confirmedSettled,nonc
  if(counts.attempt||counts.legacyAttempt||nonce!==0||pendingNonce!==0||confirmedNonce!==0)return "attempt_reconciliation_required";
  if(counts.legacyReservation!==1||counts.proposal!==1||counts.cutover!==1||counts.authorization!==1||counts.voucher!==1)return "journal_review_required";
  return confirmedTimestamp>deadline?"expired_before_attempt_observed":"voucher_recorded_no_attempt_observed";
+}
+// Only return fixed categories, never error text, calldata or endpoint URLs.
+export function classifyIncidentRpcError(error){
+ const codes=[error?.code,error?.info?.error?.code,error?.error?.code];
+ const messages=[error?.shortMessage,error?.reason,error?.message,error?.info?.error?.message,error?.error?.message].filter(x=>typeof x==="string").join(" ").toLowerCase();
+ if(/historical.state.unavailable|missing trie node|pruned|state (is )?not available|historical state|no state available|archive node/.test(messages))return "historical_state_unavailable";
+ if(/inactive policy|job already settled|recipient not allowed|router total or max limit|router daily limit|gas budget exceeded/.test(messages))return "contract_policy_reverted";
+ if(codes.includes("CALL_EXCEPTION")||/execution reverted/.test(messages))return "contract_call_reverted";
+ if(codes.includes(-32601)||codes.includes("UNSUPPORTED_OPERATION"))return "rpc_method_unsupported";
+ if(codes.includes(-32602))return "rpc_invalid_params";
+ if(codes.includes("TIMEOUT")||/timeout|timed out/.test(messages))return "rpc_timeout";
+ if(/rate limit|too many requests|429/.test(messages))return "rpc_rate_limited";
+ return "rpc_or_validation_failed";
 }
 export async function observeGenerationIncident({pool,provider,env={}}={}){
  let c,stage="configuration",observed={};
@@ -58,12 +71,23 @@ export async function observeGenerationIncident({pool,provider,env={}}={}){
  if(!at?.hash||at.timestamp<issuedAt-15||at.timestamp>=deadline||at.number>confirmed.number)throw deny();
  observed.historicalBlock=at.number;observed.historicalTimestamp=at.timestamp;
  const tag=toQuantity(at.number),data=route.encodeFunctionData("settleWithFee",[typed.message,sig]),value=toQuantity(BigInt(t.feeWei)),call={from:wallet,to:d.routeAddress,data,value};
+ // Independent harmless historical-state capability check. Header access
+ // alone does not prove that state at the block remains available.
+ stage="historical_state_probe";
+ try{
+  const code=await provider.getCode(d.router,at.number);
+  const vault=await router.vault({blockTag:at.number});
+  observed.historicalStateStatus=keccak256(code)===d.routerCodeHash&&getAddress(vault)===getAddress(d.vault)?"observed":"state_identity_mismatch";
+ }catch(error){observed.historicalStateStatus=classifyIncidentRpcError(error);}
+ if(observed.historicalStateStatus!=="observed")return {...closed,...observed,status:"incident_historical_state_unavailable",stage};
  stage="historical_router_voucher";
- if(await router.checkVoucher(typed.message,sig,{blockTag:at.number})!==typed.digest)throw deny();
- observed.historicalVoucherValid=true;
+ try{observed.historicalVoucherValid=await router.checkVoucher(typed.message,sig,{blockTag:at.number})===typed.digest;observed.historicalVoucherStatus=observed.historicalVoucherValid?"observed":"digest_mismatch";}
+ catch(error){observed.historicalVoucherStatus=classifyIncidentRpcError(error);}
  stage="historical_route_simulation";
- if(await provider.send("eth_call",[call,tag])!=="0x")throw deny();
- observed.historicalRouteSimulationPassed=true;
+ try{observed.historicalRouteSimulationPassed=await provider.send("eth_call",[call,tag])==="0x";observed.historicalRouteStatus=observed.historicalRouteSimulationPassed?"observed":"unexpected_response";}
+ catch(error){observed.historicalRouteStatus=classifyIncidentRpcError(error);}
+ // Both checks must succeed before interpreting a fee estimate.
+ if(observed.historicalVoucherValid!==true||observed.historicalRouteSimulationPassed!==true)return {...closed,...observed,status:"incident_historical_simulation_unverified",stage};
  stage="historical_estimates";
  // Collect both results independently. No error message or raw RPC
  // response is logged: the calldata contains a historical voucher.
@@ -78,7 +102,7 @@ export async function observeGenerationIncident({pool,provider,env={}}={}){
    else if(base!==at.baseFeePerGas)observed.nodeEstimateStatus="base_fee_mismatch";
    else{total=units;observed.nodeEstimateStatus="observed";}
   }
- }catch{observed.nodeEstimateStatus="rpc_or_decode_failed";}
+ }catch(error){observed.nodeEstimateStatus=classifyIncidentRpcError(error);}
  observed.historicalBaseFeeWei=at.baseFeePerGas===null?null:String(at.baseFeePerGas);
  try{
   const raw=await provider.send("eth_estimateGas",[call,tag]);
@@ -91,7 +115,7 @@ export async function observeGenerationIncident({pool,provider,env={}}={}){
   observed.historicalPaddedGas=String(padded);observed.historicalMinimumNetworkFeeWei=String(padded*at.baseFeePerGas);
   observed.historicalMinimumWithHeadroomWei=String(padded*minimum);
   observed.historicalMinimumWithinCap=padded*minimum<=BigInt(pkg.consent.maxGasWei);
- }catch{observed.nativeEstimateStatus="rpc_or_validation_failed";}
+ }catch(error){observed.nativeEstimateStatus=classifyIncidentRpcError(error);}
  if((await provider.getBlock(at.number))?.hash!==at.hash)throw deny();
  return {...closed,...observed,status:"incident_historical_estimates_observed"};
  }catch{return {...closed,...observed,status:"incident_observation_blocked",stage};}finally{if(c){await c.query("ROLLBACK").catch(()=>{});c.release();}}

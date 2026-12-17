@@ -154,14 +154,19 @@ try{
  if(process.env.STANDARD_PRIVY_PILOT_BUDGET_REVIEW_ENABLED==="true")console.log("VERION Privy pilot budget",JSON.stringify(await reviewPrivyPilotBudget({provider})));
  if(process.env.VERION_GENERATION_READINESS_ENABLED==="true")console.log("VERION generation readiness",JSON.stringify(await observeGenerationReadiness({pool,provider:provider,role:"payment",env:process.env})));
  if(process.env.VERION_GENERATION_INCIDENT_ENABLED==="true")console.log("VERION generation incident",JSON.stringify(await observeGenerationIncident({pool,provider,env:process.env})));
- let nextGenerationTick=0,lastGenerationStatus="";
+ let nextGenerationTick=0,lastGenerationStatus="",generationDispatchHalted=false;
  while(!stop){
- if(process.env.VERION_GENERATION_WORKER_ENABLED==="true"&&Date.now()>=nextGenerationTick){
+ if(process.env.VERION_GENERATION_WORKER_ENABLED==="true"&&!generationDispatchHalted&&Date.now()>=nextGenerationTick){
   nextGenerationTick=Date.now()+5000;
   const result=await runGenerationWorkerTick({pool,provider:provider,role:"payment",env:process.env});
   const safeStage=["configuration","locked_review","credential_review","attempt","signing","hash","broadcast"].includes(result.stage)?result.stage:"";
-  const diagnosticStatus=result.status+":"+safeStage;
-  if(diagnosticStatus!==lastGenerationStatus){console.log("VERION generation worker:",result.status,safeStage);lastGenerationStatus=diagnosticStatus;}
+  const allowedReview=["disabled","live_candidate_review_blocked","live_review_budget_blocked","live_review_quote_blocked"],allowedStage=["configuration","contract","journal","provider","evidence_and_budget","quote","journal_binding","gate","authorization","chain","simulation_and_freshness"];
+  const details={stage:safeStage,reviewStatus:allowedReview.includes(result.reviewStatus)?result.reviewStatus:null,reviewStage:allowedStage.includes(result.reviewStage)?result.reviewStage:null,quoteStatus:["disabled","exact_fee_quote_blocked","exact_fee_budget_blocked"].includes(result.quoteStatus)?result.quoteStatus:null,quoteStage:allowedStage.includes(result.quoteStage)?result.quoteStage:null};
+  const diagnosticStatus=result.status+":"+JSON.stringify(details);
+  if(diagnosticStatus!==lastGenerationStatus){console.log("VERION generation worker:",result.status,JSON.stringify(details));lastGenerationStatus=diagnosticStatus;}
+  // A failed one-shot is terminal for this process, even before a durable
+  // attempt. Restart/activation requires a separate reviewed release.
+  if(["one_shot_blocked","attempt_manual_review","hash_recorded_manual_receipt_review","existing_attempt_manual_review"].includes(result.status)){generationDispatchHalted=true;console.log("VERION generation dispatch halted; reconcile before release");}
  }
  if(process.env.STANDARD_PRIVY_COORDINATED_PILOT_ENABLED==="true"&&Date.now()>=nextCoordinatedPrivy){
  nextCoordinatedPrivy=Date.now()+5000;

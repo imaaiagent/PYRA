@@ -88,3 +88,11 @@ test("incident classifier never permits retry and distinguishes canonical absenc
  assert.equal(classifyGenerationIncident(x),"expired_before_attempt_observed");assert.equal(classifyGenerationIncident({...x,confirmedTimestamp:1000}),"voucher_recorded_no_attempt_observed");assert.equal(classifyGenerationIncident({...x,counts:{...counts,attempt:1}}),"attempt_reconciliation_required");assert.equal(classifyGenerationIncident({...x,pendingNonce:1}),"attempt_reconciliation_required");assert.equal(classifyGenerationIncident({...x,settled:true}),"receipt_reconciliation_required");assert.equal(classifyGenerationIncident({...x,counts:{...counts,hash:1}}),"receipt_reconciliation_required");assert.equal(classifyGenerationIncident({...x,counts:{...counts,voucher:0}}),"journal_review_required");
  let calls=0;const fail=()=>{calls++;throw Error("unexpected access")};const r=await observeGenerationIncident({pool:{connect:fail},provider:{getNetwork:fail,broadcastTransaction:fail},env:{VERION_GENERATION_INCIDENT_ENABLED:"true",VERION_GENERATION_WORKER_ENABLED:"true"}});assert.equal(r.status,"incident_observation_disabled");assert.equal(r.broadcast,false);assert.equal(calls,0);
 });
+
+import {classifyIncidentRpcError} from "./protocol-fee-generation-incident.mjs";
+test("historical diagnostic classifies provider failures without leaking payloads",()=>{
+ assert.equal(classifyIncidentRpcError({info:{error:{code:-32602,message:"historical_state_unavailable"}}}),"historical_state_unavailable");
+ assert.equal(classifyIncidentRpcError({code:"CALL_EXCEPTION",reason:"inactive policy"}),"contract_policy_reverted");
+ assert.equal(classifyIncidentRpcError({code:"TIMEOUT"}),"rpc_timeout");
+ assert.equal(classifyIncidentRpcError({message:"private secret payload"}),"rpc_or_validation_failed");
+});

@@ -34,6 +34,13 @@ export async function readFeeRecoveryStatus({pool,provider,vault,sessionOwner,jo
   let state="review_required";
   if(settled||counts.protocol_fee_hashes||counts.protocol_fee_outcomes||counts.protocol_fee_generation_hashes||counts.protocol_fee_generation_outcomes)state="receipt_review_required";
   else if(counts.protocol_fee_attempts||counts.protocol_fee_generation_attempts)state="attempt_review_required";
+  else if(counts.protocol_fee_generation_authorizations===1){
+   const {rows:[p]}=await c.query("SELECT p.deadline FROM nevo_robinhood.protocol_fee_successor_proposals p JOIN nevo_robinhood.protocol_fee_generation_authorizations a USING(job_id) WHERE p.job_id=$1 AND p.proof_digest=a.proof_digest AND p.voucher_digest=a.voucher_digest",[jobId]);
+   const deadline=Number(p?.deadline);
+   if(!Number.isSafeInteger(deadline)||deadline<=0||![0,1].includes(counts.protocol_fee_generation_vouchers))throw Error("Unavailable");
+   state=head.timestamp>=deadline?"successor_expired_review_required":counts.protocol_fee_generation_vouchers===1?"successor_voucher_recorded":"successor_authorization_recorded";
+  }
+  else if(counts.protocol_fee_generation_vouchers===1)state="review_required";
   else if(counts.protocol_fee_reservations===1&&counts.protocol_fee_attempts===0&&counts.protocol_fee_hashes===0&&counts.protocol_fee_outcomes===0){
    const {rows:[r]}=await c.query("SELECT deadline FROM nevo_robinhood.protocol_fee_reservations WHERE job_id=$1",[jobId]);
    const deadline=Number(r?.deadline);

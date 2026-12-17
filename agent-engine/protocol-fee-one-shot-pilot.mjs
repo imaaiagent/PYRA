@@ -57,7 +57,8 @@ export async function executeOneShotFeePilot({pool,provider,verifierSignature,ap
  const {rows:[prior]}=await c.query("SELECT job_id FROM nevo_robinhood."+attemptTable+" WHERE job_id=$1",[target.jobId]);
  if(prior){await c.query("ROLLBACK");return result("existing_attempt_manual_review");}
  const reviewed=await reviewLockedFeeCandidate({client:c,pool,provider,verifierSignature,env:{...env,VERION_PROTOCOL_FEE_LIVE_REVIEW_ENABLED:"true"},fetchImpl,generation});
- if(reviewed.status!=="live_candidate_readonly_reviewed"||!reviewed.privateEnvelope||!verifyFeePilotRelease({approval,owner,now:Math.floor(clock()/1000),reviewed}))throw deny();
+ if(reviewed.status!=="live_candidate_readonly_reviewed"||!reviewed.privateEnvelope){await c.query("ROLLBACK");return result("one_shot_blocked",{stage:"locked_review",reviewStatus:reviewed.status,reviewStage:reviewed.stage??null,quoteStatus:reviewed.quoteStatus??null,quoteStage:reviewed.quoteStage??null});}
+ if(!verifyFeePilotRelease({approval,owner,now:Math.floor(clock()/1000),reviewed}))throw deny();
  const e=reviewed.privateEnvelope,b=e.binding,tx=Transaction.from(e.unsigned);
  const identity=await readJournaledFeeIdentity({client:c,jobId:target.jobId});
  if(!identity||identity.binding.walletId!==b.walletId)throw deny();
