@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {verifyLegacyQuarantine} from "./protocol-fee-legacy-quarantine.mjs";
+import {Interface,id,keccak256} from "ethers";
+import {verifyLegacyQuarantine,observeLegacyQuarantine} from "./protocol-fee-legacy-quarantine.mjs";
 const ids=["21047f13-d947-4c7b-8f70-8514c8007726","7024bf13-0fe7-4769-8df4-580e583918b2"];
 const overlaps=["router_intents","payment_intents","local_settlement_attempts","native_settlement_reservations","settlement_reservations","external_job_proposals"];
 const present=new Set(["privy_voucher_reservations","privy_voucher_handoffs","privy_execution_attempts","privy_execution_hashes","privy_execution_receipts","privy_production_consents","jobs",...overlaps]);
@@ -24,4 +25,15 @@ test("quarantine refuses missing journals, active/changed job, transaction confl
 });
 test("quarantine refuses wrong chain, unexpired voucher, or unverified runtime bytecode",async()=>{
  for(const config of [{chainId:1n},{deadline:"200"},{deadline:"201"},{}])await assert.rejects(verifyLegacyQuarantine(fixture(config)),/quarantine verification failed/);
+});
+
+test("isolated success fixture verifies both exact job keys and fixed historical block; no database writes",async()=>{
+ const f=fixture();const router="0x"+"12".repeat(20),code="0x6000",abi=new Interface(["function settled(bytes32) view returns(bool)"]);const seen=[];
+ f.provider.call=async ({to,data,blockTag})=>{assert.equal(to,router);assert.equal(blockTag,88);seen.push(abi.decodeFunctionData("settled",data)[0]);return abi.encodeFunctionResult("settled",[false]);};
+ const identity={router,routerCodeHash:keccak256(code)};
+ assert.deepEqual(await observeLegacyQuarantine(f,identity),{jobIds:ids,block:88,blockHash:"fixture"});
+ assert.deepEqual(seen,ids.map(j=>id("VERION_JOB_V1:"+j)));
+ await assert.rejects(verifyLegacyQuarantine(f),/quarantine verification failed/);
+ f.provider.call=async()=>abi.encodeFunctionResult("settled",[true]);
+ await assert.rejects(observeLegacyQuarantine(f,identity),/quarantine verification failed/);
 });
