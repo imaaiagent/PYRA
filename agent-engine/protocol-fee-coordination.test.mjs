@@ -300,6 +300,32 @@ test("additive generation review migration preserves legacy SQL guards and accou
   await assert.rejects(()=>pool.query("TRUNCATE nevo_robinhood.protocol_fee_generation_attempts"),/immutable/);
   await assert.rejects(()=>pool.query("INSERT INTO nevo_robinhood.protocol_fee_attempts(job_id,gas_wallet,nonce,envelope_digest,maximum_network_fee_wei,transaction_value_wei,prepared_at) VALUES($1,$2,0,$3,10000000000000,20000000000,1100)",[old.jobId,old.gasWallet,hash("legacy-replay")]));
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_generation_attempts")).rows[0].n,1);
+  await pool.query(sql("protocol-fee-generation-receipt.sql"));
+  const {rows:[claim]}=await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_generation_attempts WHERE job_id=$1",[old.jobId]);
+  const txHash=hash("synthetic-receipt"),blockHash=hash("synthetic-block");
+  const addHash=(digest=claim.envelope_digest)=>pool.query("INSERT INTO nevo_robinhood.protocol_fee_generation_hashes(job_id,tx_hash,envelope_digest) VALUES($1,$2,$3)",[old.jobId,txHash,digest]);
+  const outcome=(changes={})=>{
+   const v={proof:claim.proof_digest,txHash,status:"confirmed",gas:"1000000",fee:"20000000000",index:0,...changes};
+   return pool.query("INSERT INTO nevo_robinhood.protocol_fee_generation_outcomes(job_id,tx_hash,proof_digest,status,block_number,block_hash,actual_network_fee_wei,fee_wei,event_index) VALUES($1,$2,$3,$4,200,$5,$6,$7,$8)",[old.jobId,v.txHash,v.proof,v.status,blockHash,v.gas,v.fee,v.index]);
+  };
+  await assert.rejects(()=>outcome(),/outcome mismatch/);
+  await assert.rejects(()=>addHash(hash("wrong-envelope")),/envelope mismatch/);
+  await addHash();
+  await assert.rejects(()=>addHash(),/duplicate key/);
+  await assert.rejects(()=>outcome({proof:old.proof}),/outcome mismatch/);
+  await assert.rejects(()=>outcome({gas:"1000000000001"}),/outcome mismatch/);
+  await assert.rejects(()=>outcome({fee:"1"}),/outcome mismatch/);
+  await assert.rejects(()=>outcome({status:"reverted",index:null}),/check constraint/);
+  const raceOutcomes=await Promise.allSettled([outcome(),outcome()]);
+  assert.equal(raceOutcomes.filter(x=>x.status==="fulfilled").length,1);
+  const {rows:[shadow]}=await pool.query("SELECT proposed_job_status,proposed_protocol_revenue_wei::text FROM nevo_robinhood.protocol_fee_generation_accounting_review WHERE job_id=$1",[old.jobId]);
+  assert.deepEqual(shadow,{proposed_job_status:"completed",proposed_protocol_revenue_wei:"20000000000"});
+  assert.equal((await pool.query("SELECT status FROM nevo_robinhood.jobs WHERE id=$1",[old.jobId])).rows[0].status,"pending");
+  await assert.rejects(()=>pool.query("DELETE FROM nevo_robinhood.protocol_fee_generation_outcomes WHERE job_id=$1",[old.jobId]),/immutable/);
+  await assert.rejects(()=>pool.query("TRUNCATE nevo_robinhood.protocol_fee_generation_hashes CASCADE"),/immutable/);
+  await pool.query(sql("protocol-fee-generation-receipt.sql"));
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_generation_outcomes")).rows[0].n,1);
+
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.confirmed_job_payments")).rows[0].n,0);
 
   await assert.rejects(()=>assertLegacyFeeGeneration({client:pool,jobId:old.jobId}),/generation fenced/);
