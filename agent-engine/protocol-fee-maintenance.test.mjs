@@ -17,3 +17,10 @@ test("default maintenance operation is read-only and emits SQL digest",async()=>
  assert.equal(result.migrationApplied,false);assert.equal(result.broadcast,false);
  assert.equal(statements[0],"BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");assert.equal(statements.at(-1),"ROLLBACK");
 });
+
+test("quarantine inspect requires paused read-only scope before connecting",async()=>{
+ let calls=0;const pool={connect(){calls++;throw Error("unexpected connection")}};
+ for(const env of [{},{SETTLEMENT_PAUSED:"true"},{SETTLEMENT_PAUSED:"true",STANDARD_PRIVY_CREDENTIAL_SCOPE:"read_only"}])await assert.rejects(runFeeMaintenance({args:["inspect-quarantine"],env,pool}),/Maintenance command blocked/);
+ await assert.rejects(runFeeMaintenance({args:["inspect-quarantine","extra"],env:{},pool}),/Maintenance command blocked/);
+ assert.equal(calls,0);
+});
