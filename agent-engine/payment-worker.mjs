@@ -1,3 +1,4 @@
+import {observeGenerationReadiness} from "./protocol-fee-generation-readiness.mjs";
 import {runGenerationSchemaActivation} from "./protocol-fee-generation-activation.mjs";
 import {runGenerationWorkerTick} from "./protocol-fee-generation-worker.mjs";
 import {runGenerationSchemaRelease} from "./protocol-fee-generation-schema.mjs";
@@ -150,6 +151,7 @@ try{
 
  let nextCoordinatedPrivy=0,lastCoordinatedPrivyStatus="";
  if(process.env.STANDARD_PRIVY_PILOT_BUDGET_REVIEW_ENABLED==="true")console.log("VERION Privy pilot budget",JSON.stringify(await reviewPrivyPilotBudget({provider})));
+ if(process.env.VERION_GENERATION_READINESS_ENABLED==="true")console.log("VERION generation readiness",JSON.stringify(await observeGenerationReadiness({pool,provider:provider,role:"payment",env:process.env})));
  let nextGenerationTick=0,lastGenerationStatus="";
  while(!stop){
  if(process.env.VERION_GENERATION_WORKER_ENABLED==="true"&&Date.now()>=nextGenerationTick){

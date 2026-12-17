@@ -66,3 +66,6 @@ test("successor worker never accesses RPC, DB or signer when release gates or ro
  assert.equal((await runGenerationWorkerTick({pool,provider,role:"verifier",env,fetchImpl:fail})).status,"generation_worker_disabled");
  assert.equal(calls,0);
 });
+
+import {observeGenerationReadiness} from "./protocol-fee-generation-readiness.mjs";
+test("readiness cannot access DB, RPC or provider when disabled or execution enabled",async()=>{let calls=0;const fail=()=>{calls++;throw Error("unexpected access")};for(const env of [{},{VERION_GENERATION_READINESS_ENABLED:"true",VERION_GENERATION_WORKER_ENABLED:"true"},{VERION_GENERATION_READINESS_ENABLED:"true",VERION_GENERATION_WORKER_ENABLED:"false",VERION_FEE_RECOVERY_AUTHORIZATION_ENABLED:"true"}]){const r=await observeGenerationReadiness({pool:{connect:fail},provider:{getNetwork:fail},fetchImpl:fail,role:"payment",env});assert.equal(r.status,"generation_readiness_disabled");assert.equal(r.broadcast,false);}assert.equal(calls,0);});

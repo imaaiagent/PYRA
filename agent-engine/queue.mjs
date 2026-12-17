@@ -1,3 +1,4 @@
+import {observeGenerationReadiness} from "./protocol-fee-generation-readiness.mjs";
 import {runGenerationWorkerTick} from "./protocol-fee-generation-worker.mjs";
 import {reworkUnpayableChainSnapshot} from "./chain-snapshot-rework.mjs";
 import {runCoordinatedPrivyPilot,reviewPrivyPilotBudget} from "./standard-privy-coordinated-pilot.mjs";
@@ -101,6 +102,7 @@ try{
 
  let nextCoordinatedPrivy=0,lastCoordinatedPrivyStatus="";
  
+ if(process.env.VERION_GENERATION_READINESS_ENABLED==="true")console.log("VERION generation readiness",JSON.stringify(await observeGenerationReadiness({pool,provider:rpc,role:"verifier",env:process.env})));
  let nextGenerationTick=0,lastGenerationStatus="";
  while(!stopping){
  if(process.env.VERION_GENERATION_WORKER_ENABLED==="true"&&Date.now()>=nextGenerationTick){
