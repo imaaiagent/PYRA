@@ -1,4 +1,4 @@
-import {getAddress,keccak256} from "ethers";
+import {getAddress,keccak256,Transaction,Interface} from "ethers";
 import {readFileSync} from "node:fs";
 import {feeRouteIdentity as d,verifyFeeRouteRelease} from "./protocol-fee-release.mjs";
 import {readJournaledFeeIdentity} from "./protocol-fee-wallet-journal.mjs";
@@ -8,6 +8,7 @@ import {prepareRouterCandidate,checkSignedRouterCandidate} from "./router-settle
 import {observeFeeRewardBudget} from "./protocol-fee-reward-budget.mjs";
 import {observeExactFeeQuote} from "./protocol-fee-exact-quote.mjs";
 import {reviewQuotedFeeJournal} from "./protocol-fee-quote-review.mjs";
+const route=new Interface(["function settleWithFee((bytes32 jobId,uint256 payer,uint256 worker,uint256 reward,bytes32 evidenceDigest,uint256 epoch,uint256 deadline),bytes) payable"]);
 const target=JSON.parse(readFileSync(new URL("./protocol-fee-pilot-target.json",import.meta.url)));
 const addr=x=>getAddress(x).toLowerCase(),deny=()=>Error("Live fee review blocked");
 const closed={paymentAuthorized:false,broadcast:false,executionReady:false,collectionEnabled:false,retryAllowed:false,mainnetFeeBoundVerified:false};
@@ -15,14 +16,21 @@ const flags=["ROBINHOOD_SETTLEMENT_RELEASE","PAYMENT_EXECUTION_ENABLED","SETTLEM
 // Production-shaped canonical read boundary; not a live worker or public API.
 // Requires an existing separately authorized exact-job reservation and
 // verifier signature. Cannot create either, sign, fund, broadcast or write.
-export async function reviewLiveFeeCandidate({pool,provider,verifierSignature,env={},fetchImpl=globalThis.fetch}={}){
+export async function reviewLiveFeeCandidate(args={}){return reviewCandidate(args);}
+// Internal worker-only variant. Caller owns the common DB lock and transaction;
+// never expose its private envelope or verifier signature via an API or logs.
+export async function reviewLockedFeeCandidate({client,...args}={}){
+ if(!client)throw deny();
+ return reviewCandidate(args,client);
+}
+async function reviewCandidate({pool,provider,verifierSignature,env={},fetchImpl=globalThis.fetch}={},lockedClient){
  let c,stage="configuration";
  try{
  if(env.VERION_PROTOCOL_FEE_LIVE_REVIEW_ENABLED!=="true"||env.SETTLEMENT_PAUSED!=="true"||env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||flags.some(k=>env[k]==="true")||env.VERION_PROTOCOL_FEE_TEST_JOB_ID!==target.jobId||!env.ROBINHOOD_DATABASE_URL||new URL(env.ROBINHOOD_DATABASE_URL).hostname!=="postgres-f-so.railway.internal"||pool?.options?.connectionString!==env.ROBINHOOD_DATABASE_URL||typeof verifierSignature!=="string"||!/^0x[0-9a-f]{130}$/i.test(verifierSignature))return {...closed,status:"disabled"};
  if(addr(env.VERION_PROTOCOL_FEE_WALLET_ADDRESS)!==addr(target.feeWalletAddress))throw deny();
  stage="contract";await verifyFeeRouteRelease(provider);
- stage="journal";c=await pool.connect();await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
- await c.query("SET LOCAL statement_timeout='10s'; SET LOCAL idle_in_transaction_session_timeout='45s'");
+ stage="journal";c=lockedClient??await pool.connect();
+ if(!lockedClient){await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");await c.query("SET LOCAL statement_timeout='10s'; SET LOCAL idle_in_transaction_session_timeout='45s'");}
  const jobId=target.jobId;
  const {rows:[j]}=await c.query("SELECT id,payer_agent::text,worker_agent::text,reward_wei::text,status,approval_signature,result->>'digest' AS result_digest FROM nevo_robinhood.jobs WHERE id=$1",[jobId]);
  const {rows:[r]}=await c.query("SELECT * FROM nevo_robinhood.protocol_fee_reservations WHERE job_id=$1",[jobId]);
@@ -55,6 +63,10 @@ export async function reviewLiveFeeCandidate({pool,provider,verifierSignature,en
  const reviewed=await reviewQuotedFeeJournal({client:c,jobId,quote,observation,verifierSignature});
  const tip=await provider.getBlock("latest");
  if(reviewed.attemptAlreadyJournaled||!tip?.hash||tip.timestamp<head.timestamp||tip.timestamp-head.timestamp>15||tip.timestamp>=deadline||(await provider.getBlock(head.number))?.hash!==head.hash||await provider.getBalance(b.gasWallet,"pending")!==balance||await provider.getTransactionCount(b.gasWallet,"pending")!==quote.nonce||keccak256(await provider.getCode(d.routeAddress,tip.number))!==d.routeCodeHash||(await provider.getNetwork()).chainId!==4663n)throw deny();
- return {...closed,status:"live_candidate_readonly_reviewed",jobId,block:head.number,proofDigest:r.proof_digest,voucherDigest:r.voucher_digest,envelopeDigest:reviewed.envelopeDigest,maximumNetworkFeeWei:reviewed.maximumNetworkFeeWei,maximumWalletDebitWei:reviewed.maximumWalletDebitWei,feeWei:reviewed.feeWei,requiresFreshLockedExecutionReview:true};
- }catch{return {...closed,status:"live_candidate_review_blocked",stage};}finally{if(c){await c.query("ROLLBACK").catch(()=>{});c.release();}}
+ const summary={...closed,status:"live_candidate_readonly_reviewed",jobId,block:head.number,proofDigest:r.proof_digest,voucherDigest:r.voucher_digest,envelopeDigest:reviewed.envelopeDigest,maximumNetworkFeeWei:reviewed.maximumNetworkFeeWei,maximumWalletDebitWei:reviewed.maximumWalletDebitWei,feeWei:reviewed.feeWei,requiresFreshLockedExecutionReview:true};
+ if(!lockedClient)return summary;
+ const unsigned=Transaction.from({type:2,chainId:4663,to:d.routeAddress,data:route.encodeFunctionData("settleWithFee",[candidate.typed.message,verifierSignature]),value:BigInt(quote.feeWei),nonce:quote.nonce,gasLimit:BigInt(quote.gasLimit),maxFeePerGas:BigInt(quote.maxFeePerGas),maxPriorityFeePerGas:BigInt(quote.maxPriorityFeePerGas),accessList:[]}).unsignedSerialized;
+ if(keccak256(unsigned)!==reviewed.envelopeDigest)throw deny();
+ return {...summary,privateEnvelope:{unsigned,binding:b,observation,deadline,ownerTotalCapWei:String(r.max_total_wei),ownerGasCapWei:String(r.max_gas_wei)}};
+ }catch{return {...closed,status:"live_candidate_review_blocked",stage};}finally{if(c&&!lockedClient){await c.query("ROLLBACK").catch(()=>{});c.release();}}
 }
