@@ -1,0 +1,22 @@
+# VERION settlement: expiry incident and recovery gates
+
+This review branch is not a production release. It neither enables execution nor grants permission to retry an expired reservation.
+
+## Incident
+The exact-job pilot committed its immutable identity and reservation records, but the user-driven handoff ran out of time before voucher issuance. The browser could not proceed. Treat the job as blocked until independently observed; do not infer absence of an attempted transaction from the UI.
+
+## Read-only diagnostic
+`node protocol-fee-expiry-observation.mjs` is an explicit CLI diagnostic for the existing payment-worker environment, pinned to the reviewed pilot target. It uses a read-only database transaction and canonical chain observations. It does not print credentials, signatures or signed packets. Missing data, conflicting legacy records, attempts, hashes, chain settlement or nonzero wallet nonce all block any inference of safe recovery. Even expired_reservation_no_attempt_observed is not permission to retry.
+
+## Production design (not implemented)
+1. Replace manual clipboard handoff with an authenticated backend submission that validates the exact owner-signed job, evidence, caps, epoch, wallet, and deadline. Never place signer credentials in browser or generic API service. Do not reserve while the verifier or payment worker is unavailable.
+2. Introduce a durable state machine with generation-scoped, append-only authorization records and an outbox. Keep job-level uniqueness for final settlement and preserve the current attempt and transaction journals. Use a common lock and compare-and-set transitions. Encrypted voucher handoff stays between the separated roles; never log or return plaintext signatures.
+3. Treat expiry as a terminal state for that generation. No automatic replay, signing, or broadcast. A recovery proposal requires canonical on-chain unsettled observation after expiry with sufficient finality, complete database inspection under the shared lock, no signing/broadcast attempt or ambiguity, and no competing path. If any attempt/hash exists or wallet nonce changed, reconcile instead; do not retry. A new authorization requires a separate owner approval and new proof/voucher digests. Never update or delete historic records. Establish generation isolation in every existing reader before changing uniqueness.
+4. A single coordinated worker run should process verified reservations, issue an encrypted voucher, validate exact network fees and perform the one authorized attempt before expiry. All steps fail closed; never extend or bypass a signed deadline. Recovery and automatic execution remain separate, explicitly approved releases.
+5. Accounting must independently confirm canonical receipts and exact events; UI distinguishes pending, expired, reconciliation required, confirmed, and failed. Display result and audit identifiers, not secrets. The UI is never an authority for payment success.
+
+## Acceptance gates
+- Disposable-database integration tests for migration compatibility, immutable histories, competing worker claims, duplicate/reordered delivery, crashes at each boundary, expiry before/after reservation, missing hash, ambiguous broadcast and reorgs.
+- No real signer, credentials, network broadcast or production writes in CI.
+- Verify both pinned worker baselines and actual schema, and keep other jobs paused.
+- Explicit approval before any recovery mutation or new live payment.
