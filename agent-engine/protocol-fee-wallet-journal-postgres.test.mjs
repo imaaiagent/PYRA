@@ -1,6 +1,7 @@
 import test from "node:test";
 import {generateKeyPairSync,verify} from "node:crypto";
 import {canonicalPrivyRequest} from "./standard-privy-auth-transport.mjs";
+import {reviewQuotedFeeJournal} from "./protocol-fee-quote-review.mjs";
 import {rehearseFeeWorker} from "./protocol-fee-worker-rehearsal.mjs";
 import {reconcileJournaledFeeAccounting} from "./protocol-fee-accounting.mjs";
 import {classifyFeeRecovery} from "./protocol-fee-recovery-inspection.mjs";
@@ -72,6 +73,13 @@ test("immutable fee wallet journal persists owner proof, rejects duplicate ident
  const args={client,jobId,authorization:{now},verifierSignature:signature,deadline,unsigned,observation:obs};
  const reviewed=await reviewJournaledFeeExecution(args);
  assert.equal(reviewed.status,"fee_envelope_candidate_reviewed");assert.equal(reviewed.broadcast,false);assert.equal(reviewed.executionReady,false);assert.equal(reviewed.envelopeDigest,keccak256(unsigned));
+ const quote={status:"exact_fee_quote_observed",jobId,quoteIsPointInTime:true,paymentAuthorized:false,broadcast:false,executionReady:false,block:123,blockHash:h("71"),nonce:tx.nonce,proofDigest:reviewed.proofDigest,voucherDigest:typed.digest,envelopeDigest:reviewed.envelopeDigest,feeWei:reviewed.feeWei,gasLimit:String(tx.gasLimit),maxFeePerGas:String(tx.maxFeePerGas),maxPriorityFeePerGas:String(tx.maxPriorityFeePerGas),maximumNetworkFeeWei:reviewed.maximumNetworkFeeWei,maximumWalletDebitWei:reviewed.maximumWalletDebitWei};
+ const quoteArgs={client,jobId,quote,observation:{...obs,block:quote.block,blockHash:quote.blockHash},verifierSignature:signature};
+ const bound=await reviewQuotedFeeJournal(quoteArgs);
+ assert.equal(bound.status,"exact_quote_journal_reviewed");assert.equal(bound.envelopeDigest,reviewed.envelopeDigest);assert.equal(bound.attemptAlreadyJournaled,false);
+ for(const change of [{gasLimit:"1"},{maxFeePerGas:"1"},{feeWei:"20000000001"},{proofDigest:h("99")},{voucherDigest:h("99")},{envelopeDigest:h("99")},{block:124},{nonce:8}])await assert.rejects(reviewQuotedFeeJournal({...quoteArgs,quote:{...quote,...change}}));
+ assert.equal((await client.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_attempts WHERE job_id=$1",[jobId])).rows[0].n,0);
+
  for(const change of [{unsigned:Transaction.from({...tx,value:tx.value+1n}).unsignedSerialized},{unsigned:Transaction.from({...tx,to:d.router}).unsignedSerialized},{unsigned:Transaction.from({...tx,nonce:8}).unsignedSerialized},{observation:{...obs,policyDigest:h("99")}},{observation:{...obs,recipientAllowed:false}},{observation:{...obs,pendingNonce:8}}]){
  await assert.rejects(reviewJournaledFeeExecution({...args,...change}));
  }
