@@ -1,0 +1,28 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {Wallet,id} from "ethers";
+import {readFileSync} from "node:fs";
+import {feeRouteIdentity as d} from "./protocol-fee-release.mjs";
+import {routerTypedData} from "./router-settlement.mjs";
+import {buildFeeAuthorizationPreview} from "./protocol-fee-authorization-preview.mjs";
+import {verifyFeeWalletReview} from "./protocol-fee-wallet-binding.mjs";
+import {verifyProtocolFeeConsent} from "./protocol-fee-consent.mjs";
+import {verifyFeePilotRelease} from "./protocol-fee-one-shot-pilot.mjs";
+const t=JSON.parse(readFileSync(new URL("./protocol-fee-pilot-target.json",import.meta.url)));
+test("combined owner preview binds exact job and caps to one deadline, without issuing voucher",async()=>{
+ const owner=Wallet.createRandom(),old=Wallet.createRandom(),verifier=Wallet.createRandom();
+ const binding={jobId:t.jobId,agentId:t.payerAgent,owner:owner.address,gasWallet:t.feeWalletAddress,vault:d.vault,router:d.router,routerCodeHash:d.routerCodeHash,routeAddress:d.routeAddress,routeCodeHash:d.routeCodeHash,treasury:d.treasury,rewardWei:t.rewardWei,feeWei:t.feeWei,appId:"fixture-app",walletId:"qqc98bqwoawn60bpp44dd3v0",policyId:"bh3pwdxt5thtew4k8jjvk697",signerId:"f1ojsx51vsmz3tfzyk7spy5k",policyOwnerId:"fixture-admin",policyDigest:"0x"+"11".repeat(32),walletDigest:"0x"+"22".repeat(32)};
+ const legacy={walletId:"legacy-wallet",policyId:"legacy-policy",signerId:"legacy-signer",gasWallet:old.address.toLowerCase()};
+ const typed=routerTypedData({routerAddress:d.router,job:{id:t.jobId,payer_agent:t.payerAgent,worker_agent:t.workerAgent,reward_wei:t.rewardWei,result_digest:t.evidenceDigest.slice(2)},epoch:"4",deadline:1180});
+ const candidate={jobId:t.jobId,owner:owner.address,verifier:verifier.address,head:{timestamp:1000,number:123},typed};
+ const args={binding,legacy,candidate,nonce:0,gasWalletBalanceWei:10020000000000n,now:1000};
+ const p=buildFeeAuthorizationPreview(args);
+ assert.equal(p.status,"fee_authorization_preview_only");assert.equal(p.paymentAuthorized,false);assert.equal(p.broadcast,false);
+ assert.equal(p.expiresAt,1180);assert.equal(p.terms.proofDigest,id(p.consentMessage));assert.equal(p.voucherDigest,typed.digest);assert.equal(p.proposedWalletFundingCapWei,"10020000000000");assert.equal(p.requiresIndependentVerifierVoucher,true);
+ assert.equal(verifyFeeWalletReview({binding:p.binding,legacy,expiresAt:p.expiresAt,signature:await owner.signMessage(p.identityMessage),now:1000}).status,"fee_identity_review_verified");
+ const env={VERION_PROTOCOL_FEE_ROUTE_ADDRESS:d.routeAddress,VERION_PROTOCOL_FEE_ROUTE_CODE_HASH:d.routeCodeHash,VERION_PROTOCOL_TREASURY_ADDRESS:d.treasury};
+ const proof=verifyProtocolFeeConsent({binding:p.binding,consent:p.consent,epoch:p.epoch,evidenceDigest:p.evidenceDigest,feeTerms:p.feeTerms,env,now:1000,signature:await owner.signMessage(p.consentMessage)});
+ assert.equal(proof.proofDigest,p.terms.proofDigest);
+ assert.equal(verifyFeePilotRelease({approval:{terms:p.terms,signature:await owner.signMessage(p.releaseMessage)},owner:owner.address,now:1000,reviewed:{proofDigest:proof.proofDigest,voucherDigest:p.voucherDigest,maximumNetworkFeeWei:"9000000000000",privateEnvelope:{deadline:p.deadline,observation:{nonce:0},ownerGasCapWei:p.terms.maxGasWei,ownerTotalCapWei:p.terms.maxTotalWei}}}),true);
+ for(const patch of [{nonce:1},{gasWalletBalanceWei:0n},{now:1001},{candidate:{...candidate,typed:{...typed,digest:"0x"+"33".repeat(32)}}},{binding:{...binding,walletId:"other"}}])assert.throws(()=>buildFeeAuthorizationPreview({...args,...patch}));
+});
