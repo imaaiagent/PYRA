@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import pg from "pg";
 import {readFile} from "node:fs/promises";
 import {initializeRobinhoodSchema} from "./robinhood-schema.mjs";
-import {rehearseProtocolFeeMigration} from "./protocol-fee-migration-rehearsal.mjs";
+import {rehearseProtocolFeeMigration,commitProtocolFeeMigrationFixture} from "./protocol-fee-migration-rehearsal.mjs";
 test("migration rehearsal rejects production-like database targets before connecting",async()=>{
  const url="postgresql://localhost/production";
  await assert.rejects(rehearseProtocolFeeMigration({pool:{options:{connectionString:url},connect(){throw Error("unexpected connection")}},env:{ROBINHOOD_DATABASE_URL:url,SETTLEMENT_PAUSED:"true",VERION_FEE_MIGRATION_REHEARSAL:"isolated-ci-only"}}),/Disposable local database required/);
@@ -29,5 +29,17 @@ test("fee migration rehearses actual legacy schema and rolls back every new tabl
  assert.equal(result.status,"fee_migration_rehearsed");
  assert.equal(result.rolledBack,true);assert.equal(result.ledgerPreserved,true);assert.equal(result.paymentAuthorized,false);
  assert.ok(result.guardsChecked>=17);
+ await assert.rejects(commitProtocolFeeMigrationFixture({pool,env}),/Commit fixture disabled/);
+ const fixtureEnv={...env,VERION_FEE_MIGRATION_COMMIT_FIXTURE:"isolated-ci-only"};
+ const installed=await commitProtocolFeeMigrationFixture({pool,env:fixtureEnv});
+ assert.equal(installed.status,"fee_migration_fixture_committed");
+ assert.equal(installed.productionActivated,false);
+ assert.equal(installed.broadcast,false);
+ const {rows:[schema]}=await pool.query("SELECT to_regclass('nevo_robinhood.protocol_fee_attempts') IS NOT NULL AS attempts,to_regclass('nevo_robinhood.protocol_fee_outcomes') IS NOT NULL AS outcomes");
+ assert.deepEqual(schema,{attempts:true,outcomes:true});
+ await initializeRobinhoodSchema(pool,env);
+ assert.deepEqual((await pool.query("SELECT * FROM nevo_robinhood.confirmed_job_payments ORDER BY job_id")).rows,before);
+ await assert.rejects(commitProtocolFeeMigrationFixture({pool,env:fixtureEnv}),/partially installed fee schema/);
+ 
  }finally{await pool.end();}
 });
