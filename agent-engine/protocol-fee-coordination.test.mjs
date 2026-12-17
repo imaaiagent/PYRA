@@ -34,6 +34,35 @@ test("expiry before claim is terminal, expiry or crash after claim requires reco
  assert.equal(reduceCoordination(submitted,event(s,"expired",1300)).phase,"reconciliation_required");
  assert.throws(()=>reduceCoordination(submitted,event(s,"confirmed",1400,hash("other"))));
 });
+function successor(s,at=1320){
+ const next={...s,epoch:String(BigInt(s.epoch)+1n),deadline:at+300,proofDigest:hash(s.proofDigest+":next"),voucherDigest:hash(s.voucherDigest+":next")};
+ return {...event(next,"fixture_reauthorized",at),recovery:{fixture:true,ownerReview:true,canonical:true,confirmations:12,confirmedTimestamp:s.deadline,observedAt:at,settled:false,attempts:0,hashes:0,outcomes:0,nonceLatest:0,noncePending:0,previousProofDigest:s.proofDigest,previousVoucherDigest:s.voucherDigest}};
+}
+test("fixture generation replacement preserves history and requires fresh scope",()=>{
+ const s=scope(),prior=[...path(s).slice(0,3),event(s,"expired",1300)],e=successor(s);
+ const next=replayCoordination([...prior,e]);
+ assert.equal(next.generation,2);assert.equal(next.revision,5);assert.equal(next.phase,"authorized");assert.deepEqual(next.scope,e.scope);
+ assert.equal(next.paymentAuthorized,false);assert.equal(next.broadcast,false);assert.equal(next.retryAllowed,false);
+ assert.deepEqual(next.usedDigests,[s.proofDigest,s.voucherDigest,e.scope.proofDigest,e.scope.voucherDigest]);
+ assert.equal(replayCoordination(prior).phase,"expired_before_dispatch");
+ assert.throws(()=>reduceCoordination(next,event(s,"reserve_claimed",1330)));
+ const expiredAgain=reduceCoordination(next,event(e.scope,"expired",e.scope.deadline));
+ const third=successor(e.scope,1640);
+ assert.equal(reduceCoordination(expiredAgain,third).generation,3);
+ assert.throws(()=>reduceCoordination(expiredAgain,{...third,scope:{...third.scope,proofDigest:s.proofDigest}}));
+});
+test("fixture recovery blocks missing approval, stale chain observations, replay and ambiguity",()=>{
+ const s=scope(),expired=replayCoordination([...path(s).slice(0,3),event(s,"expired",1300)]),e=successor(s);
+ for(const patch of [{fixture:false},{ownerReview:false},{canonical:false},{confirmations:11},{confirmedTimestamp:1299},{observedAt:1304},{observedAt:1321},{settled:true},{attempts:1},{hashes:1},{outcomes:1},{nonceLatest:1},{noncePending:1},{previousProofDigest:hash("other")}])assert.throws(()=>reduceCoordination(expired,{...e,recovery:{...e.recovery,...patch}}));
+ for(const patch of [{jobId:randomUUID()},{epoch:"4"},{deadline:1510},{deadline:1621},{proofDigest:s.proofDigest},{voucherDigest:s.voucherDigest},{proofDigest:e.scope.voucherDigest}])assert.throws(()=>reduceCoordination(expired,{...e,scope:{...e.scope,...patch}}));
+ assert.throws(()=>reduceCoordination(expired,event(e.scope,"authorized",1320)));
+ for(const n of [2,4,6]){
+  const uncertain=replayCoordination([...path(s).slice(0,n),event(s,"expired",1300)]);
+  assert.equal(uncertain.phase,"reconciliation_required");assert.throws(()=>reduceCoordination(uncertain,e));
+ }
+ const submitted=replayCoordination([...path(s),event(s,"submitted",1160,hash("tx")),event(s,"confirmed",1400,hash("tx"))]);
+ assert.throws(()=>reduceCoordination(submitted,successor(s,1410)));
+});
 test("production-like environments cannot reach persistence",async()=>{
  let calls=0;const url="postgresql://fixture@localhost/verion_coordination_test";
  const pool={options:{connectionString:url},connect(){calls++;throw Error("unexpected");}};
@@ -108,6 +137,37 @@ test("disposable PostgreSQL: CAS, idempotence, competing claims, immutable histo
   const late=scope();await append(event(late,"authorized",1000),0);now=1171;
   assert.equal((await tick("payment",late.jobId,bad)).status,"insufficient_runway");
   assert.equal(failures,1);
+  // One successor generation wins under the common lock; stale workers and
+  // old payload readers cannot acquire authority for the new generation.
+  const old=scope(),initial=event(old,"authorized",1000);
+  await append(initial,0);
+  await storeFixturePayload({pool,env,role:"intake",scope:old,kind:"authorization",body:{fixture:true,token:"fixture:old-generation"}});
+  await append(event(old,"reserve_claimed",1010),1);
+  await append(event(old,"reserved",1050),2);
+  await append(event(old,"expired",1300),3);
+  const replacement=successor(old),alternative=successor(old,1321);
+  alternative.scope.proofDigest=hash("competing-proof");
+  alternative.scope.voucherDigest=hash("competing-voucher");
+  const race=await Promise.allSettled([append(replacement,4),append(alternative,4)]);
+  assert.equal(race.filter(x=>x.status==="fulfilled").length,1);
+  assert.equal(race.filter(x=>x.status==="rejected").length,1);
+  const current=await readFixtureCoordination({pool,jobId:old.jobId,env});
+  assert.equal(current.generation,2);assert.equal(current.revision,5);
+  const chosen=race[0].status==="fulfilled"?replacement:alternative;
+  assert.equal((await append(chosen,4)).status,"already_recorded");
+  await assert.rejects(()=>append({...chosen,recovery:{...chosen.recovery,ownerReview:false}},4));
+  await assert.rejects(()=>append(event(old,"reserve_claimed",1330),5));
+  await storeFixturePayload({pool,env,role:"intake",scope:current.scope,kind:"authorization",body:{fixture:true,token:"fixture:new-generation"}});
+  await append(event(current.scope,"reserve_claimed",1330),5);
+  await assert.rejects(()=>readFixturePayload({pool,env,role:"payment",scope:old,kind:"authorization"}));
+  assert.deepEqual(await readFixturePayload({pool,env,role:"payment",scope:current.scope,kind:"authorization"}),{fixture:true,token:"fixture:new-generation"});
+  const history=await pool.query("SELECT event FROM nevo_robinhood.protocol_fee_coordination_events WHERE job_id=$1 ORDER BY revision",[old.jobId]);
+  assert.equal(history.rows[0].event.scope.proofDigest,old.proofDigest);
+  assert.equal(history.rows[3].event.type,"expired");
+  assert.equal(history.rows[4].event.recovery.previousProofDigest,old.proofDigest);
+  const payloadCount=await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_coordination_payloads WHERE job_id=$1",[old.jobId]);
+  assert.equal(payloadCount.rows[0].n,2);
+
 
  }finally{await pool.end();}
 });
