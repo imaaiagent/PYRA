@@ -1,4 +1,4 @@
-import {installGenerationSchemaOnly} from "./protocol-fee-generation-schema.mjs";
+import {installGenerationSchemaOnly,runGenerationSchemaRelease} from "./protocol-fee-generation-schema.mjs";
 import {Wallet,id} from "ethers";
 import {generateKeyPairSync} from "node:crypto";
 import {feeRouteIdentity as d} from "./protocol-fee-release.mjs";
@@ -433,4 +433,19 @@ test("additive generation review migration preserves legacy SQL guards and accou
   }
 
  }finally{await pool.end();}
+});
+
+test("payment worker schema release requires explicit frozen migration gates and correct chain",async()=>{
+ let rpc=0,db=0;
+ const pool={connect:async()=>{db++;throw Error("unexpected DB access")}};
+ const provider={getNetwork:async()=>{rpc++;return {chainId:1n}}};
+ const env={VERION_GENERATION_SCHEMA_INSTALL_ENABLED:"true",VERION_GENERATION_SCHEMA_RELEASE:"schema-only-v1",RAILWAY_SERVICE_NAME:"nevocops-payment-worker",SETTLEMENT_PAUSED:"true",PAYMENT_EXECUTION_ENABLED:"false",SETTLEMENT_EXECUTION_ENABLED:"false"};
+ for(const patch of [{VERION_GENERATION_SCHEMA_INSTALL_ENABLED:"false"},{VERION_GENERATION_SCHEMA_RELEASE:"wrong"},{RAILWAY_SERVICE_NAME:"nevocops-job-worker"},{SETTLEMENT_PAUSED:"false"},{PAYMENT_EXECUTION_ENABLED:"true"},{VERION_GENERATION_EXECUTION_ENABLED:"true"}]){
+  const r=await runGenerationSchemaRelease({pool,provider,env:{...env,...patch}});
+  assert.equal(r.paymentAuthorized,false);assert.equal(r.broadcast,false);
+  assert.ok(["generation_schema_release_disabled","generation_schema_install_blocked"].includes(r.status));
+ }
+ assert.equal(rpc,0);assert.equal(db,0);
+ const r=await runGenerationSchemaRelease({pool,provider,env});
+ assert.equal(r.status,"generation_schema_install_blocked");assert.equal(rpc,1);assert.equal(db,0);
 });

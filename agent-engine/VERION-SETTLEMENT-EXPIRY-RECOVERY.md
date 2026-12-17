@@ -41,3 +41,9 @@ The test-only coordination journal now accepts an explicit synthetic `fixture_re
 - No real signer, credentials, network broadcast or production writes in CI.
 - Verify both pinned worker baselines and actual schema, and keep other jobs paused.
 - Explicit approval before any recovery mutation or new live payment.
+
+## Frozen schema release boundary
+The existing payment worker now has an explicit startup integration for the schema-only installer. It is disabled by default; an installation requires the exact release marker, explicit enable flag, paused environment, disabled execution flags, correct service and database, and chain 4663. All seven successor tables remain frozen against inserts. No startup code activates a generation or signs a transaction. A requested but failed installation stops startup instead of silently claiming readiness. Do not deploy or set the install flags until the reviewed commit, database backup, service configuration and rollout plan have been separately verified.
+
+## Launch acceptance (not yet met)
+The branch is an exact-job recovery pilot, not a general agent economy release. Most generation tables currently support only the first successor; owner proof, fee identity and worker paths are pinned to one job. Production requires a generation-aware live verifier/payment/receipt adapter, authenticated database permissions and browser authorization intake; general launch additionally needs per-job identities, multi-job concurrency and recoverable pre-dispatch expirations. A green fixture CI or frozen schema deployment is not launch acceptance. No production payment or migration was performed by these code changes.

@@ -38,7 +38,7 @@ jobs:
         working-directory: agent-engine
       - run: node --input-type=module -e 'await import("./protocol-fee-operator.mjs"); await import("./protocol-fee-role-audit.mjs"); await import("./protocol-fee-pilot-preflight.mjs"); console.log("Explicit CLI modules import without startup side effects")'
         working-directory: agent-engine
-      - run: node --check server.mjs
+      - run: node --check server.mjs && node --check payment-worker.mjs && node --check queue.mjs
         working-directory: agent-engine
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: frontend

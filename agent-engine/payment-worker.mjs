@@ -1,3 +1,4 @@
+import {runGenerationSchemaRelease} from "./protocol-fee-generation-schema.mjs";
 import {diagnoseHistoricalPrivyHandoff} from "./standard-privy-handoff.mjs";
 import {runCoordinatedPrivyPilot,reviewPrivyPilotBudget} from "./standard-privy-coordinated-pilot.mjs";
 import {inspectPrivyWorkerConfig} from "./standard-privy-worker-config-audit.mjs";
@@ -69,6 +70,13 @@ async function runDryRun(){
 for(const s of ["SIGINT","SIGTERM"])process.on(s,()=>{stop=true;});
 try{
  if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
+ // Explicit schema-only release. Default disabled. Do not enter the
+ // regular worker loop if the requested migration cannot be verified.
+ if(process.env.VERION_GENERATION_SCHEMA_INSTALL_ENABLED==="true"){
+  const schema=await runGenerationSchemaRelease({pool,provider,env:process.env});
+  console.log("VERION generation schema release",JSON.stringify(schema));
+  if(schema.status!=="generation_schema_installed_frozen")throw Error("Generation schema release blocked");
+ }
  if(process.env.STANDARD_PRIVY_HISTORICAL_DIAGNOSTIC_ENABLED==="true")console.log("VERION Privy historical diagnostic",JSON.stringify(await diagnoseHistoricalPrivyHandoff({pool,provider})));
  if(process.env.STANDARD_PRIVY_WORKER_CONFIG_AUDIT_ENABLED==="true")console.log("VERION Privy worker config",JSON.stringify(inspectPrivyWorkerConfig(process.env,"payment")));
  // Opt-in observational check using existing Railway credentials. No AA

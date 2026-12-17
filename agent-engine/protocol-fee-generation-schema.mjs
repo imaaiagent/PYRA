@@ -76,3 +76,15 @@ export async function installGenerationSchemaOnly({pool,env={},mode="plan"}={}){
   return {...closed,status:"generation_schema_installed_frozen",schemaOnly:true,tableCount:tables.length};
  }catch{if(c)await c.query("ROLLBACK").catch(()=>{});return {...closed,status:"generation_schema_install_blocked",schemaOnly:true};}finally{c?.release();}
 }
+
+ // Payment-worker entrypoint. A disabled release must not touch RPC or DB.
+ export async function runGenerationSchemaRelease({pool,provider,env={}}={}){
+  const disabled={...closed,status:"generation_schema_release_disabled",schemaOnly:true};
+  const blocked={...closed,status:"generation_schema_install_blocked",schemaOnly:true};
+  if(env.VERION_GENERATION_SCHEMA_INSTALL_ENABLED!=="true")return disabled;
+  if(env.VERION_GENERATION_SCHEMA_RELEASE!=="schema-only-v1"||env.RAILWAY_SERVICE_NAME!=="nevocops-payment-worker"||env.SETTLEMENT_PAUSED!=="true"||env.PAYMENT_EXECUTION_ENABLED!=="false"||env.SETTLEMENT_EXECUTION_ENABLED!=="false"||env.VERION_GENERATION_EXECUTION_ENABLED==="true")return blocked;
+  try{
+   if((await provider.getNetwork()).chainId!==4663n)return blocked;
+   return await installGenerationSchemaOnly({pool,env,mode:"production_schema_only"});
+  }catch{return blocked;}
+ }
