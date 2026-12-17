@@ -1,3 +1,5 @@
+import {generateKeyPairSync,createHash} from "node:crypto";
+import {storeGenerationReviewVoucher,consumeGenerationReviewVoucher} from "./protocol-fee-generation-handoff.mjs";
 import {reviewGenerationReceipt,reconcileGenerationAccountingReview} from "./protocol-fee-generation-receipt.mjs";
 import {recordGenerationReviewAttempt} from "./protocol-fee-generation-attempt.mjs";
 import {reviewStoredGenerationAuthorization,reviewStoredGenerationEnvelope} from "./protocol-fee-generation-authorization.mjs";
@@ -110,6 +112,42 @@ test("combined owner preview binds exact job and caps to one deadline, without i
  prior=false;
  assert.equal((await recordGenerationReviewAttempt({...claimArgs,verifierSignature:await verifier.signTypedData(typed.domain,typed.types,typed.message)})).status,"generation_attempt_blocked");assert.equal(inserted,1);
  assert.equal((await recordGenerationReviewAttempt({...claimArgs,env:{...fixtureEnv,NODE_ENV:"production"}})).status,"generation_attempt_blocked");assert.equal(inserted,1);
+ // Encrypted handoff from the verifier to payment role. Disposable RSA key,
+ // no signer or RPC call, no caller-supplied verifier signature on consumption.
+ const keys=generateKeyPairSync("rsa",{modulusLength:3072,publicExponent:65537});
+ const publicKey=keys.publicKey.export({type:"spki",format:"pem"}),privateKey=keys.privateKey.export({type:"pkcs8",format:"pem"});
+ const keyDigest="0x"+createHash("sha256").update(keys.publicKey.export({type:"spki",format:"der"})).digest("hex");
+ let packetRow=null,claims=0;
+ const handoffClient={query:async(sql,params)=>{
+  if(sql.startsWith("SELECT a.job_id")||sql==="SELECT current_database() AS name")return storedClient(stored).query(sql,params);
+  if(sql.startsWith("SELECT package FROM"))return {rows:[{package:freshPkg}]};
+  if(sql.startsWith("SELECT * FROM nevo_robinhood.protocol_fee_generation_vouchers"))return {rows:packetRow?[packetRow]:[]};
+  if(sql.startsWith("SELECT job_id FROM nevo_robinhood.protocol_fee_generation_attempts"))return {rows:claims?[{job_id:t.jobId}]:[]};
+  if(sql.startsWith("INSERT INTO nevo_robinhood.protocol_fee_generation_vouchers")){
+   assert.equal(packetRow,null);
+   packetRow={job_id:params[0],proof_digest:params[1],voucher_digest:params[2],key_digest:params[3],packet:params[4],issued_at:params[5]};return {rowCount:1};
+  }
+  if(sql.startsWith("INSERT INTO nevo_robinhood.protocol_fee_generation_attempts")){
+   assert.equal(params[3],keccak256(unsigned));claims++;return {rowCount:1};
+  }
+  return {rows:[]};
+ },release(){}};
+ const handoffPool={options:{connectionString:fixtureUrl},connect:async()=>handoffClient};
+ const handoffBase={pool:handoffPool,jobId:t.jobId,owner:owner.address,now:1322,keyDigest};
+ const issueArgs={...handoffBase,env:{...fixtureEnv,STANDARD_PRIVY_HANDOFF_ROLE:"verifier"},publicKey,verifierSignature:voucherSig};
+ const takeArgs={...handoffBase,env:{...fixtureEnv,STANDARD_PRIVY_HANDOFF_ROLE:"payment"},privateKey,quote:{gasLimit:"100000",maxFeePerGas:"10000000",maxPriorityFeePerGas:"1000000"},observation:envelopeObservation};
+ assert.equal((await consumeGenerationReviewVoucher(takeArgs)).status,"generation_handoff_blocked");
+ assert.equal((await storeGenerationReviewVoucher({...issueArgs,env:takeArgs.env})).status,"generation_handoff_blocked");
+ assert.equal((await storeGenerationReviewVoucher({...issueArgs,verifierSignature:await verifier.signTypedData(typed.domain,typed.types,typed.message)})).status,"generation_handoff_blocked");
+ const issued=await storeGenerationReviewVoucher(issueArgs);
+ assert.equal(issued.status,"generation_review_voucher_stored");assert.equal(Object.hasOwn(issued,"packet"),false);assert.equal(packetRow.packet.ciphertext.length,512);
+ assert.equal((await consumeGenerationReviewVoucher({...takeArgs,env:issueArgs.env})).status,"generation_handoff_blocked");
+ assert.equal((await consumeGenerationReviewVoucher({...takeArgs,keyDigest:"0x"+"22".repeat(32)})).status,"generation_handoff_blocked");
+ assert.equal((await consumeGenerationReviewVoucher({...takeArgs,quote:{...takeArgs.quote,maxFeePerGas:"100000001"}})).status,"generation_attempt_blocked");
+ assert.equal(claims,0);
+ assert.equal((await consumeGenerationReviewVoucher(takeArgs)).status,"generation_review_attempt_recorded");
+ assert.equal((await consumeGenerationReviewVoucher(takeArgs)).status,"generation_attempt_requires_reconciliation");assert.equal(claims,1);
+
  // Receipt review reuses actual historical proofs. No hash is never treated
  // as permission to resubmit; wrong-generation hashes and RPCs fail closed.
  const receiptClaim={job_id:t.jobId,generation:2,proof_digest:fresh.terms.proofDigest,voucher_digest:fresh.voucherDigest,envelope_digest:keccak256(unsigned),gas_wallet:binding.gasWallet,nonce:"0",maximum_network_fee_wei:envelope.maximumNetworkFeeWei,transaction_value_wei:t.feeWei,prepared_at:"1322"};
