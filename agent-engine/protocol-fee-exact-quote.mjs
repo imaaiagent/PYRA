@@ -36,30 +36,45 @@ export async function observeExactFeeQuote({provider,candidate,authorization,ver
  stage="chain";
  if(keccak256(await provider.getCode(d.routeAddress,head.number))!==d.routeCodeHash||keccak256(await provider.getCode(d.router,head.number))!==d.routerCodeHash||await provider.getCode(b.gasWallet,head.number)!=="0x")throw deny();
  stage="simulation_and_freshness";
- return await quoteVerifiedFeeCall({provider,head,b,c,t,proof,verifierSignature,deadline});
+ return await quoteVerifiedFeeCall({provider,head,b,c,t,proof,verifierSignature,deadline,allowNativeEstimate:env.VERION_PROTOCOL_FEE_NATIVE_ESTIMATE_ENABLED==="true"});
  }catch{return {...closed,status:"exact_fee_quote_blocked",stage};}
 }
 
 // Internal read-only RPC boundary. Only the authorization- and code-checked
 // wrapper above is an entrypoint for operator diagnostics. Exported for mock
 // RPC tests; inputs are not accepted from a public API. No execution authority.
-export async function quoteVerifiedFeeCall({provider,head,b,c,t,proof,verifierSignature,deadline}){
+export async function quoteVerifiedFeeCall({provider,head,b,c,t,proof,verifierSignature,deadline,allowNativeEstimate=false}){
  const [nonce,pendingNonce,balance,feeData]=await Promise.all([provider.getTransactionCount(b.gasWallet,"latest"),provider.getTransactionCount(b.gasWallet,"pending"),provider.getBalance(b.gasWallet,head.number),provider.getFeeData()]);
  if(!Number.isSafeInteger(nonce)||nonce<0||nonce!==pendingNonce||typeof head.baseFeePerGas!=="bigint"||head.baseFeePerGas<=0n)throw deny();
  const data=route.encodeFunctionData("settleWithFee",[t.message,verifierSignature]),value=BigInt(proof.feeWei);
 
  const tag=toQuantity(head.number),call={from:b.gasWallet,to:d.routeAddress,data,value:toQuantity(value)};
  const raw=await provider.send("eth_call",[call,tag]);if(raw!=="0x")throw deny();
- const estimateRaw=await provider.send("eth_call",[{from:b.gasWallet,to:"0x00000000000000000000000000000000000000c8",value:toQuantity(value),data:node.encodeFunctionData("gasEstimateComponents",[d.routeAddress,false,data])},tag]);
- const [total,parent,base]=node.decodeFunctionResult("gasEstimateComponents",estimateRaw);
- const rpcEstimate=BigInt(await provider.send("eth_estimateGas",[call,tag]));
- if(base!==head.baseFeePerGas||total<21000n||parent>total||rpcEstimate<21000n)throw deny();
- // Take the larger estimate; both are only point-in-time observations.
- const plan=planExactFeeEnvelope({gasEstimate:total>rpcEstimate?total:rpcEstimate,parentGas:parent,baseFee:base,feeData,maxGasWei:BigInt(c.maxGasWei),balanceWei:balance,feeWei:value});
+ // Arbitrum native estimate includes both L2 execution and L1 posting.
+ // NodeInterface is a supplementary breakdown. Default still requires
+ // both; alternative release must be explicitly enabled and independently
+ // reviewed. A decoded contradiction is never treated as unavailability.
+ let components=null,estimateRaw;
+ try{estimateRaw=await provider.send("eth_call",[{from:b.gasWallet,to:"0x00000000000000000000000000000000000000c8",value:toQuantity(value),data:node.encodeFunctionData("gasEstimateComponents",[d.routeAddress,false,data])},tag]);}
+ catch{if(!allowNativeEstimate)throw deny();}
+ if(estimateRaw!==undefined&&estimateRaw!=="0x"){
+  const [total,parent,base]=node.decodeFunctionResult("gasEstimateComponents",estimateRaw);
+  if(base!==head.baseFeePerGas||total<21000n||parent>total)throw deny();
+  components={total,parent,base};
+ }else if(!allowNativeEstimate)throw deny();
+ const estimateText=await provider.send("eth_estimateGas",[call,tag]);
+ if(typeof estimateText!=="string"||!/^0x(?:0|[1-9a-f][0-9a-f]*)$/.test(estimateText)||estimateText.length>66)throw deny();
+ const rpcEstimate=BigInt(estimateText);
+ if(rpcEstimate<21000n)throw deny();
+ // Unknown parent breakdown is not a zero parent charge: native total
+ // already includes it. Do not subtract parent gas from either estimate.
+ const estimate=components&&components.total>rpcEstimate?components.total:rpcEstimate;
+ const plan=planExactFeeEnvelope({gasEstimate:estimate,parentGas:components?.parent??0n,baseFee:head.baseFeePerGas,feeData,maxGasWei:BigInt(c.maxGasWei),balanceWei:balance,feeWei:value});
+ const estimationMethod=components?"native_and_node_components":"native_total_only";
 
  const tip=await provider.getBlock("latest");
  if(!tip?.hash||tip.number<head.number||tip.timestamp<head.timestamp||tip.timestamp-head.timestamp>15||tip.timestamp>=deadline||(await provider.getBlock(head.number))?.hash!==head.hash||await provider.getTransactionCount(b.gasWallet,"latest")!==nonce||await provider.getTransactionCount(b.gasWallet,"pending")!==nonce||await provider.getBalance(b.gasWallet,"latest")!==balance||await provider.getBalance(b.gasWallet,"pending")!==balance||(await provider.getNetwork()).chainId!==4663n)throw deny();
  if(!plan.covered||BigInt(c.rewardWei)+plan.maximumWalletDebitWei>BigInt(proof.maxTotalWei))return {...closed,status:"exact_fee_budget_blocked",gasBudgetCovered:plan.gasBudgetCovered,walletBalanceCovered:plan.walletBalanceCovered};
  const unsigned=Transaction.from({type:2,chainId:4663,to:d.routeAddress,data,value,nonce,gasLimit:plan.gasLimit,maxFeePerGas:plan.maxFeePerGas,maxPriorityFeePerGas:plan.maxPriorityFeePerGas,accessList:[]}).unsignedSerialized;
- return {...closed,status:"exact_fee_quote_observed",jobId:c.jobId,block:head.number,blockHash:head.hash,voucherDigest:t.digest,proofDigest:proof.proofDigest,envelopeDigest:keccak256(unsigned),gasLimit:String(plan.gasLimit),maxFeePerGas:String(plan.maxFeePerGas),maxPriorityFeePerGas:String(plan.maxPriorityFeePerGas),maximumNetworkFeeWei:String(plan.maximumNetworkFeeWei),maximumWalletDebitWei:String(plan.maximumWalletDebitWei),feeWei:proof.feeWei,nonce,quoteIsPointInTime:true};
+ return {...closed,status:"exact_fee_quote_observed",jobId:c.jobId,block:head.number,blockHash:head.hash,voucherDigest:t.digest,proofDigest:proof.proofDigest,envelopeDigest:keccak256(unsigned),gasLimit:String(plan.gasLimit),maxFeePerGas:String(plan.maxFeePerGas),maxPriorityFeePerGas:String(plan.maxPriorityFeePerGas),maximumNetworkFeeWei:String(plan.maximumNetworkFeeWei),maximumWalletDebitWei:String(plan.maximumWalletDebitWei),feeWei:proof.feeWei,nonce,quoteIsPointInTime:true,estimationMethod,parentGasBreakdownAvailable:components!==null};
 }

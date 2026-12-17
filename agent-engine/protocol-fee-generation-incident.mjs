@@ -64,17 +64,35 @@ export async function observeGenerationIncident({pool,provider,env={}}={}){
  stage="historical_route_simulation";
  if(await provider.send("eth_call",[call,tag])!=="0x")throw deny();
  observed.historicalRouteSimulationPassed=true;
- stage="historical_node_estimate";
- const raw=await provider.send("eth_call",[{from:wallet,to:"0x00000000000000000000000000000000000000c8",value,data:node.encodeFunctionData("gasEstimateComponents",[d.routeAddress,false,data])},tag]);
- const [total,parent,base]=node.decodeFunctionResult("gasEstimateComponents",raw);
- if(total<21000n||parent>total||base!==at.baseFeePerGas)throw deny();
- observed.historicalNodeGas=String(total);observed.historicalParentGas=String(parent);observed.historicalBaseFeeWei=String(base);
- stage="historical_rpc_estimate";
- const estimate=BigInt(await provider.send("eth_estimateGas",[call,tag]));
- if(estimate<21000n)throw deny();
- const padded=((estimate>total?estimate:total)*120n+99n)/100n;
- observed.historicalPaddedGas=String(padded);observed.historicalMinimumNetworkFeeWei=String(padded*base);observed.historicalMinimumWithinCap=padded*base<=BigInt(pkg.consent.maxGasWei);
+ stage="historical_estimates";
+ // Collect both results independently. No error message or raw RPC
+ // response is logged: the calldata contains a historical voucher.
+ let total=null;
+ try{
+  const raw=await provider.send("eth_call",[{from:wallet,to:"0x00000000000000000000000000000000000000c8",value,data:node.encodeFunctionData("gasEstimateComponents",[d.routeAddress,false,data])},tag]);
+  if(raw==="0x"){observed.nodeEstimateStatus="empty_response";}
+  else{
+   const [units,parent,base]=node.decodeFunctionResult("gasEstimateComponents",raw);
+   observed.historicalNodeGas=String(units);observed.historicalParentGas=String(parent);observed.historicalNodeBaseFeeWei=String(base);
+   if(units<21000n||parent>units)observed.nodeEstimateStatus="invalid_components";
+   else if(base!==at.baseFeePerGas)observed.nodeEstimateStatus="base_fee_mismatch";
+   else{total=units;observed.nodeEstimateStatus="observed";}
+  }
+ }catch{observed.nodeEstimateStatus="rpc_or_decode_failed";}
+ observed.historicalBaseFeeWei=at.baseFeePerGas===null?null:String(at.baseFeePerGas);
+ try{
+  const raw=await provider.send("eth_estimateGas",[call,tag]);
+  if(typeof raw!=="string"||!/^0x(?:0|[1-9a-f][0-9a-f]*)$/.test(raw)||raw.length>66)throw deny();
+  const estimate=BigInt(raw);
+  if(estimate<21000n||typeof at.baseFeePerGas!=="bigint"||at.baseFeePerGas<=0n)throw deny();
+  observed.nativeEstimateStatus="observed";observed.historicalNativeGas=String(estimate);
+  const padded=((total!==null&&total>estimate?total:estimate)*120n+99n)/100n;
+  const minimum=(at.baseFeePerGas*125n+99n)/100n;
+  observed.historicalPaddedGas=String(padded);observed.historicalMinimumNetworkFeeWei=String(padded*at.baseFeePerGas);
+  observed.historicalMinimumWithHeadroomWei=String(padded*minimum);
+  observed.historicalMinimumWithinCap=padded*minimum<=BigInt(pkg.consent.maxGasWei);
+ }catch{observed.nativeEstimateStatus="rpc_or_validation_failed";}
  if((await provider.getBlock(at.number))?.hash!==at.hash)throw deny();
- return {...closed,...observed,status:"incident_historical_simulation_observed"};
+ return {...closed,...observed,status:"incident_historical_estimates_observed"};
  }catch{return {...closed,...observed,status:"incident_observation_blocked",stage};}finally{if(c){await c.query("ROLLBACK").catch(()=>{});c.release();}}
 }
