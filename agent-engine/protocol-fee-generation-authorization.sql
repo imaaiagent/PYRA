@@ -39,7 +39,7 @@ BEGIN
  OR NEW.package#>>'{ownerReview,expiresAt}' IS DISTINCT FROM p.deadline::text
  OR NEW.package#>>'{consent,expiresAt}' IS DISTINCT FROM p.deadline::text
  OR NEW.package#>>'{consent,jobId}' IS DISTINCT FROM NEW.job_id::text
- OR (NEW.package->'consent'-'expiresAt') IS DISTINCT FROM (r.consent-'expiresAt')
+ OR ((NEW.package->'consent')-'expiresAt') IS DISTINCT FROM (r.consent-'expiresAt')
  OR NEW.package->'feeTerms' IS DISTINCT FROM r.fee_terms
  OR NEW.package#>'{ownerReview,binding}' IS DISTINCT FROM w.binding
  OR NEW.package#>'{ownerReview,legacy}' IS DISTINCT FROM w.legacy_identity
