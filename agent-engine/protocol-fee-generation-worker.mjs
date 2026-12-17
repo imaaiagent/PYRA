@@ -1,0 +1,59 @@
+// Exact-job successor worker. No automatic activation or retry of attempts.
+import {readFileSync} from "node:fs";
+import {Wallet,getAddress} from "ethers";
+import {feeRouteIdentity as d,verifyFeeRouteRelease} from "./protocol-fee-release.mjs";
+import {prepareRouterCandidate,routerTypedData} from "./router-settlement.mjs";
+import {observeFeeRewardBudget} from "./protocol-fee-reward-budget.mjs";
+import {probeFeeWalletIdentity} from "./protocol-fee-wallet-binding.mjs";
+import {encryptFeeVoucher,decryptFeeVoucher} from "./protocol-fee-verifier-handoff.mjs";
+import {generationWorkerGate,readLiveGenerationScope,assertGenerationNoExecution,assertGenerationSchemaReady} from "./protocol-fee-generation-live-scope.mjs";
+import {executeOneShotFeePilot} from "./protocol-fee-one-shot-pilot.mjs";
+const t=JSON.parse(readFileSync(new URL("./protocol-fee-pilot-target.json",import.meta.url)));
+const addr=x=>getAddress(x).toLowerCase(),deny=()=>Error("Generation worker blocked");
+const closed={paymentAuthorized:false,broadcast:false,retryAllowed:false,executionReady:false};
+export async function runGenerationWorkerTick({pool,provider,role,env={},clock=Date.now,fetchImpl=globalThis.fetch}={}){
+ if(!generationWorkerGate({pool,env,role}))return {...closed,status:"generation_worker_disabled"};
+ let c;
+ try{
+  c=await pool.connect();await c.query(role==="verifier"?"BEGIN":"BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+  await c.query("SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='15s'; SET LOCAL idle_in_transaction_session_timeout='45s'");
+  if(role==="verifier")await c.query("SELECT pg_advisory_xact_lock(4663,8135)");
+  await assertGenerationSchemaReady(c,env);
+  const {rows:[attempt]}=await c.query("SELECT job_id FROM nevo_robinhood.protocol_fee_generation_attempts WHERE job_id=$1",[t.jobId]);
+  if(attempt)return {...closed,status:"generation_attempt_requires_reconciliation"};
+  const now=Math.floor(clock()/1000),s=await readLiveGenerationScope({client:c,env,now});
+  if(!s)return {...closed,status:"generation_worker_waiting_authorization"};
+  await assertGenerationNoExecution(c);
+  const {pkg,identity}=s,b=identity.binding;
+  const {rows:[v]}=await c.query("SELECT * FROM nevo_robinhood.protocol_fee_generation_vouchers WHERE job_id=$1",[t.jobId]);
+  const typed=routerTypedData({routerAddress:d.router,job:{id:t.jobId,payer_agent:t.payerAgent,worker_agent:t.workerAgent,reward_wei:t.rewardWei,result_digest:t.evidenceDigest.slice(2)},epoch:pkg.epoch,deadline:pkg.deadline});
+  const terms={jobId:t.jobId,proofDigest:s.reservation.proof_digest,voucherDigest:s.reservation.voucher_digest,keyDigest:env.STANDARD_PRIVY_HANDOFF_KEY_DIGEST};
+  if(typed.digest!==terms.voucherDigest)throw deny();
+  if(role==="payment"){
+   if(!v)return {...closed,status:"generation_worker_waiting_voucher"};
+   if(v.proof_digest!==terms.proofDigest||v.voucher_digest!==terms.voucherDigest||v.key_digest!==terms.keyDigest||Number(v.issued_at)>now)throw deny();
+   const verifierSignature=decryptFeeVoucher({typed,verifier:pkg.consent.verifier,privateKey:env.STANDARD_PRIVY_HANDOFF_PRIVATE_KEY,terms,packet:v.packet});
+   await c.query("ROLLBACK");c.release();c=null;
+   // The one-shot routine reacquires the shared lock, checks exact
+   // canonical evidence, provider policy, owner cap and nonce, then journals
+   // an attempt and signed hash before any single broadcast.
+   return await executeOneShotFeePilot({pool,provider,verifierSignature,approval:pkg.approval,env,clock,fetchImpl,generation:2});
+  }
+  if(v)return {...closed,status:"generation_worker_voucher_already_recorded"};
+  if(pkg.deadline-now<=60)throw deny();
+  await verifyFeeRouteRelease(provider);
+  const {rows:[job]}=await c.query("SELECT status,approval_signature FROM nevo_robinhood.jobs WHERE id=$1 FOR UPDATE",[t.jobId]);
+  if(job?.status!=="pending"||job.approval_signature!==null)throw deny();
+  const candidate=await prepareRouterCandidate({pool:c,provider,routerAddress:d.router,routerCodeHash:d.routerCodeHash,vaultAddress:d.vault,jobId:t.jobId,sessionOwner:b.owner,deadline:pkg.deadline});
+  const verifier=new Wallet(env.ROUTER_VERIFIER_PRIVATE_KEY);
+  if(candidate.typed.digest!==typed.digest||addr(candidate.verifier)!==addr(verifier.address)||addr(pkg.consent.verifier)!==addr(verifier.address)||addr(env.ROUTER_VERIFIER_ADDRESS)!==addr(verifier.address)||(await observeFeeRewardBudget({provider,candidate})).status!=="reward_budget_observed")throw deny();
+  const snapshot=await probeFeeWalletIdentity({binding:b,legacy:identity.legacy,provider,env:{...env,VERION_PROTOCOL_FEE_WALLET_PROBE_ENABLED:"true"},fetchImpl});
+  const tip=await provider.getBlock("latest"),issuedAt=Math.floor(clock()/1000);
+  if(snapshot.status!=="fee_wallet_identity_observed"||snapshot.snapshotsMatch!==true||!tip?.hash||tip.timestamp<candidate.head.timestamp||tip.timestamp-candidate.head.timestamp>15||pkg.deadline-issuedAt<=60||pkg.deadline-tip.timestamp<=60||(await provider.getBlock(candidate.head.number))?.hash!==candidate.head.hash||await provider.getTransactionCount(b.gasWallet,"latest")!==pkg.approval.terms.nonce||await provider.getTransactionCount(b.gasWallet,"pending")!==pkg.approval.terms.nonce)throw deny();
+  const signature=await verifier.signTypedData(typed.domain,typed.types,typed.message);
+  const packet=encryptFeeVoucher({typed,verifier:verifier.address,signature,publicKey:env.STANDARD_PRIVY_HANDOFF_PUBLIC_KEY,terms});
+  await c.query("INSERT INTO nevo_robinhood.protocol_fee_generation_vouchers(job_id,proof_digest,voucher_digest,key_digest,packet,issued_at) VALUES($1,$2,$3,$4,$5,$6)",[t.jobId,terms.proofDigest,terms.voucherDigest,terms.keyDigest,packet,issuedAt]);
+  await c.query("COMMIT");
+  return {...closed,status:"generation_worker_voucher_recorded"};
+ }catch{return {...closed,status:"generation_worker_blocked"};}finally{if(c){await c.query("ROLLBACK").catch(()=>{});c.release();}}
+}

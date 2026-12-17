@@ -1,3 +1,4 @@
+import {runGenerationWorkerTick} from "./protocol-fee-generation-worker.mjs";
 import {runGenerationSchemaRelease} from "./protocol-fee-generation-schema.mjs";
 import {diagnoseHistoricalPrivyHandoff} from "./standard-privy-handoff.mjs";
 import {runCoordinatedPrivyPilot,reviewPrivyPilotBudget} from "./standard-privy-coordinated-pilot.mjs";
@@ -143,7 +144,13 @@ try{
 
  let nextCoordinatedPrivy=0,lastCoordinatedPrivyStatus="";
  if(process.env.STANDARD_PRIVY_PILOT_BUDGET_REVIEW_ENABLED==="true")console.log("VERION Privy pilot budget",JSON.stringify(await reviewPrivyPilotBudget({provider})));
+ let nextGenerationTick=0,lastGenerationStatus="";
  while(!stop){
+ if(process.env.VERION_GENERATION_WORKER_ENABLED==="true"&&Date.now()>=nextGenerationTick){
+  nextGenerationTick=Date.now()+5000;
+  const result=await runGenerationWorkerTick({pool,provider:provider,role:"payment",env:process.env});
+  if(result.status!==lastGenerationStatus){console.log("VERION generation worker:",result.status);lastGenerationStatus=result.status;}
+ }
  if(process.env.STANDARD_PRIVY_COORDINATED_PILOT_ENABLED==="true"&&Date.now()>=nextCoordinatedPrivy){
  nextCoordinatedPrivy=Date.now()+5000;
  const result=await runCoordinatedPrivyPilot({pool,provider:provider,role:"payment"});

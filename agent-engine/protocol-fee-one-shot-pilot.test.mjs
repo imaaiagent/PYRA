@@ -51,3 +51,18 @@ test("pinned live transport formats exact authenticated request using disposable
  const wrong=await Wallet.createRandom().signTransaction(tx);
  assert.throws(()=>verifyFeeTransportResponse({binding,unsigned,httpStatus:200,response:{method:"eth_signTransaction",data:{signed_transaction:wrong}}}));
 });
+
+import {runGenerationWorkerTick} from "./protocol-fee-generation-worker.mjs";
+import {generationWorkerGate} from "./protocol-fee-generation-live-scope.mjs";
+test("successor worker never accesses RPC, DB or signer when release gates or role are missing",async()=>{
+ let calls=0;const fail=()=>{calls++;throw Error("unexpected access")};
+ const url="postgresql://fixture@postgres-f-so.railway.internal/railway";
+ const env={VERION_GENERATION_WORKER_ENABLED:"true",VERION_GENERATION_EXECUTION_RELEASE:"generation2-exact-job-v1",SETTLEMENT_PAUSED:"true",PAYMENT_EXECUTION_ENABLED:"false",SETTLEMENT_EXECUTION_ENABLED:"false",STANDARD_PRIVY_CREDENTIAL_SCOPE:"read_only",STANDARD_PRIVY_HANDOFF_ROLE:"payment",RAILWAY_SERVICE_NAME:"nevocops-payment-worker",VERION_PROTOCOL_FEE_TEST_JOB_ID:target.jobId,VERION_PROTOCOL_FEE_WALLET_ADDRESS:target.feeWalletAddress,ROBINHOOD_DATABASE_URL:url,STANDARD_PRIVY_HANDOFF_PRIVATE_KEY:"fixture",VERION_PROTOCOL_FEE_RUNTIME_AUTH_KEY:"fixture",VERION_PROTOCOL_FEE_RUNTIME_APP_SECRET:"fixture"};
+ const pool={options:{connectionString:url},connect:fail},provider={getNetwork:fail,broadcastTransaction:fail};
+ assert.equal(generationWorkerGate({pool,env,role:"payment"}),true);
+ for(const patch of [{VERION_GENERATION_WORKER_ENABLED:"false"},{VERION_GENERATION_EXECUTION_RELEASE:"wrong"},{SETTLEMENT_PAUSED:"false"},{ROUTER_VERIFIER_PRIVATE_KEY:"wrong-role"},{VERION_PROTOCOL_FEE_ONE_SHOT_ENABLED:"true"},{VERION_GENERATION_SCHEMA_INSTALL_ENABLED:"true"}]){
+  const r=await runGenerationWorkerTick({pool,provider,role:"payment",env:{...env,...patch},fetchImpl:fail});assert.equal(r.status,"generation_worker_disabled");assert.equal(r.broadcast,false);
+ }
+ assert.equal((await runGenerationWorkerTick({pool,provider,role:"verifier",env,fetchImpl:fail})).status,"generation_worker_disabled");
+ assert.equal(calls,0);
+});
