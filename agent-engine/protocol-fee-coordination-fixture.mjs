@@ -45,6 +45,8 @@ export async function tickFixtureCoordination({pool,jobId,role,env={},clock,adap
  try{
   // Only fixture results are accepted; real signatures, ciphertext and RPC
   // payloads are never handled by this test coordinator.
+  const effectTime=clock();
+  if(!Number.isSafeInteger(effectTime)||effectTime<now||current.scope.deadline-effectTime<stage.runway)deny();
   const result=await adapters[stage.adapter]({scope:{...current.scope}});
   if(!result||result.fixture!==true||result.ok!==true||Object.keys(result).sort().join(",")!==(stage.adapter==="dispatch"?"fixture,ok,txHash":"fixture,ok"))deny();
   if(stage.adapter==="dispatch"&&!digest(result.txHash))deny();
