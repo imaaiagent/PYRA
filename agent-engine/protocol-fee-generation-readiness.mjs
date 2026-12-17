@@ -37,15 +37,23 @@ export async function observeGenerationReadiness({pool,provider,role,env={},fetc
    stage="verifier_identity";
    if(addr(new Wallet(env.ROUTER_VERIFIER_PRIVATE_KEY).address)!==addr(s.candidate.verifier)||addr(env.ROUTER_VERIFIER_ADDRESS)!==addr(s.candidate.verifier)||env.STANDARD_PRIVY_RUNTIME_APP_SECRET)throw deny();
   }else{
-   stage="runtime_quorum";
+   // Classify the failure without returning keys, hashes of keys, raw
+   // provider responses, or credentials. Preserve every existing check.
+   stage="runtime_key_format";
    const fingerprint=k=>createPublicKey(parsePrivyAuthorizationKey(k)).export({format:"der",type:"spki"}).toString("base64");
    const fp=fingerprint(env.VERION_PROTOCOL_FEE_RUNTIME_AUTH_KEY),secret=env.VERION_PROTOCOL_FEE_RUNTIME_APP_SECRET;
+   stage="runtime_key_separation";
    for(const other of [env.STANDARD_PRIVY_RUNTIME_AUTH_KEY,env.STANDARD_PRIVY_POLICY_ADMIN_AUTH_KEY])if(other&&fingerprint(other)===fp)throw deny();
+   stage="runtime_secret_separation";
    if(!secret||secret===env.STANDARD_PRIVY_READONLY_APP_SECRET||secret===env.STANDARD_PRIVY_RUNTIME_APP_SECRET)throw deny();
+   stage="runtime_quorum_request";
    const headers={Authorization:"Basic "+Buffer.from(b.appId+":"+secret).toString("base64"),"privy-app-id":b.appId,Accept:"application/json"};
    const response=await fetchImpl("https://api.privy.io/v1/key_quorums/"+b.signerId,{method:"GET",headers,redirect:"error",signal:AbortSignal.timeout(10000)});
-   if(!response.ok)throw deny();const raw=await response.text();if(Buffer.byteLength(raw)>65536)throw deny();
-   const q=JSON.parse(raw);if(q.id!==b.signerId||q.authorization_threshold!==1||!Array.isArray(q.public_keys)||q.public_keys.length!==1||q.public_keys[0]!==fp)throw deny();
+   if(!response.ok){stage=response.status===401?"runtime_quorum_unauthenticated":response.status===403?"runtime_quorum_forbidden":response.status===404?"runtime_quorum_not_found":"runtime_quorum_http_error";throw deny();}
+   stage="runtime_quorum_response";const raw=await response.text();if(Buffer.byteLength(raw)>65536)throw deny();
+   const q=JSON.parse(raw);
+   stage="runtime_quorum_identity";if(q.id!==b.signerId||q.authorization_threshold!==1||!Array.isArray(q.public_keys)||q.public_keys.length!==1)throw deny();
+   stage="runtime_quorum_public_key";if(q.public_keys[0]!==fp)throw deny();
   }
   stage="freshness";const tip=await provider.getBlock("latest");
   if(!tip?.hash||tip.timestamp<s.candidate.head.timestamp||tip.timestamp-s.candidate.head.timestamp>15||(await provider.getBlock(s.candidate.head.number))?.hash!==s.candidate.head.hash||await provider.getTransactionCount(b.gasWallet,"latest")!==0||await provider.getTransactionCount(b.gasWallet,"pending")!==0)throw deny();
