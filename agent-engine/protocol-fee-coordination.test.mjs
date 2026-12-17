@@ -1,3 +1,4 @@
+import {installGenerationSchemaOnly} from "./protocol-fee-generation-schema.mjs";
 import {Wallet,id} from "ethers";
 import {generateKeyPairSync} from "node:crypto";
 import {feeRouteIdentity as d} from "./protocol-fee-release.mjs";
@@ -415,6 +416,20 @@ test("additive generation review migration preserves legacy SQL guards and accou
    }
    assert.deepEqual((await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_reservations WHERE job_id=$1",[t.jobId])).rows,before);
    assert.equal((await pool.query("SELECT status FROM nevo_robinhood.jobs WHERE id=$1",[t.jobId])).rows[0].status,"pending");
+
+   // Install the actual bundled schema in the disposable DB as a single
+   // transaction and verify the schema-only freeze, without changing rows.
+   const plan=await installGenerationSchemaOnly();
+   assert.equal(plan.status,"generation_schema_plan");assert.equal(plan.tables.length,7);
+   const installArgs={pool,env,mode:"fixture"};
+   const installed=await installGenerationSchemaOnly(installArgs);
+   assert.equal(installed.status,"generation_schema_installed_frozen",JSON.stringify(installed));
+   assert.equal(installed.tableCount,7);assert.equal(installed.executionReady,false);
+   await assert.rejects(()=>pool.query("INSERT INTO nevo_robinhood.protocol_fee_generation_hashes(job_id,tx_hash,envelope_digest) VALUES($1,$2,$3)",[t.jobId,hash("frozen-hash"),hash("frozen-envelope")]),/activation is disabled/);
+   assert.deepEqual((await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_reservations WHERE job_id=$1",[t.jobId])).rows,before);
+   assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.confirmed_job_payments WHERE job_id=$1",[t.jobId])).rows[0].n,0);
+   assert.equal((await installGenerationSchemaOnly(installArgs)).status,"generation_schema_installed_frozen");
+   assert.equal((await installGenerationSchemaOnly({...installArgs,mode:"production_schema_only"})).status,"generation_schema_install_blocked");
   }
 
  }finally{await pool.end();}
