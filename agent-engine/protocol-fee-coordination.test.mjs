@@ -1,3 +1,4 @@
+import {appendVersionedAuthorizationFixture,verifyVersionedAuthorization} from "./protocol-fee-versioned-authorization.mjs";
 import {activateFrozenGenerationSchema,runGenerationSchemaActivation} from "./protocol-fee-generation-activation.mjs";
 import {recoveryAuthorizationAvailable} from "./protocol-fee-browser-authorization.mjs";
 import {persistReviewedFeeOutcome} from "./protocol-fee-accounting.mjs";
@@ -428,6 +429,45 @@ test("additive generation review migration preserves legacy SQL guards and accou
    const common={pool,jobId:t.jobId,owner:owner.address,now:1322,keyDigest};
    const issued=await storeGenerationReviewVoucher({...common,env:{...env,STANDARD_PRIVY_HANDOFF_ROLE:"verifier"},publicKey,verifierSignature:voucherSig});
    assert.equal(issued.status,"generation_review_voucher_stored");
+   // Use actual signed packages and the installed Generation 2 journal.
+   // Roll back this independent lifecycle exercise so the existing
+   // Generation 2 attempt/accounting regression can still run.
+   await pool.query(sql("protocol-fee-versioned-authorization.sql"));
+   const lc=await pool.connect();
+   try{
+    await lc.query("BEGIN");
+    const makeNext=async(now,epoch)=>{
+     const typed=routerTypedData({routerAddress:d.router,job:{id:t.jobId,payer_agent:t.payerAgent,worker_agent:t.workerAgent,reward_wei:t.rewardWei,result_digest:t.evidenceDigest.slice(2)},epoch,deadline:now+300});
+     const p=buildFeeAuthorizationPreview({...args,now,candidate:{...candidate,head:{timestamp:now,number:200},typed}});
+     return {ownerReview:{binding:p.binding,legacy:p.legacy,expiresAt:p.expiresAt,signature:await owner.signMessage(p.identityMessage)},consent:p.consent,feeTerms:p.feeTerms,epoch:p.epoch,evidenceDigest:p.evidenceDigest,deadline:p.deadline,ownerSignature:await owner.signMessage(p.consentMessage),approval:{terms:p.terms,signature:await owner.signMessage(p.releaseMessage)}};
+    };
+    const readCurrent=async()=> (await lc.query("SELECT * FROM nevo_robinhood.protocol_fee_current_authorization WHERE job_id=$1",[t.jobId])).rows[0];
+    const observationFor=(prior,now)=>({fixture:true,canonical:true,confirmations:12,timestamp:now,confirmedTimestamp:now-5,block:200,confirmedBlock:189,blockHash:hash("lifecycle-head-"+now),confirmedBlockHash:hash("lifecycle-confirmed-"+now),settled:false,confirmedSettled:false,nonceLatest:0,noncePending:0,confirmedNonce:0,noExecution:true,jobStatus:"pending",approvalPresent:false,previousProofDigest:prior.proof_digest,previousVoucherDigest:prior.voucher_digest,jobId:t.jobId});
+    const prior=await readCurrent();assert.equal(prior.generation,2);
+    const pkg3=await makeNext(1640,"5"),obs3=observationFor(prior,1640);
+    const commonAppend={client:lc,env,owner:owner.address};
+    for(const patch of [{confirmedTimestamp:1620},{noncePending:1},{noExecution:false},{confirmedSettled:true},{previousProofDigest:hash("different")}]){
+     assert.equal(verifyVersionedAuthorization({prior,pkg:pkg3,owner:owner.address,observation:{...obs3,...patch},now:1640}).status,"versioned_authorization_review_blocked");
+    }
+    const v3=await appendVersionedAuthorizationFixture({...commonAppend,pkg:pkg3,observation:obs3,now:1640,expectedGeneration:2});
+    assert.equal(v3.generation,3);assert.equal(v3.broadcast,false);
+    await assert.rejects(()=>appendVersionedAuthorizationFixture({...commonAppend,pkg:pkg3,observation:obs3,now:1640,expectedGeneration:2}),/review blocked/);
+    const prior3=await readCurrent();assert.equal(prior3.proof_digest,v3.proofDigest);
+    const pkg4=await makeNext(1960,"6"),obs4=observationFor(prior3,1960);
+    const v4=await appendVersionedAuthorizationFixture({...commonAppend,pkg:pkg4,observation:obs4,now:1960,expectedGeneration:3});
+    assert.equal(v4.generation,4);assert.equal((await readCurrent()).generation,4);
+    const history=(await lc.query("SELECT generation,proof_digest FROM nevo_robinhood.protocol_fee_authorization_history WHERE job_id=$1 ORDER BY generation",[t.jobId])).rows;
+    assert.deepEqual(history.map(x=>x.generation),[2,3,4]);
+    assert.equal(history[0].proof_digest,prior.proof_digest);
+    assert.equal((await lc.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_generation_vouchers WHERE job_id=$1",[t.jobId])).rows[0].n,1);
+    await lc.query("SAVEPOINT stale_dispatch");
+    await assert.rejects(()=>lc.query("INSERT INTO nevo_robinhood.protocol_fee_generation_attempts(job_id,generation,proof_digest,voucher_digest,envelope_digest,gas_wallet,nonce,maximum_network_fee_wei,transaction_value_wei,prepared_at) VALUES($1,2,$2,$3,$4,$5,0,1000000000000,20000000000,1323)",[t.jobId,prior.proof_digest,prior.voucher_digest,hash("stale-dispatch"),binding.gasWallet.toLowerCase()]),/superseded; dispatch fenced/);
+    await lc.query("ROLLBACK TO SAVEPOINT stale_dispatch");
+    await lc.query("SAVEPOINT immutable_version");
+    await assert.rejects(()=>lc.query("DELETE FROM nevo_robinhood.protocol_fee_authorization_versions WHERE job_id=$1",[t.jobId]),/history immutable/);
+    await lc.query("ROLLBACK TO SAVEPOINT immutable_version");
+    assert.equal((await lc.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_generation_attempts WHERE job_id=$1",[t.jobId])).rows[0].n,0);
+   }finally{await lc.query("ROLLBACK");lc.release();}
    const take={...common,now:1323,env:{...env,STANDARD_PRIVY_HANDOFF_ROLE:"payment"},privateKey,quote:{gasLimit:"100000",maxFeePerGas:"10000000",maxPriorityFeePerGas:"1000000"},observation:{...envelopeObservation,now:1323}};
    const paymentRace=await Promise.all([consumeGenerationReviewVoucher(take),consumeGenerationReviewVoucher(take)]);
    assert.equal(paymentRace.filter(r=>r.status==="generation_review_attempt_recorded").length,1,JSON.stringify(paymentRace));
