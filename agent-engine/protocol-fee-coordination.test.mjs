@@ -263,6 +263,28 @@ test("additive generation review migration preserves legacy SQL guards and accou
   await pool.query(sql("protocol-fee-generation-cutover.sql"));
   const {rows:[cut]}=await pool.query("SELECT generation,state FROM nevo_robinhood.protocol_fee_generation_cutovers WHERE job_id=$1",[old.jobId]);
   assert.deepEqual(cut,{generation:2,state:"blocked_pending_worker_upgrade"});
+  // Store exact successor package against the original SQL journal. Synthetic
+  // signatures here exercise DB constraints only; cryptographic checks are
+  // separately covered by the authorization-preview test.
+  await pool.query(sql("protocol-fee-generation-authorization.sql"));
+  const {rows:[legacyReservation]}=await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_reservations WHERE job_id=$1",[old.jobId]);
+  const {rows:[legacyReview]}=await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_wallet_reviews WHERE job_id=$1",[old.jobId]);
+  const pkg={epoch:String(proposal.epoch),deadline:Number(proposal.deadline),evidenceDigest:legacyReservation.evidence_digest,consent:{...legacyReservation.consent,expiresAt:Number(proposal.deadline)},feeTerms:legacyReservation.fee_terms,ownerReview:{binding:legacyReview.binding,legacy:legacyReview.legacy_identity,expiresAt:Number(proposal.deadline),signature:sig},ownerSignature:sig,approval:{terms:{proofDigest:proposal.proof_digest,voucherDigest:proposal.voucher_digest,expiresAt:Number(proposal.deadline)},signature:sig}};
+  const save=(body=pkg,at=1322)=>pool.query("INSERT INTO nevo_robinhood.protocol_fee_generation_authorizations(job_id,generation,proof_digest,voucher_digest,package,verified_at) VALUES($1,2,$2,$3,$4,$5)",[old.jobId,proposal.proof_digest,proposal.voucher_digest,body,at]);
+  await assert.rejects(()=>save({...pkg,consent:{...pkg.consent,maxGasWei:"1"}}),/scope mismatch/);
+  await assert.rejects(()=>save({...pkg,deadline:1621}),/scope mismatch/);
+  await assert.rejects(()=>save({...pkg,ownerReview:{...pkg.ownerReview,binding:{...pkg.ownerReview.binding,gasWallet:addr}}}),/scope mismatch/);
+  await assert.rejects(()=>save(pkg,1350),/scope mismatch/);
+  const saveRace=await Promise.allSettled([save(),save()]);
+  assert.equal(saveRace.filter(x=>x.status==="fulfilled").length,1);
+  await assert.rejects(()=>pool.query("UPDATE nevo_robinhood.protocol_fee_generation_authorizations SET verified_at=1323 WHERE job_id=$1",[old.jobId]),/immutable/);
+  await assert.rejects(()=>pool.query("DELETE FROM nevo_robinhood.protocol_fee_generation_authorizations WHERE job_id=$1",[old.jobId]),/immutable/);
+  await assert.rejects(()=>pool.query("TRUNCATE nevo_robinhood.protocol_fee_generation_authorizations"),/immutable/);
+  await pool.query(sql("protocol-fee-generation-authorization.sql"));
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_generation_authorizations")).rows[0].n,1);
+  await assert.rejects(()=>assertLegacyFeeGeneration({client:pool,jobId:old.jobId}),/generation fenced/);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.confirmed_job_payments")).rows[0].n,0);
+
   assert.deepEqual((await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_reservations ORDER BY job_id")).rows,reservationBefore.rows);
   assert.deepEqual((await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_wallet_reviews ORDER BY job_id")).rows,reviewBefore.rows);
 
