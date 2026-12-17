@@ -97,7 +97,7 @@ test("historical diagnostic classifies provider failures without leaking payload
  assert.equal(classifyIncidentRpcError({message:"private secret payload"}),"rpc_or_validation_failed");
 });
 
-import {validateIncidentArchiveUrl,openIncidentArchiveReader} from "./protocol-fee-archive-reader.mjs";
+import {validateIncidentArchiveUrl,openIncidentArchiveReader,safeArchiveFailure} from "./protocol-fee-archive-reader.mjs";
 test("archive reader uses only explicit reviewed endpoint and matching canonical block, never dispatches",async()=>{
  const url="https://robinhood-mainnet.g.alchemy.com/v2/fixture_key_12345";
  const block={number:100,hash:"0x"+"11".repeat(32),timestamp:1234,baseFeePerGas:100n};
@@ -109,4 +109,21 @@ test("archive reader uses only explicit reviewed endpoint and matching canonical
  const r=await openIncidentArchiveReader({primary,block,env:{VERION_ARCHIVE_RPC_URL:url},makeProvider});assert.equal(r.source,"archive");assert.equal(opened,1);r.close();assert.equal(closed,1);
  await assert.rejects(()=>openIncidentArchiveReader({primary,block,env:{VERION_ARCHIVE_RPC_URL:url},makeProvider:()=>({...primary,getBlock:async()=>({...block,hash:"0x"+"22".repeat(32)}),destroy:()=>closed++})}));assert.equal(closed,2);
  await assert.rejects(()=>openIncidentArchiveReader({primary,block,env:{VERION_ARCHIVE_RPC_URL:url},makeProvider:()=>({...primary,getNetwork:async()=>({chainId:1n}),destroy:()=>closed++})}));assert.equal(closed,3);
+});
+
+test("archive identity failures identify only safe reason codes, never credential or raw errors",async()=>{
+ const secret="fixture_key_12345",url="https://robinhood-mainnet.g.alchemy.com/v2/"+secret;
+ const block={number:100,hash:"0x"+"11".repeat(32),timestamp:1234,baseFeePerGas:100n};
+ const primary={getNetwork:async()=>({chainId:4663n}),getBlock:async()=>block};
+ const args={primary,block,env:{VERION_ARCHIVE_RPC_URL:url}};
+ const fail=async(patch,reason)=>{
+  await assert.rejects(()=>openIncidentArchiveReader({...args,makeProvider:()=>({...primary,...patch,destroy(){}})}),err=>safeArchiveFailure(err)===reason&&!err.message.includes(secret));
+ };
+ await fail({getNetwork:async()=>{throw Object.assign(Error(secret),{status:401});}},"archive_network_unauthenticated");
+ await fail({getNetwork:async()=>{throw Object.assign(Error(secret),{status:403});}},"archive_network_forbidden");
+ await fail({getNetwork:async()=>({chainId:46630n})},"archive_chain_mismatch");
+ await fail({getBlock:async()=>null},"archive_block_unavailable");
+ await fail({getBlock:async()=>({...block,hash:"0x"+"22".repeat(32)})},"archive_block_hash_mismatch");
+ await fail({getBlock:async()=>({...block,baseFeePerGas:101n})},"archive_block_base_fee_mismatch");
+ assert.equal(safeArchiveFailure(Error(secret)),"archive_network_unavailable");
 });

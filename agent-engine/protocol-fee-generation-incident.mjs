@@ -1,4 +1,4 @@
-import {openIncidentArchiveReader} from "./protocol-fee-archive-reader.mjs";
+import {openIncidentArchiveReader,safeArchiveFailure} from "./protocol-fee-archive-reader.mjs";
 // Post-incident diagnostic only. No owner request, journal mutation, voucher
 // issuance, transaction signing, broadcast, replacement or retry.
 import {readFileSync} from "node:fs";
@@ -79,7 +79,8 @@ export async function observeGenerationIncident({pool,provider,env={}}={}){
  const at=await provider.getBlock(lo),after=await provider.getBlock(lo+1);
  if(!at?.hash||!after?.hash||after.parentHash!==at.hash||at.timestamp>issuedAt||after.timestamp<=issuedAt||at.timestamp<issuedAt-15||at.timestamp>=deadline||at.number>=confirmed.number)throw deny();
  stage="archive_identity";
- archive=await openIncidentArchiveReader({primary:provider,block:at,env});
+ observed.historicalBlock=at.number;observed.historicalTimestamp=at.timestamp;
+ try{archive=await openIncidentArchiveReader({primary:provider,block:at,env});}catch(error){return {...closed,...observed,status:"incident_archive_identity_blocked",stage,archiveReason:safeArchiveFailure(error)};}
  const historical=archive.reader,historicalRouter=new Contract(d.router,ROUTER_ABI,historical);
  observed.historicalReader=archive.source;
  observed.historicalBlock=at.number;observed.historicalTimestamp=at.timestamp;
