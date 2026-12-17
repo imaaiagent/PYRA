@@ -24,11 +24,16 @@ export function classifyFeeRecovery(s){
  return out("expired_reservation_no_attempt_observed");
 }
 // Exact job read-only observation, no keys, signatures, raw payloads or URLs in output.
-async function inspectRecovery({pool,provider,env=process.env,pkg,clock=Date.now}={}){
+async function inspectRecovery({pool,provider,env=process.env,pkg,clock=Date.now,previewOwner}={}){
  const blocked={...closed,status:"recovery_observation_incomplete"};
  let c;
  try{
- if(env.SETTLEMENT_PAUSED!=="true"||env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||env.RAILWAY_SERVICE_NAME!=="nevocops-payment-worker"||env.VERION_PROTOCOL_FEE_BROADCAST_ENABLED==="true"||env.PAYMENT_EXECUTION_ENABLED==="true"||env.SETTLEMENT_EXECUTION_ENABLED==="true"||!env.ROBINHOOD_DATABASE_URL||pool?.options?.connectionString!==env.ROBINHOOD_DATABASE_URL||new URL(env.ROBINHOOD_DATABASE_URL).hostname!=="postgres-f-so.railway.internal")return blocked;
+ const browserPreview=previewOwner!==undefined;
+ const unsafeFlags=["VERION_PROTOCOL_FEE_BROADCAST_ENABLED","PAYMENT_EXECUTION_ENABLED","SETTLEMENT_EXECUTION_ENABLED","ROBINHOOD_SETTLEMENT_RELEASE","SETTLEMENT_AUTO_APPROVAL_ENABLED","NATIVE_SETTLEMENT_EXECUTION_ENABLED","NATIVE_AUTONOMOUS_EXECUTION_ENABLED","NATIVE_SETTLEMENT_RESERVATION_ENABLED","LOCAL_SETTLEMENT_PILOT_ENABLED","ROUTER_RUNTIME_ENABLED","ROUTER_BROADCAST_PILOT_ENABLED","ROUTER_ISSUER_WORKER_ENABLED","ROUTER_RELAYER_WORKER_ENABLED","STANDARD_AGENT_EXECUTION_ENABLED","STANDARD_PRIVY_LIVE_BROADCAST_ENABLED","STANDARD_PRIVY_LIVE_PAYMENT_WORKER_ENABLED","STANDARD_PRIVY_AUTH_TRANSPORT_ENABLED","VERION_PROTOCOL_FEE_RESERVATION_ENABLED","VERION_PROTOCOL_FEE_ATOMIC_IDENTITY_RESERVATION_ENABLED","VERION_PROTOCOL_FEE_ACCOUNTING_ENABLED"];
+ if(env.SETTLEMENT_PAUSED!=="true"||unsafeFlags.some(k=>env[k]==="true")||!env.ROBINHOOD_DATABASE_URL||pool?.options?.connectionString!==env.ROBINHOOD_DATABASE_URL||new URL(env.ROBINHOOD_DATABASE_URL).hostname!=="postgres-f-so.railway.internal")return blocked;
+ if(browserPreview){
+  if(pkg!==undefined||env.VERION_FEE_RECOVERY_PREVIEW_ENABLED!=="true"||getAddress(previewOwner)!==getAddress(env.ROUTER_TEST_OWNER))return blocked;
+ }else if(env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||env.RAILWAY_SERVICE_NAME!=="nevocops-payment-worker")return blocked;
  if((await provider.getNetwork()).chainId!==4663n)return blocked;
  await verifyFeeRouteRelease(provider);
  c=await pool.connect();
@@ -55,6 +60,34 @@ async function inspectRecovery({pool,provider,env=process.env,pkg,clock=Date.now
  const [last,lastConfirmed]=await Promise.all([provider.getBlock(head.number),confirmed?provider.getBlock(confirmed.number):Promise.resolve(null)]);
  const s={canonical:!!head.hash&&last?.hash===head.hash&&!!confirmed?.hash&&lastConfirmed?.hash===confirmed.hash&&confirmed.number===head.number-11&&Number.isSafeInteger(confirmed.timestamp)&&confirmed.timestamp<=head.timestamp&&typeof confirmedSettled==="boolean"&&(await provider.getNetwork()).chainId===4663n,timestamp:head.timestamp,confirmedTimestamp:confirmed?.timestamp??null,settled:settled===true||confirmedSettled===true?true:settled===false&&confirmedSettled===false?false:null,nonceLatest,noncePending,counts,jobStatus:j.status,approvalPresent:j.approved,deadline:reservation?Number(reservation.deadline):null};
  const observation={...classifyFeeRecovery(s),jobId:target.jobId,block:head.number,...s,epoch:reservation?.epoch??null,proofDigest:reservation?.proof_digest??null,voucherDigest:reservation?.voucher_digest??null};
+ if(browserPreview){
+  if(observation.status!=="expired_reservation_no_attempt_observed")return blocked;
+  // Read-only owner preview: no signing prompts, no package or private
+  // provider identifiers exposed to a browser. Actual intake is not enabled.
+  const {readJournaledFeeIdentity}=await import("./protocol-fee-wallet-journal.mjs");
+  const {prepareRouterCandidate}=await import("./router-settlement.mjs");
+  const {observeFeeRewardBudget}=await import("./protocol-fee-reward-budget.mjs");
+  const {buildFeeAuthorizationPreview}=await import("./protocol-fee-authorization-preview.mjs");
+  for(const t of ["protocol_fee_successor_proposals","protocol_fee_generation_cutovers","protocol_fee_generation_authorizations","protocol_fee_generation_vouchers","protocol_fee_generation_attempts","protocol_fee_generation_hashes","protocol_fee_generation_outcomes"]){
+   const {rows:[p]}=await c.query("SELECT to_regclass($1) IS NOT NULL AS present",["nevo_robinhood."+t]);
+   if(typeof p?.present!=="boolean")return blocked;
+   if(p.present){
+    const {rows:[n]}=await c.query("SELECT count(*)::integer AS n FROM nevo_robinhood."+t+" WHERE job_id=$1",[target.jobId]);
+    if(n?.n!==0)return blocked;
+   }
+  }
+  const identity=await readJournaledFeeIdentity({client:c,jobId:target.jobId});
+  if(!identity||getAddress(identity.binding.owner)!==getAddress(previewOwner))return blocked;
+  const candidate=await prepareRouterCandidate({pool:c,provider,routerAddress:d.router,routerCodeHash:d.routerCodeHash,vaultAddress:d.vault,jobId:target.jobId,sessionOwner:previewOwner,deadline:head.timestamp+300});
+  if(candidate.head.timestamp<head.timestamp||candidate.head.timestamp-head.timestamp>15||candidate.typed.message.epoch===undefined||BigInt(candidate.typed.message.epoch)<BigInt(observation.epoch)||candidate.typed.message.evidenceDigest!==target.evidenceDigest)return blocked;
+  const budget=await observeFeeRewardBudget({provider,candidate});
+  if(budget.status!=="reward_budget_observed")return {...closed,status:"fee_recovery_preview_budget_blocked",jobId:target.jobId,authorizationEnabled:false};
+  const balance=await provider.getBalance(wallet,candidate.head.number);
+  const preview=buildFeeAuthorizationPreview({binding:identity.binding,legacy:identity.legacy,candidate,nonce:nonceLatest,gasWalletBalanceWei:balance,now:candidate.head.timestamp});
+  const tip=await provider.getBlock("latest");
+  if(!tip?.hash||tip.timestamp<candidate.head.timestamp||tip.timestamp-candidate.head.timestamp>15||(await provider.getBlock(head.number))?.hash!==head.hash||(await provider.getBlock(confirmed.number))?.hash!==confirmed.hash||(await provider.getBlock(candidate.head.number))?.hash!==candidate.head.hash||await provider.getTransactionCount(wallet,"latest")!==0||await provider.getTransactionCount(wallet,"pending")!==0)return blocked;
+  return {...closed,status:"fee_recovery_preview_reviewed_only",jobId:target.jobId,authorizationEnabled:false,payerAgent:target.payerAgent,workerAgent:target.workerAgent,rewardWei:preview.terms.rewardWei,feeWei:preview.terms.feeWei,maxGasWei:preview.terms.maxGasWei,maxTotalWei:preview.terms.maxTotalWei,epoch:preview.epoch,observedBlock:candidate.head.number};
+ }
  if(pkg===undefined)return observation;
  if(observation.status!=="expired_reservation_no_attempt_observed"||env.VERION_PROTOCOL_FEE_SUCCESSOR_REVIEW_ENABLED!=="true"||env.STANDARD_PRIVY_HANDOFF_ROLE!=="payment")return blocked;
  // Check the currently active on-chain owner and policy before reviewing a
@@ -77,6 +110,14 @@ export async function observeFeeRecovery({pool,provider,env=process.env}={}){
 export async function reviewObservedFeeSuccessor({pool,provider,env=process.env,pkg,clock=Date.now}={}){
  if(!pkg||env.VERION_PROTOCOL_FEE_SUCCESSOR_REVIEW_ENABLED!=="true"||env.STANDARD_PRIVY_HANDOFF_ROLE!=="payment")return {...closed,status:"fee_successor_package_blocked"};
  return inspectRecovery({pool,provider,env,pkg,clock});
+}
+// Session-owner route only. No caller-supplied historical data or quote.
+export async function previewFeeRecoveryForOwner({pool,provider,env=process.env,sessionOwner,jobId}={}){
+ const denied={...closed,status:"fee_recovery_preview_blocked",authorizationEnabled:false};
+ if(jobId!==target.jobId||typeof sessionOwner!=="string")return denied;
+ const result=await inspectRecovery({pool,provider,env,previewOwner:sessionOwner});
+ if(!["fee_recovery_preview_reviewed_only","fee_recovery_preview_budget_blocked"].includes(result.status))return denied;
+ return result;
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  let pool,provider;

@@ -12,7 +12,19 @@ const recoveryLabels={review_required:"Recovery review required",expired_reserva
 function FeeRecoveryPanel({jobId}){
  const {address}=useWalletSession();
  const [data,D]=useState(null),[busy,B]=useState(false),[error,E]=useState("");
- useEffect(()=>{D(null);E("");B(false);},[address,jobId]);
+ const [preview,P]=useState(null),[previewBusy,PB]=useState(false),[previewError,PE]=useState("");
+ useEffect(()=>{D(null);E("");B(false);P(null);PE("");PB(false);},[address,jobId]);
+ async function checkPreview(){
+  if(previewBusy||!address)return;
+  const ownerAtRequest=address;PB(true);P(null);PE("");
+  try{
+   const r=await fetch("/api/fee-recovery-preview/"+encodeURIComponent(jobId),{cache:"no-store",signal:AbortSignal.timeout(15000)}),j=await r.json();
+   if(!r.ok||j.jobId!==jobId||j.authorizationEnabled!==false||j.paymentAuthorized!==false||j.broadcast!==false||j.recoveryAuthorized!==false||j.retryAllowed!==false)throw Error("Recovery preview unavailable");
+   if(j.status==="fee_recovery_preview_budget_blocked"){PE("Current settlement budget does not pass review.");return;}
+   if(j.status!=="fee_recovery_preview_reviewed_only"||j.payerAgent!=="2"||j.workerAgent!=="1"||j.rewardWei!=="10000000000000"||j.feeWei!=="20000000000"||j.maxGasWei!=="10000000000000"||j.maxTotalWei!=="20020000000000")throw Error("Recovery preview unavailable");
+   P({...j,ownerAtRequest});
+  }catch{PE("Recovery preview unavailable. No authorization or payment was made.");}finally{PB(false);}
+ }
  useEffect(()=>{
   if(!address)return;
   const c=new AbortController();
@@ -25,7 +37,7 @@ function FeeRecoveryPanel({jobId}){
   return()=>c.abort();
  },[address,jobId]);
  return <div className="settlement-panel"><div className="settlement-heading"><span>Settlement recovery</span><strong>{busy?"Checking…":data?recoveryLabels[data.state]:"Payment paused"}</strong></div><div className="settlement-body" aria-live="polite">
- {!address?<p className="settlement-notice">Sign in with the payer owner wallet to view recovery status.</p>:error?<p className="settlement-notice" role="alert">{error}</p>:data?<><p>{data.onChainSettled?"On-chain settlement observed. Accounting must be reconciled.":"No settlement observed at the checked block."}</p><p className="settlement-notice">This is a read-only status check. Recovery approval and automatic payment are not available yet.</p></>:null}
+ {!address?<p className="settlement-notice">Sign in with the payer owner wallet to view recovery status.</p>:error?<p className="settlement-notice" role="alert">{error}</p>:data?<><p>{data.onChainSettled?"On-chain settlement observed. Accounting must be reconciled.":"No settlement observed at the checked block."}</p>{data.state==="expired_reservation_review_required"&&<><button className="settlement-action" type="button" disabled={previewBusy} onClick={checkPreview}>{previewBusy?"Checking…":"Review recovery limits"}</button>{previewError&&<p role="alert">{previewError}</p>}{preview?.ownerAtRequest===address&&<dl className="settlement-technical"><dt>Reward</dt><dd>{formatEther(preview.rewardWei)} ETH</dd><dt>Protocol fee</dt><dd>{formatEther(preview.feeWei)} ETH (0.2%)</dd><dt>Maximum network fee</dt><dd>{formatEther(preview.maxGasWei)} ETH</dd><dt>Maximum total</dt><dd>{formatEther(preview.maxTotalWei)} ETH</dd></dl>}</>}<p className="settlement-notice">This is a read-only status check. Recovery approval and automatic payment are not available yet.</p></>:null}
  </div></div>;
 }
 export default function SettlementPreview({jobId}){

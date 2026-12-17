@@ -11,3 +11,16 @@ test("incomplete or inconsistent observations fail closed",()=>{const s=fixture(
 test("configuration rejects unpaused or unknown environment before DB/RPC access",async()=>{let n=0;const fail=()=>{n++;throw Error("unexpected access");};const url="postgresql://fixture@postgres-f-so.railway.internal/railway",env={SETTLEMENT_PAUSED:"true",STANDARD_PRIVY_CREDENTIAL_SCOPE:"read_only",RAILWAY_SERVICE_NAME:"nevocops-payment-worker",ROBINHOOD_DATABASE_URL:url};for(const e of [{},{...env,SETTLEMENT_PAUSED:"false"},{...env,PAYMENT_EXECUTION_ENABLED:"true"},{...env,VERION_PROTOCOL_FEE_BROADCAST_ENABLED:"true"},{...env,RAILWAY_SERVICE_NAME:"nevocops-job-worker"}]){const r=await observeFeeRecovery({env:e,pool:{options:{connectionString:url},connect:fail},provider:{getNetwork:fail}});assert.equal(r.status,"recovery_observation_incomplete");assert.equal(r.recoveryAuthorized,false);}assert.equal(n,0);});
 
 test("successor adapter requires explicit read-only payment worker configuration",async()=>{let n=0;const fail=()=>{n++;throw Error("unexpected access")};const url="postgresql://fixture@postgres-f-so.railway.internal/railway";const env={SETTLEMENT_PAUSED:"true",STANDARD_PRIVY_CREDENTIAL_SCOPE:"read_only",RAILWAY_SERVICE_NAME:"nevocops-payment-worker",STANDARD_PRIVY_HANDOFF_ROLE:"payment",ROBINHOOD_DATABASE_URL:url,VERION_PROTOCOL_FEE_SUCCESSOR_REVIEW_ENABLED:"true"};const pool={options:{connectionString:url},connect:fail},provider={getNetwork:fail};for(const patch of [{VERION_PROTOCOL_FEE_SUCCESSOR_REVIEW_ENABLED:"false"},{STANDARD_PRIVY_HANDOFF_ROLE:"verifier"},{SETTLEMENT_PAUSED:"false"},{PAYMENT_EXECUTION_ENABLED:"true"},{RAILWAY_SERVICE_NAME:"nevocops-job-worker"}]){const result=await reviewObservedFeeSuccessor({pool,provider,env:{...env,...patch},pkg:{}});assert.equal(result.paymentAuthorized,false);assert.equal(result.recoveryAuthorized,false);assert.equal(result.broadcast,false);}assert.equal(n,0);});
+
+import {previewFeeRecoveryForOwner} from "./protocol-fee-expiry-observation.mjs";
+test("website recovery preview refuses wrong job, owner, disabled flag and unpaused configuration before RPC",async()=>{
+ const url="postgresql://fixture@postgres-f-so.railway.internal/railway",owner="0x"+"11".repeat(20),jobId="03cdefa7-c96b-47c7-aa89-5ec5915d4a4a";
+ let reads=0;const fail=()=>{reads++;throw Error("unexpected access")};
+ const env={SETTLEMENT_PAUSED:"true",ROUTER_TEST_OWNER:owner,VERION_FEE_RECOVERY_PREVIEW_ENABLED:"true",ROBINHOOD_DATABASE_URL:url};
+ const args={pool:{options:{connectionString:url},connect:fail},provider:{getNetwork:fail},env,sessionOwner:owner,jobId};
+ for(const patch of [{jobId:"wrong"},{sessionOwner:"0x"+"22".repeat(20)},{env:{...env,VERION_FEE_RECOVERY_PREVIEW_ENABLED:"false"}},{env:{...env,SETTLEMENT_PAUSED:"false"}},{env:{...env,STANDARD_PRIVY_LIVE_BROADCAST_ENABLED:"true"}}]){
+  const r=await previewFeeRecoveryForOwner({...args,...patch});
+  assert.equal(r.status,"fee_recovery_preview_blocked");assert.equal(r.authorizationEnabled,false);assert.equal(r.broadcast,false);
+ }
+ assert.equal(reads,0);
+});
