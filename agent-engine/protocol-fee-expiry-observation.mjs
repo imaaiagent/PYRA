@@ -64,9 +64,7 @@ async function inspectRecovery({pool,provider,env=process.env,pkg,clock=Date.now
   if(observation.status!=="expired_reservation_no_attempt_observed")return blocked;
   // Read-only owner preview: no signing prompts, no package or private
   // provider identifiers exposed to a browser. Actual intake is not enabled.
-  const {readJournaledFeeIdentity}=await import("./protocol-fee-wallet-journal.mjs");
-  const {prepareRouterCandidate}=await import("./router-settlement.mjs");
-  const {observeFeeRewardBudget}=await import("./protocol-fee-reward-budget.mjs");
+  const {readCanonicalJobFeeScope}=await import("./protocol-fee-job-scope.mjs");
   const {buildFeeAuthorizationPreview}=await import("./protocol-fee-authorization-preview.mjs");
   for(const t of ["protocol_fee_successor_proposals","protocol_fee_generation_cutovers","protocol_fee_generation_authorizations","protocol_fee_generation_vouchers","protocol_fee_generation_attempts","protocol_fee_generation_hashes","protocol_fee_generation_outcomes"]){
    const {rows:[p]}=await c.query("SELECT to_regclass($1) IS NOT NULL AS present",["nevo_robinhood."+t]);
@@ -76,13 +74,11 @@ async function inspectRecovery({pool,provider,env=process.env,pkg,clock=Date.now
     if(n?.n!==0)return blocked;
    }
   }
-  const identity=await readJournaledFeeIdentity({client:c,jobId:target.jobId});
-  if(!identity||getAddress(identity.binding.owner)!==getAddress(previewOwner))return blocked;
-  const candidate=await prepareRouterCandidate({pool:c,provider,routerAddress:d.router,routerCodeHash:d.routerCodeHash,vaultAddress:d.vault,jobId:target.jobId,sessionOwner:previewOwner,deadline:head.timestamp+300});
-  if(candidate.head.timestamp<head.timestamp||candidate.head.timestamp-head.timestamp>15||candidate.typed.message.epoch===undefined||BigInt(candidate.typed.message.epoch)<BigInt(observation.epoch)||candidate.typed.message.evidenceDigest!==target.evidenceDigest)return blocked;
-  const budget=await observeFeeRewardBudget({provider,candidate});
-  if(budget.status!=="reward_budget_observed")return {...closed,status:"fee_recovery_preview_budget_blocked",jobId:target.jobId,authorizationEnabled:false};
-  const balance=await provider.getBalance(wallet,candidate.head.number);
+  const scoped=await readCanonicalJobFeeScope({client:c,provider,jobId:target.jobId,sessionOwner:previewOwner,deadline:head.timestamp+300,maxGasWei:"10000000000000",maxTotalWei:"20020000000000"});
+  if(scoped.status==="job_fee_scope_budget_blocked")return {...closed,status:"fee_recovery_preview_budget_blocked",jobId:target.jobId,authorizationEnabled:false};
+  if(scoped.status!=="job_fee_scope_reviewed_only")return blocked;
+  const {candidate,identity,gasWalletBalanceWei:balance}=scoped;
+  if(scoped.scope.nonce!==nonceLatest||candidate.head.timestamp<head.timestamp||candidate.head.timestamp-head.timestamp>15||BigInt(candidate.typed.message.epoch)<BigInt(observation.epoch)||candidate.typed.message.evidenceDigest!==target.evidenceDigest)return blocked;
   const preview=buildFeeAuthorizationPreview({binding:identity.binding,legacy:identity.legacy,candidate,nonce:nonceLatest,gasWalletBalanceWei:balance,now:candidate.head.timestamp});
   const tip=await provider.getBlock("latest");
   if(!tip?.hash||tip.timestamp<candidate.head.timestamp||tip.timestamp-candidate.head.timestamp>15||(await provider.getBlock(head.number))?.hash!==head.hash||(await provider.getBlock(confirmed.number))?.hash!==confirmed.hash||(await provider.getBlock(candidate.head.number))?.hash!==candidate.head.hash||await provider.getTransactionCount(wallet,"latest")!==0||await provider.getTransactionCount(wallet,"pending")!==0)return blocked;

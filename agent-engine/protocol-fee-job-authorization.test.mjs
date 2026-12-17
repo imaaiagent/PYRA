@@ -1,3 +1,4 @@
+import {bindJournaledJobReview} from "./protocol-fee-job-scope.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {Wallet,id} from "ethers";
@@ -35,4 +36,17 @@ test("per-job review supports different owners, wallets, rewards and nonces with
  assert.throws(()=>verifyJobFeeReview({...a,now:1300}));
  assert.throws(()=>buildJobFeeReview({...a.args,gasWalletBalanceWei:0n}));
  assert.throws(()=>buildJobFeeReview({...a.args,candidate:{...a.args.candidate,typed:{...a.args.candidate.typed,message:{...a.args.candidate.typed.message,reward:"1"}}}}));
+});
+
+test("journal scope cannot substitute job, evidence, owner, or pending nonce",async()=>{
+ for(const i of [1,2]){
+  const f=await fixture(i),s=f.scope;
+  const job={id:s.binding.jobId,payer_agent:s.binding.agentId,worker_agent:s.workerAgent,reward_wei:s.binding.rewardWei,status:"pending",approval_signature:null,result_digest:s.evidenceDigest.slice(2),evidence_result_digest:s.evidenceDigest.slice(2),evidence_state:"evidence_verified",evidence_payment_authorized:false,result_payment_authorized:false};
+  const args={job,identity:{binding:s.binding,legacy:s.legacy},candidate:f.args.candidate,sessionOwner:s.binding.owner,nonce:s.nonce,pendingNonce:s.nonce,maxGasWei:s.maxGasWei,maxTotalWei:s.maxTotalWei,gasWalletBalanceWei:f.args.gasWalletBalanceWei};
+  const r=bindJournaledJobReview(args);
+  assert.equal(r.review.terms.proofDigest,f.p.terms.proofDigest);assert.equal(r.review.voucherDigest,f.p.voucherDigest);assert.equal(r.paymentAuthorized,false);
+  for(const patch of [{status:"completed"},{approval_signature:"existing"},{worker_agent:"99"},{result_digest:id("wrong").slice(2)},{evidence_state:"unchecked"},{evidence_payment_authorized:true},{result_payment_authorized:null}])assert.throws(()=>bindJournaledJobReview({...args,job:{...job,...patch}}));
+  assert.throws(()=>bindJournaledJobReview({...args,pendingNonce:s.nonce+1}));
+  assert.throws(()=>bindJournaledJobReview({...args,sessionOwner:Wallet.createRandom().address}));
+ }
 });
