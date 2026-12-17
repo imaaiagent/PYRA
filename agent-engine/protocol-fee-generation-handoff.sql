@@ -27,7 +27,8 @@ BEGIN
  OR NEW.packet->>'proofDigest' IS DISTINCT FROM NEW.proof_digest
  OR NEW.packet->>'voucherDigest' IS DISTINCT FROM NEW.voucher_digest
  OR NEW.packet->>'keyDigest' IS DISTINCT FROM NEW.key_digest
- OR NOT COALESCE(NEW.packet->>'ciphertext' ~ '^[A-Za-z0-9+/]{512}$',false)
+ OR length(NEW.packet->>'ciphertext') IS DISTINCT FROM 512
+ OR NOT COALESCE((NEW.packet->>'ciphertext') ~ '^[A-Za-z0-9+/]+$',false)
  OR (NEW.packet-ARRAY['version','jobId','proofDigest','voucherDigest','keyDigest','ciphertext'])<>'{}'::jsonb
  OR EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_generation_attempts WHERE job_id=NEW.job_id)
  OR EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_attempts WHERE job_id=NEW.job_id)
