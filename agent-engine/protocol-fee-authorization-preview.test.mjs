@@ -1,3 +1,4 @@
+import {recordGenerationReviewAttempt} from "./protocol-fee-generation-attempt.mjs";
 import {reviewStoredGenerationAuthorization,reviewStoredGenerationEnvelope} from "./protocol-fee-generation-authorization.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -84,6 +85,31 @@ test("combined owner preview binds exact job and caps to one deadline, without i
  const envelope=await reviewStoredGenerationEnvelope(envelopeArgs);
  assert.equal(envelope.status,"generation_envelope_reviewed_only");assert.equal(envelope.proofDigest,fresh.terms.proofDigest);assert.equal(envelope.envelopeDigest,keccak256(unsigned));
  assert.equal(envelope.maximumNetworkFeeWei,"1000000000000");assert.equal(envelope.feeWei,t.feeWei);
+ // Journal adapter uses the same cryptographic verification, but only in
+ // an explicitly isolated DB. No provider/signing API is invoked.
+ const fixtureUrl="postgresql://fixture@127.0.0.1/verion_coordination_test";
+ const fixtureEnv={NODE_ENV:"test",VERION_COORDINATION_TEST_ONLY:"true",SETTLEMENT_PAUSED:"true",PAYMENT_EXECUTION_ENABLED:"false",SETTLEMENT_EXECUTION_ENABLED:"false",VERION_COORDINATION_TEST_DATABASE_URL:fixtureUrl};
+ const statements=[];let prior=false,inserted=0;
+ const attemptClient={query:async(sql,params)=>{
+  statements.push(sql);
+  if(sql.startsWith("SELECT job_id FROM nevo_robinhood.protocol_fee_generation_attempts"))return {rows:prior?[{job_id:t.jobId}]:[]};
+  if(sql.startsWith("INSERT INTO nevo_robinhood.protocol_fee_generation_attempts")){
+   assert.equal(params[1],fresh.terms.proofDigest);assert.equal(params[2],fresh.voucherDigest);assert.equal(params[3],keccak256(unsigned));inserted++;return {rowCount:1};
+  }
+  if(sql.startsWith("SELECT a.job_id")||sql==="SELECT current_database() AS name")return storedClient(stored).query(sql,params);
+  return {rows:[]};
+ },release(){}};
+ const attemptPool={options:{connectionString:fixtureUrl},connect:async()=>attemptClient};
+ const claimArgs={...envelopeArgs,pool:attemptPool,env:fixtureEnv};
+ const claimed=await recordGenerationReviewAttempt(claimArgs);
+ assert.equal(claimed.status,"generation_review_attempt_recorded");assert.equal(claimed.broadcast,false);assert.equal(inserted,1);
+ assert.ok(statements.indexOf("SELECT pg_advisory_xact_lock(4663,8135)")<statements.findIndex(x=>x.startsWith("INSERT INTO")));
+ prior=true;
+ assert.equal((await recordGenerationReviewAttempt(claimArgs)).status,"generation_attempt_requires_reconciliation");assert.equal(inserted,1);
+ prior=false;
+ assert.equal((await recordGenerationReviewAttempt({...claimArgs,verifierSignature:await verifier.signTypedData(typed.domain,typed.types,typed.message)})).status,"generation_attempt_blocked");assert.equal(inserted,1);
+ assert.equal((await recordGenerationReviewAttempt({...claimArgs,env:{...fixtureEnv,NODE_ENV:"production"}})).status,"generation_attempt_blocked");assert.equal(inserted,1);
+
  for(const k of ["paymentAuthorized","broadcast","retryAllowed","recoveryAuthorized","executionReady"])assert.equal(envelope[k],false);
  for(const k of ["unsigned","signature","package"])assert.equal(Object.hasOwn(envelope,k),false);
  for(const patch of [{verifierSignature:await verifier.signTypedData(typed.domain,typed.types,typed.message)},{observation:{...envelopeObservation,feeWalletReviewDigest:id(p.identityMessage)}},{observation:{...envelopeObservation,epoch:"4"}},{observation:{...envelopeObservation,pendingNonce:1}},{unsigned:Transaction.from({...tx,value:0n}).unsignedSerialized},{unsigned:Transaction.from({...tx,maxFeePerGas:100000001n}).unsignedSerialized},{now:1585,observation:{...envelopeObservation,now:1585}}])assert.equal((await reviewStoredGenerationEnvelope({...envelopeArgs,...patch})).status,"generation_envelope_blocked");
