@@ -1,6 +1,6 @@
 import {readFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
-import {Contract,JsonRpcProvider,id} from "ethers";
+import {Contract,JsonRpcProvider,id,getAddress,keccak256} from "ethers";
 import pg from "pg";
 import {feeRouteIdentity as d,verifyFeeRouteRelease} from "./protocol-fee-release.mjs";
 import {ROUTER_ABI} from "./router-settlement.mjs";
@@ -24,7 +24,7 @@ export function classifyFeeRecovery(s){
  return out("expired_reservation_no_attempt_observed");
 }
 // Exact job read-only observation, no keys, signatures, raw payloads or URLs in output.
-export async function observeFeeRecovery({pool,provider,env=process.env}={}){
+async function inspectRecovery({pool,provider,env=process.env,pkg,clock=Date.now}={}){
  const blocked={...closed,status:"recovery_observation_incomplete"};
  let c;
  try{
@@ -54,8 +54,29 @@ export async function observeFeeRecovery({pool,provider,env=process.env}={}){
  const confirmedSettled=confirmed?await router.settled(id("VERION_JOB_V1:"+target.jobId),{blockTag:confirmed.number}):null;
  const [last,lastConfirmed]=await Promise.all([provider.getBlock(head.number),confirmed?provider.getBlock(confirmed.number):Promise.resolve(null)]);
  const s={canonical:!!head.hash&&last?.hash===head.hash&&!!confirmed?.hash&&lastConfirmed?.hash===confirmed.hash&&confirmed.number===head.number-11&&Number.isSafeInteger(confirmed.timestamp)&&confirmed.timestamp<=head.timestamp&&typeof confirmedSettled==="boolean"&&(await provider.getNetwork()).chainId===4663n,timestamp:head.timestamp,confirmedTimestamp:confirmed?.timestamp??null,settled:settled===true||confirmedSettled===true?true:settled===false&&confirmedSettled===false?false:null,nonceLatest,noncePending,counts,jobStatus:j.status,approvalPresent:j.approved,deadline:reservation?Number(reservation.deadline):null};
- return {...classifyFeeRecovery(s),jobId:target.jobId,block:head.number,...s,epoch:reservation?.epoch??null,proofDigest:reservation?.proof_digest??null,voucherDigest:reservation?.voucher_digest??null};
+ const observation={...classifyFeeRecovery(s),jobId:target.jobId,block:head.number,...s,epoch:reservation?.epoch??null,proofDigest:reservation?.proof_digest??null,voucherDigest:reservation?.voucher_digest??null};
+ if(pkg===undefined)return observation;
+ if(observation.status!=="expired_reservation_no_attempt_observed"||env.VERION_PROTOCOL_FEE_SUCCESSOR_REVIEW_ENABLED!=="true"||env.STANDARD_PRIVY_HANDOFF_ROLE!=="payment")return blocked;
+ // Check the currently active on-chain owner and policy before reviewing a
+ // proposed successor. This does not reserve or authorize execution.
+ const addr=x=>getAddress(x).toLowerCase(),at={blockTag:head.number};
+ const vault=new Contract(d.vault,["function agents(uint256) view returns(address owner,address operator,uint256 balance,uint256 dailyLimit,uint256 maxPayment,uint256 spent,uint256 day)"],provider);
+ const [agent,policy,allowed,routeCode,routerCode]=await Promise.all([vault.agents(target.payerAgent,at),router.policy(target.payerAgent,at),router.recipientAllowed(target.payerAgent,pkg.epoch,target.workerAgent,at),provider.getCode(d.routeAddress,head.number),provider.getCode(d.router,head.number)]);
+ if(addr(agent.owner)!==addr(env.ROUTER_TEST_OWNER)||addr(agent.operator)!==addr(d.router)||addr(policy.owner)!==addr(agent.owner)||addr(policy.terms.verifier)!==addr(pkg.consent.verifier)||String(policy.epoch)!==String(pkg.epoch)||allowed!==true||BigInt(pkg.deadline)>policy.terms.expiresAt||BigInt(target.rewardWei)>policy.terms.maxPayment||BigInt(target.rewardWei)>policy.terms.totalLimit-policy.spentTotal||BigInt(target.rewardWei)>agent.balance||keccak256(routeCode)!==d.routeCodeHash||keccak256(routerCode)!==d.routerCodeHash)return blocked;
+ const {reviewFeeSuccessorFromJournal}=await import("./protocol-fee-successor-review.mjs");
+ const reviewed=await reviewFeeSuccessorFromJournal({client:c,pkg,owner:agent.owner,observation,now:Math.floor(clock()/1000)});
+ const tip=await provider.getBlock("latest");
+ if(!tip?.hash||tip.timestamp<head.timestamp||tip.timestamp-head.timestamp>15||tip.timestamp>=pkg.deadline||(await provider.getBlock(head.number))?.hash!==head.hash||(await provider.getBlock(confirmed.number))?.hash!==confirmed.hash||await provider.getTransactionCount(wallet,"latest")!==0||await provider.getTransactionCount(wallet,"pending")!==0)return blocked;
+ return {...reviewed,block:head.number,reviewOnly:true};
  }catch{return blocked;}finally{if(c){await c.query("ROLLBACK").catch(()=>{});c.release();}}
+}
+// No caller-provided historical rows, chain observations or owner accepted.
+export async function observeFeeRecovery({pool,provider,env=process.env}={}){
+ return inspectRecovery({pool,provider,env});
+}
+export async function reviewObservedFeeSuccessor({pool,provider,env=process.env,pkg,clock=Date.now}={}){
+ if(!pkg||env.VERION_PROTOCOL_FEE_SUCCESSOR_REVIEW_ENABLED!=="true"||env.STANDARD_PRIVY_HANDOFF_ROLE!=="payment")return {...closed,status:"fee_successor_package_blocked"};
+ return inspectRecovery({pool,provider,env,pkg,clock});
 }
 if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  let pool,provider;
