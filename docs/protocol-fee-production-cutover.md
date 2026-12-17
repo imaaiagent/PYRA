@@ -28,3 +28,10 @@ The immutable reservation has no automatic unlock or retry path. The review bran
 - Subsequent read-only owner configure estimate succeeded: current epoch 3, proposed epoch 4, max/daily/total each 10000000000000 wei, recipient Agent 1, unchanged verifier and expiry from the live policy, zero transaction value. Estimated renewal network fee 6203568168000 wei; owner balance 14777433032035422 wei. Actual gas can differ. No broadcast. The current expiry and all state must be refreshed before an owner signs.
 - PR #3 startup compatibility CI 49832459367 passed on current GitHub production base. PR marked ready for review and mergeable; not merged or deployed. Railway worker still at 6a01e30. Existing backup records found for both PostgreSQL services, but the actual Robinhood database target and fresh restore point still require verification.
 - Do not renew the router yet simply because simulation passed. Wait until the compatible deployment, provider enforcement and worker readiness are verified; recheck budget, recipient, current epoch, expiry and preserved escrow immediately before the owner-approved policy transaction. No old payment approval is reused.
+
+## Verified backup and production inspection gate
+
+- Owner SSH screenshot identified the Robinhood DB hostname as postgres-f-so.railway.internal and SETTLEMENT_PAUSED=true in the running payment worker.
+- Railway listed fresh backup f9855bd2-6da8-41ed-b95e-585e53defdda, pre-verion-protocol-fee-2026-12-17, created 2026-12-17T04:18:16.519Z, 1159 MB, service Postgres-F-SO. Availability confirmed; restore not exercised.
+- Production inspection CI #89 (49974333854) passed. Compatibility PR #3 remains at c2778d9d3a2d077a934563d6f97def92537747dc. No staged changes in production and the four main app services report SUCCESS.
+- Next gate is read-only inventory of actual schema and unresolved settlement rows. A successful backup does not authorize migration, deployment, signing or any payment. Recheck maintenance window and backup freshness before committing a migration.
