@@ -8,6 +8,7 @@ import {protocolFeeConsentMessage,verifyProtocolFeeConsent} from "./protocol-fee
 import {initializeRobinhoodSchema} from "./robinhood-schema.mjs";
 import {feeRouteIdentity as d} from "./protocol-fee-release.mjs";
 import {feeWalletReviewMessage,verifyFeeWalletReview} from "./protocol-fee-wallet-binding.mjs";
+import {writeFeeReservationRecords,prepareAtomicFeeIdentity} from "./protocol-fee-reservation.mjs";
 import {readJournaledFeeIdentity} from "./protocol-fee-wallet-journal.mjs";
 import {reviewJournaledFeeExecution} from "./protocol-fee-execution-review.mjs";
 import {rehearseFeeSigning} from "./protocol-fee-signing-fixture.mjs";
@@ -89,5 +90,54 @@ test("immutable fee wallet journal persists owner proof, rejects duplicate ident
  assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_hashes WHERE job_id=$1",[jobId])).rows[0].n,0);
  console.log("PASS integrated fee wallet, owner consent, verifier voucher, immutable envelope and no broadcast");
 
+ }finally{await pool.end();}
+});
+
+test("shared atomic persistence rolls back owner review on a failed reservation and commits only a valid pair",async()=>{
+ const url=process.env.ROBINHOOD_DATABASE_URL;
+ assert.ok(url);
+ const u=new URL(url);assert.ok(["localhost","127.0.0.1"].includes(u.hostname));assert.equal(u.pathname,"/verion_fee_ci");
+ const pool=new pg.Pool({connectionString:url,max:2});
+ const owner=Wallet.createRandom(),gas=Wallet.createRandom(),old=Wallet.createRandom(),verifier=Wallet.createRandom();
+ const jobId="81000000-0000-4000-8000-000000000301",rewardWei="10000000000000",feeWei="20000000000",now=1000,expiresAt=1240,deadline=1200,epoch="3",evidenceDigest=h("31");
+ const legacy={walletId:"atomic-old-wallet",policyId:"atomic-old-policy",signerId:"atomic-old-signer",gasWallet:old.address.toLowerCase()};
+ const binding={jobId,agentId:"2",owner:owner.address,gasWallet:gas.address,vault:d.vault,router:d.router,routerCodeHash:d.routerCodeHash,routeAddress:d.routeAddress,routeCodeHash:d.routeCodeHash,treasury:d.treasury,rewardWei,feeWei,appId:"atomic-app",walletId:"atomic-fee-wallet",policyId:"atomic-fee-policy",signerId:"atomic-fee-signer",policyOwnerId:"atomic-admin",policyDigest:h("32"),walletDigest:h("33")};
+ const previous={...legacy,provider:"privy",owner:owner.address,appId:binding.appId,policyOwnerId:binding.policyOwnerId};
+ const ownerReview={binding,legacy,expiresAt,signature:await owner.signMessage(feeWalletReviewMessage({binding,legacy,expiresAt}))};
+ const job={id:jobId,payer_agent:"2",worker_agent:"1",reward_wei:rewardWei,result_digest:evidenceDigest.slice(2)};
+ const identity=prepareAtomicFeeIdentity({job,previous,sessionOwner:owner.address,ownerReview,now});
+ const consent={chainId:4663,owner:binding.owner,vault:d.vault,router:d.router,routerCodeHash:d.routerCodeHash,verifier:verifier.address,gasWallet:binding.gasWallet,jobId,payer:"2",worker:"1",rewardWei,maxGasWei:"10000000000000",expiresAt:1300};
+ const feeTerms={routeAddress:d.routeAddress,routeCodeHash:d.routeCodeHash,treasuryAddress:d.treasury,feeBps:20,feeWei,maxTotalWei:"20020000000000"};
+ const env={VERION_PROTOCOL_TREASURY_ADDRESS:d.treasury,VERION_PROTOCOL_FEE_ROUTE_ADDRESS:d.routeAddress,VERION_PROTOCOL_FEE_ROUTE_CODE_HASH:d.routeCodeHash};
+ const auth={binding:identity.binding,consent,epoch,evidenceDigest,feeTerms,env,now};
+ const ownerSignature=await owner.signMessage(protocolFeeConsentMessage(auth)),proof=verifyProtocolFeeConsent({...auth,signature:ownerSignature});
+ const typed=routerTypedData({routerAddress:d.router,job,epoch,deadline});
+ const reviewValues=[jobId,"2",identity.binding,identity.legacy,identity.reviewDigest,ownerReview.signature.toLowerCase(),now,expiresAt,123];
+ const reservationValues=[jobId,proof.proofDigest,typed.digest,evidenceDigest,consent,feeTerms,ownerSignature.toLowerCase(),epoch,gas.address.toLowerCase(),binding.policyDigest,binding.walletDigest,rewardWei,feeWei,consent.maxGasWei,proof.maxTotalWei,now,deadline];
+ const count=async client=>(await client.query("SELECT (SELECT count(*)::int FROM nevo_robinhood.protocol_fee_wallet_reviews WHERE job_id=$1) AS reviews,(SELECT count(*)::int FROM nevo_robinhood.protocol_fee_reservations WHERE job_id=$1) AS reservations",[jobId])).rows[0];
+ try{
+ await initializeRobinhoodSchema(pool,{ROBINHOOD_DATABASE_URL:url,ROBINHOOD_SCHEMA_APPLY:"true"});
+ for(const file of ["protocol-fee-execution-journal.sql","protocol-fee-wallet-reviews.sql"])await pool.query(await readFile(new URL("./"+file,import.meta.url),"utf8"));
+ await pool.query("INSERT INTO nevo_robinhood.jobs(id,payer_agent,worker_agent,reward_wei,task,result) VALUES($1,2,1,$2,$3,$4)",[jobId,rewardWei,{type:"chain_snapshot"},{digest:job.result_digest,paymentAuthorized:false}]);
+ await pool.query("INSERT INTO nevo_robinhood.native_job_evidence(job_id,task_type,result_digest,evidence) VALUES($1,'chain_snapshot',$2,$3)",[jobId,job.result_digest,{state:"evidence_verified",resultDigest:job.result_digest,taskType:"chain_snapshot",paymentAuthorized:false}]);
+ const c=await pool.connect();
+ try{
+ await c.query("BEGIN");await c.query("SELECT pg_advisory_xact_lock(4663,8135)");
+ const bad=[...reservationValues];bad[12]="20000000001";
+ await assert.rejects(writeFeeReservationRecords({client:c,reviewValues,reservationValues:bad}),/scope mismatch|check constraint/i);
+ assert.deepEqual(await count(c),{reviews:0,reservations:0});
+ await c.query("COMMIT");
+ assert.deepEqual(await count(pool),{reviews:0,reservations:0});
+ await c.query("BEGIN");await c.query("SELECT pg_advisory_xact_lock(4663,8135)");
+ await writeFeeReservationRecords({client:c,reviewValues,reservationValues});
+ assert.deepEqual(await count(c),{reviews:1,reservations:1});
+ await c.query("ROLLBACK");
+ assert.deepEqual(await count(pool),{reviews:0,reservations:0});
+ await c.query("BEGIN");await c.query("SELECT pg_advisory_xact_lock(4663,8135)");
+ await writeFeeReservationRecords({client:c,reviewValues,reservationValues});
+ await c.query("COMMIT");
+ assert.deepEqual(await count(pool),{reviews:1,reservations:1});
+ assert.equal((await readJournaledFeeIdentity({client:pool,jobId})).reviewDigest,identity.reviewDigest);
+ }finally{await c.query("ROLLBACK").catch(()=>{});c.release();}
  }finally{await pool.end();}
 });
