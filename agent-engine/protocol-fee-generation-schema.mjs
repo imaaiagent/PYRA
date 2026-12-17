@@ -59,6 +59,15 @@ export async function installGenerationSchemaOnly({pool,env={},mode="plan"}={}){
    }
   }
   for(const sql of statements)await c.query(sql);
+  // Upgrade only the existing job guard and payment view functions. The
+  // legacy journals and their other triggers are not recreated or rewritten.
+  const guardSource=readFileSync(new URL("./protocol-fee-execution-journal.sql",import.meta.url),"utf8");
+  const viewSource=readFileSync(new URL("./protocol-fee-accounting.sql",import.meta.url),"utf8");
+  const jobGuard=guardSource.match(/CREATE OR REPLACE FUNCTION nevo_robinhood\.guard_protocol_fee_job\(\)[\s\S]*?END; \$guard\$;/)?.[0];
+  const paymentView=viewSource.match(/CREATE OR REPLACE FUNCTION nevo_robinhood\.refresh_protocol_fee_payment_view\(\)[\s\S]*?END; \$view\$;/)?.[0];
+  if(!jobGuard||!paymentView||!jobGuard.includes("protocol_fee_generation_outcomes")||!paymentView.includes("protocol_fee_generation_outcomes"))throw deny();
+  await c.query(jobGuard);await c.query(paymentView);
+  await c.query("SELECT nevo_robinhood.refresh_protocol_fee_payment_view()");
   // The installation intentionally leaves every successor write disabled.
   // No privileges are granted to application or worker roles. A separately
   // reviewed activation migration is needed to remove this fence.

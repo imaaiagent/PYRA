@@ -1,3 +1,4 @@
+import {reconcileLiveGenerationAccounting} from "./protocol-fee-generation-receipt.mjs";
 // Exact-job successor worker. No automatic activation or retry of attempts.
 import {readFileSync} from "node:fs";
 import {Wallet,getAddress} from "ethers";
@@ -20,7 +21,11 @@ export async function runGenerationWorkerTick({pool,provider,role,env={},clock=D
   if(role==="verifier")await c.query("SELECT pg_advisory_xact_lock(4663,8135)");
   await assertGenerationSchemaReady(c,env);
   const {rows:[attempt]}=await c.query("SELECT job_id FROM nevo_robinhood.protocol_fee_generation_attempts WHERE job_id=$1",[t.jobId]);
-  if(attempt)return {...closed,status:"generation_attempt_requires_reconciliation"};
+  if(attempt){
+   if(role!=="payment")return {...closed,status:"generation_attempt_requires_reconciliation"};
+   await c.query("ROLLBACK");c.release();c=null;
+   return await reconcileLiveGenerationAccounting({pool,provider,env});
+  }
   const now=Math.floor(clock()/1000),s=await readLiveGenerationScope({client:c,env,now});
   if(!s)return {...closed,status:"generation_worker_waiting_authorization"};
   await assertGenerationNoExecution(c);

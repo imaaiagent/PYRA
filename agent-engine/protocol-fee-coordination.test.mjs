@@ -1,3 +1,4 @@
+import {persistReviewedFeeOutcome} from "./protocol-fee-accounting.mjs";
 import {installGenerationSchemaOnly,runGenerationSchemaRelease} from "./protocol-fee-generation-schema.mjs";
 import {Wallet,id} from "ethers";
 import {generateKeyPairSync} from "node:crypto";
@@ -364,6 +365,7 @@ test("additive generation review migration preserves legacy SQL guards and accou
 
   assert.deepEqual((await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_reservations ORDER BY job_id")).rows,reservationBefore.rows);
   assert.deepEqual((await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_wallet_reviews ORDER BY job_id")).rows,reviewBefore.rows);
+  const priorFixtureJob=old;
   // One actual PostgreSQL flow with cryptographically valid fixture owner
   // and verifier proofs, instead of testing each adapter against fake rows.
   // The chain observation is synthetic and no transaction is signed or sent.
@@ -430,6 +432,40 @@ test("additive generation review migration preserves legacy SQL guards and accou
    assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.confirmed_job_payments WHERE job_id=$1",[t.jobId])).rows[0].n,0);
    assert.equal((await installGenerationSchemaOnly(installArgs)).status,"generation_schema_installed_frozen");
    assert.equal((await installGenerationSchemaOnly({...installArgs,mode:"production_schema_only"})).status,"generation_schema_install_blocked");
+   // Replace the earlier one-column conflict fixture with the real fee ledger.
+   // The pre-existing synthetic conflict is no longer needed; no live data.
+   await pool.query("DROP TABLE nevo_robinhood.protocol_fee_receipt_links");
+   await pool.query("CREATE TABLE nevo_robinhood.revenue_receipts(chain_id integer,tx_hash text,event_index integer,source text,treasury_address text,amount_wei numeric,block_number bigint,PRIMARY KEY(chain_id,tx_hash,event_index))");
+   await pool.query(sql("protocol-fee-ledger.sql"));
+   const {rows:[r]}=await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_reservations WHERE job_id=$1",[priorFixtureJob.jobId]);
+   // Use the earlier synthetic confirmed outcome with matching journal fields.
+   const {rows:[priorOutcome]}=await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_generation_outcomes WHERE job_id=$1",[priorFixtureJob.jobId]);
+   // New accounting must be atomic for a fresh outcome. The old synthetic
+   // shadow outcome must not be silently accepted as a completed payment.
+   const c=await pool.connect();
+   try{
+    await c.query("BEGIN");await c.query("SELECT pg_advisory_xact_lock(4663,8135)");
+    await assert.rejects(()=>persistReviewedFeeOutcome(c,{generation:2,job:{id:priorFixtureJob.jobId,status:"pending"},reservation:{...r,proof_digest:claim.proof_digest,voucher_digest:claim.voucher_digest},attempt:claim,observed:{generation:2,status:"protocol_fee_receipt_observed",receiptVerified:true,paymentAuthorized:false,broadcast:false,retryAllowed:false,jobId:priorFixtureJob.jobId,proofDigest:claim.proof_digest,txHash,blockNumber:200,blockHash,actualNetworkFeeWei:String(priorOutcome.actual_network_fee_wei),chainId:4663,source:"platform_fee",amountWei:String(r.fee_wei),rewardWei:String(r.reward_wei),treasuryAddress:d.treasury,feePayerAddress:priorFixtureJob.gasWallet,eventIndex:0}}),/Fee ledger mismatch/);
+    await c.query("ROLLBACK");
+   }finally{c.release();}
+   // Test-only unfreeze of hashes/outcomes for the real signed fixture.
+   // Production release code never removes this fence.
+   for(const table of ["protocol_fee_generation_hashes","protocol_fee_generation_outcomes"])await pool.query("DROP TRIGGER a00_generation_schema_only ON nevo_robinhood."+table);
+   const {rows:[a]}=await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_generation_attempts WHERE job_id=$1",[t.jobId]);
+   const hash2=hash("second-synthetic-confirmed-receipt"),block2=hash("second-synthetic-block");
+   await pool.query("INSERT INTO nevo_robinhood.protocol_fee_generation_hashes(job_id,tx_hash,envelope_digest) VALUES($1,$2,$3)",[t.jobId,hash2,a.envelope_digest]);
+   const reservation={...before[0],proof_digest:a.proof_digest,voucher_digest:a.voucher_digest};
+   const observed={generation:2,status:"protocol_fee_receipt_observed",receiptVerified:true,paymentAuthorized:false,broadcast:false,retryAllowed:false,jobId:t.jobId,proofDigest:a.proof_digest,txHash:hash2,blockNumber:201,blockHash:block2,actualNetworkFeeWei:"1000000",chainId:4663,source:"platform_fee",amountWei:t.feeWei,rewardWei:t.rewardWei,treasuryAddress:d.treasury,feePayerAddress:a.gas_wallet,eventIndex:0};
+   const settle=async()=>{const db=await pool.connect();try{await db.query("BEGIN");await db.query("SELECT pg_advisory_xact_lock(4663,8135)");const {rows:[job]}=await db.query("SELECT id,status FROM nevo_robinhood.jobs WHERE id=$1 FOR UPDATE",[t.jobId]);const result=await persistReviewedFeeOutcome(db,{generation:2,observed,reservation,attempt:a,job});await db.query("COMMIT");return result;}catch(e){await db.query("ROLLBACK");throw e;}finally{db.release();}};
+   const accounted=await Promise.all([settle(),settle()]);
+   assert.equal(accounted.filter(x=>x.accountingUpdated===true).length,1);
+   assert.equal(accounted.filter(x=>x.status==="fee_accounting_already_recorded").length,1);
+   assert.equal((await pool.query("SELECT status FROM nevo_robinhood.jobs WHERE id=$1",[t.jobId])).rows[0].status,"completed");
+   assert.equal((await pool.query("SELECT tx_hash FROM nevo_robinhood.confirmed_job_payments WHERE job_id=$1",[t.jobId])).rows[0].tx_hash,hash2);
+   assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.revenue_receipts WHERE tx_hash=$1",[hash2])).rows[0].n,1);
+   assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_receipt_links WHERE job_id=$1",[t.jobId])).rows[0].n,1);
+   assert.deepEqual((await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_reservations WHERE job_id=$1",[t.jobId])).rows,before);
+
   }
 
  }finally{await pool.end();}
