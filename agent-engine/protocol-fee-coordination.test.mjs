@@ -284,6 +284,7 @@ test("additive generation review migration preserves legacy SQL guards and accou
   assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_generation_authorizations")).rows[0].n,1);
   await pool.query(sql("protocol-fee-generation-attempt.sql"));
   await pool.query(sql("protocol-fee-generation-handoff.sql"));
+  await assert.rejects(()=>pool.query("INSERT INTO nevo_robinhood.protocol_fee_generation_attempts(job_id,generation,proof_digest,voucher_digest,envelope_digest,gas_wallet,nonce,maximum_network_fee_wei,transaction_value_wei,prepared_at) VALUES($1,2,$2,$3,$4,$5,0,1000000000000,20000000000,1400)",[old.jobId,proposal.proof_digest,proposal.voucher_digest,hash("before-voucher"),old.gasWallet]),/requires journaled voucher/);
   // Synthetic ciphertext exercises SQL shape only; RSA round-trip is
   // separately checked by the offline cryptographic adapter tests.
   const voucherKey=hash("fixture-rsa-key"),packet={version:1,jobId:old.jobId,proofDigest:proposal.proof_digest,voucherDigest:proposal.voucher_digest,keyDigest:voucherKey,ciphertext:"A".repeat(512)};
