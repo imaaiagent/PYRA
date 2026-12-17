@@ -107,6 +107,10 @@ BEGIN
     AND to_regclass('nevo_robinhood.protocol_fee_generation_cutovers') IS NOT NULL THEN
     EXECUTE 'SELECT EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_generation_outcomes o JOIN nevo_robinhood.protocol_fee_generation_cutovers c USING(job_id) WHERE o.job_id=$1 AND o.status=''confirmed'' AND o.proof_digest=c.successor_proof_digest)' INTO confirmed USING OLD.id;
    END IF;
+   IF NOT confirmed AND current_database()='verion_coordination_test' AND OLD.status='pending' AND NEW.status='completed' AND (to_jsonb(NEW)-'status')=(to_jsonb(OLD)-'status')
+    AND to_regclass('nevo_robinhood.protocol_fee_versioned_outcomes') IS NOT NULL THEN
+    EXECUTE 'SELECT EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_versioned_outcomes o JOIN nevo_robinhood.protocol_fee_current_authorization c USING(job_id) WHERE o.job_id=$1 AND o.status=''confirmed'' AND o.generation=c.generation AND o.proof_digest=c.proof_digest)' INTO confirmed USING OLD.id;
+   END IF;
    IF NOT confirmed THEN RAISE EXCEPTION 'Fee reserved job immutable without canonical accounting receipt'; END IF;
   END IF;
  END IF;

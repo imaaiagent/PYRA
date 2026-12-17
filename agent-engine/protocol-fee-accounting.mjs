@@ -14,22 +14,30 @@ const same=(row,keys,values)=>!!row&&keys.every((k,i)=>String(row[k])===String(v
 // common advisory lock and supplies the exact result of canonical review.
 // Exported to exercise SQL with synthetic CI receipts, not to grant authority.
 export async function persistReviewedFeeOutcome(c,{observed:o,reservation:r,attempt:a,job,generation=1}){
- if(![1,2].includes(generation))throw Error("Unknown fee generation");
- const successor=generation===2,hashTable=successor?"protocol_fee_generation_hashes":"protocol_fee_hashes",outcomeTable=successor?"protocol_fee_generation_outcomes":"protocol_fee_outcomes";
- if(successor&&(o.generation!==2||a.generation!==2||a.proof_digest!==r.proof_digest||a.voucher_digest!==r.voucher_digest))throw Error("Generation outcome mismatch");
+ if(!Number.isSafeInteger(generation)||generation<1)throw Error("Unknown fee generation");
+ const versioned=generation>=3,successor=generation>=2;
+ // No new production accounting entrypoint: versioned writes are
+ // explicitly confined to the disposable database until a reviewed release.
+ if(versioned){
+  const {rows:[db]}=await c.query("SELECT current_database() AS name");
+  if(db?.name!=="verion_coordination_test")throw Error("Versioned accounting fixture only");
+ }
+ const hashTable=versioned?"protocol_fee_versioned_hashes":successor?"protocol_fee_generation_hashes":"protocol_fee_hashes",outcomeTable=versioned?"protocol_fee_versioned_outcomes":successor?"protocol_fee_generation_outcomes":"protocol_fee_outcomes";
+ if(successor&&(o.generation!==generation||a.generation!==generation||a.proof_digest!==r.proof_digest||a.voucher_digest!==r.voucher_digest))throw Error("Generation outcome mismatch");
  if(o?.receiptVerified!==true||o.paymentAuthorized!==false||o.broadcast!==false||o.retryAllowed!==false||o.proofDigest!==r.proof_digest||o.jobId!==job.id||!hash(o.txHash)||!hash(o.blockHash)||!Number.isSafeInteger(o.blockNumber)||o.blockNumber<1||!uint(o.actualNetworkFeeWei)||BigInt(o.actualNetworkFeeWei)>BigInt(a.maximum_network_fee_wei)||!["protocol_fee_receipt_observed","fee_receipt_reverted"].includes(o.status))throw Error("Unverified accounting outcome");
- const {rows:[hashRecord]}=await c.query("SELECT "+(successor?"tx_hash,envelope_digest":"tx_hash")+" FROM nevo_robinhood."+hashTable+" WHERE job_id=$1",[job.id]);
- if(successor&&hashRecord?.envelope_digest!==a.envelope_digest)throw Error("Generation hash envelope mismatch");
+ const {rows:[hashRecord]}=await c.query("SELECT "+(versioned?"tx_hash,envelope_digest,generation":successor?"tx_hash,envelope_digest":"tx_hash")+" FROM nevo_robinhood."+hashTable+" WHERE job_id=$1",[job.id]);
+ if(successor&&(hashRecord?.envelope_digest!==a.envelope_digest||(versioned&&hashRecord.generation!==generation)))throw Error("Generation hash envelope mismatch");
  if(r.job_id!==job.id||a.job_id!==job.id||hashRecord?.tx_hash!==o.txHash||addr(a.gas_wallet)!==addr(r.gas_wallet))throw Error("Accounting hash journal mismatch");
  const success=o.status==="protocol_fee_receipt_observed",fee=success?o.amountWei:"0",index=success?o.eventIndex:null;
  if(success&&(o.chainId!==4663||o.source!=="platform_fee"||!uint(fee)||BigInt(fee)<=0n||fee!==String(r.fee_wei)||o.rewardWei!==String(r.reward_wei)||addr(o.treasuryAddress)!==addr(d.treasury)||addr(o.feePayerAddress)!==addr(a.gas_wallet)||!Number.isSafeInteger(index)||index<0))throw Error("Fee receipt mismatch");
  const values=[job.id,o.txHash,success?"confirmed":"reverted",o.blockNumber,o.blockHash,o.actualNetworkFeeWei,fee,index];
  const {rows:[old]}=await c.query("SELECT * FROM nevo_robinhood."+outcomeTable+" WHERE job_id=$1",[job.id]);
  if(old){
- if(!same(old,["job_id","tx_hash","status","block_number","block_hash","actual_network_fee_wei","fee_wei","event_index"],values)||(successor&&old.proof_digest!==r.proof_digest))throw Error("Outcome drift");
+ if(!same(old,["job_id","tx_hash","status","block_number","block_hash","actual_network_fee_wei","fee_wei","event_index"],values)||(successor&&old.proof_digest!==r.proof_digest)||(versioned&&old.generation!==generation))throw Error("Outcome drift");
  }else{
  if(job.status!=="pending")throw Error("Job not pending");
- if(successor)await c.query("INSERT INTO nevo_robinhood.protocol_fee_generation_outcomes(job_id,tx_hash,status,block_number,block_hash,actual_network_fee_wei,fee_wei,event_index,proof_digest) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",[...values,r.proof_digest]);
+ if(versioned)await c.query("INSERT INTO nevo_robinhood.protocol_fee_versioned_outcomes(job_id,tx_hash,status,block_number,block_hash,actual_network_fee_wei,fee_wei,event_index,proof_digest,generation) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",[...values,r.proof_digest,generation]);
+ else if(successor)await c.query("INSERT INTO nevo_robinhood.protocol_fee_generation_outcomes(job_id,tx_hash,status,block_number,block_hash,actual_network_fee_wei,fee_wei,event_index,proof_digest) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",[...values,r.proof_digest]);
  else await c.query("INSERT INTO nevo_robinhood.protocol_fee_outcomes(job_id,tx_hash,status,block_number,block_hash,actual_network_fee_wei,fee_wei,event_index) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",values);
  if(success){
  const changed=await c.query("UPDATE nevo_robinhood.jobs SET status='completed' WHERE id=$1 AND status='pending'",[job.id]);if(changed.rowCount!==1)throw Error("Job completion mismatch");

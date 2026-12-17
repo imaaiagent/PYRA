@@ -1,3 +1,4 @@
+import {readVersionedReceiptFixture,reconcileVersionedReceiptFixture} from "./protocol-fee-versioned-receipt.mjs";
 import {storeVersionedVoucherFixture,recordVersionedAttemptFixture} from "./protocol-fee-versioned-handoff.mjs";
 import {verifyFeeWalletReview} from "./protocol-fee-wallet-binding.mjs";
 import {appendVersionedAuthorizationFixture,verifyVersionedAuthorization} from "./protocol-fee-versioned-authorization.mjs";
@@ -487,6 +488,47 @@ test("additive generation review migration preserves legacy SQL guards and accou
     await assert.rejects(()=>appendVersionedAuthorizationFixture({...commonAppend,pkg:pkg5,observation:obs5,now:2280,expectedGeneration:4}),/review blocked/);
     assert.deepEqual((await lc.query("SELECT generation FROM nevo_robinhood.protocol_fee_versioned_vouchers WHERE job_id=$1 ORDER BY generation",[t.jobId])).rows.map(x=>x.generation),[3,4]);
     assert.equal((await lc.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_versioned_attempts WHERE job_id=$1",[t.jobId])).rows[0].n,1);
+    // Receipt/accounting regressions use synthetic outcomes in the disposable
+    // database. They are not evidence of any live transaction.
+    const rr={client:lc,jobId:t.jobId,owner:owner.address,env,provider:{}};
+    const noHash=await readVersionedReceiptFixture(rr);
+    assert.equal(noHash.observed.status,"hash_unresolved");
+    assert.equal((await reconcileVersionedReceiptFixture(rr)).status,"hash_unresolved");
+    const a4=noHash.attempt,tx4=hash("versioned-fixture-hash"),block4=hash("versioned-fixture-block");
+    const add4=(gen,digest)=>lc.query("INSERT INTO nevo_robinhood.protocol_fee_versioned_hashes(job_id,generation,tx_hash,envelope_digest) VALUES($1,$2,$3,$4)",[t.jobId,gen,tx4,digest]);
+    await lc.query("SAVEPOINT bad_hash");
+    await assert.rejects(()=>add4(3,a4.envelope_digest),/attempt mismatch/);
+    await lc.query("ROLLBACK TO SAVEPOINT bad_hash");
+    await lc.query("SAVEPOINT bad_envelope");
+    await assert.rejects(()=>add4(4,hash("wrong-envelope")),/envelope mismatch/);
+    await lc.query("ROLLBACK TO SAVEPOINT bad_envelope");
+    await add4(4,a4.envelope_digest);
+    assert.equal((await reconcileVersionedReceiptFixture({...rr,provider:{getNetwork:async()=>({chainId:4663n}),getTransaction:async()=>null}})).status,"receipt_unresolved");
+    // Reuse real accounting primitive and triggers, with explicit fixture
+    // receipt objects; exercise rollback, reverted outcome, and idempotence.
+    await lc.query("DROP TABLE nevo_robinhood.protocol_fee_receipt_links");
+    await lc.query("CREATE TABLE nevo_robinhood.revenue_receipts(chain_id integer,tx_hash text,event_index integer,source text,treasury_address text,amount_wei numeric,block_number bigint,PRIMARY KEY(chain_id,tx_hash,event_index))");
+    await lc.query(sql("protocol-fee-ledger.sql"));
+    await lc.query(sql("protocol-fee-accounting.sql"));
+    const guard=sql("protocol-fee-execution-journal.sql").match(/CREATE OR REPLACE FUNCTION nevo_robinhood\.guard_protocol_fee_job\(\)[\s\S]*?END; \$guard\$;/)?.[0];
+    assert.ok(guard);await lc.query(guard);
+    const observed4={generation:4,status:"protocol_fee_receipt_observed",receiptVerified:true,paymentAuthorized:false,broadcast:false,retryAllowed:false,jobId:t.jobId,proofDigest:a4.proof_digest,txHash:tx4,blockNumber:250,blockHash:block4,actualNetworkFeeWei:"1000000",chainId:4663,source:"platform_fee",amountWei:t.feeWei,rewardWei:t.rewardWei,treasuryAddress:d.treasury,feePayerAddress:a4.gas_wallet,eventIndex:0};
+    const persist=(observed,job=noHash.job)=>persistReviewedFeeOutcome(lc,{observed,job,reservation:noHash.reservation,attempt:a4,generation:4});
+    await lc.query("SAVEPOINT rejected_fee");
+    await assert.rejects(()=>persist({...observed4,amountWei:"1"}),/Fee receipt mismatch/);
+    await lc.query("ROLLBACK TO SAVEPOINT rejected_fee");
+    await lc.query("SAVEPOINT reverted_version");
+    const reverted=await persist({...observed4,status:"fee_receipt_reverted"});
+    assert.equal(reverted.jobCompleted,false);assert.equal(reverted.feeWei,"0");
+    assert.equal((await lc.query("SELECT status FROM nevo_robinhood.jobs WHERE id=$1",[t.jobId])).rows[0].status,"pending");
+    assert.equal((await lc.query("SELECT count(*)::int AS n FROM nevo_robinhood.revenue_receipts WHERE tx_hash=$1",[tx4])).rows[0].n,0);
+    await lc.query("ROLLBACK TO SAVEPOINT reverted_version");
+    const paid=await persist(observed4);assert.equal(paid.accountingUpdated,true);
+    const repeated=await persist(observed4,{...noHash.job,status:"completed"});assert.equal(repeated.status,"fee_accounting_already_recorded");
+    assert.equal((await lc.query("SELECT status FROM nevo_robinhood.jobs WHERE id=$1",[t.jobId])).rows[0].status,"completed");
+    assert.equal((await lc.query("SELECT count(*)::int AS n FROM nevo_robinhood.confirmed_job_payments WHERE job_id=$1",[t.jobId])).rows[0].n,1);
+    assert.equal((await lc.query("SELECT count(*)::int AS n FROM nevo_robinhood.revenue_receipts WHERE tx_hash=$1",[tx4])).rows[0].n,1);
+    assert.equal((await lc.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_receipt_links WHERE job_id=$1",[t.jobId])).rows[0].n,1);
    }finally{await lc.query("ROLLBACK");lc.release();}
    const take={...common,now:1323,env:{...env,STANDARD_PRIVY_HANDOFF_ROLE:"payment"},privateKey,quote:{gasLimit:"100000",maxFeePerGas:"10000000",maxPriorityFeePerGas:"1000000"},observation:{...envelopeObservation,now:1323}};
    const paymentRace=await Promise.all([consumeGenerationReviewVoucher(take),consumeGenerationReviewVoucher(take)]);
