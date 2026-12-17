@@ -9,6 +9,7 @@ import {buildFeeAuthorizationPreview} from "./protocol-fee-authorization-preview
 import {verifyFeeWalletReview} from "./protocol-fee-wallet-binding.mjs";
 import {verifyProtocolFeeConsent} from "./protocol-fee-consent.mjs";
 import {verifyFeePilotRelease} from "./protocol-fee-one-shot-pilot.mjs";
+import {reviewFeeSuccessorPackage} from "./protocol-fee-successor-review.mjs";
 const t=JSON.parse(readFileSync(new URL("./protocol-fee-pilot-target.json",import.meta.url)));
 test("combined owner preview binds exact job and caps to one deadline, without issuing voucher",async()=>{
  const owner=Wallet.createRandom(),old=Wallet.createRandom(),verifier=Wallet.createRandom();
@@ -29,6 +30,20 @@ test("combined owner preview binds exact job and caps to one deadline, without i
  assert.equal(verifyFeeOperatorPackage({pkg,owner:owner.address,now:1000}).status,"fee_operator_package_verified");
  for(const changed of [{...pkg,deadline:1301},{...pkg,ownerSignature:"0x"+"11".repeat(65)},{...pkg,approval:{...pkg.approval,terms:{...pkg.approval.terms,nonce:1}}},{...pkg,feeTerms:{...pkg.feeTerms,feeWei:"1"}},{...pkg,extra:true}])assert.throws(()=>verifyFeeOperatorPackage({pkg:changed,owner:owner.address,now:1000}));
  assert.throws(()=>verifyFeeOperatorPackage({pkg,owner:owner.address,now:1300}));
+ // Real cryptographic verification, using only random local test wallets.
+ const nextTyped=routerTypedData({routerAddress:d.router,job:{id:t.jobId,payer_agent:t.payerAgent,worker_agent:t.workerAgent,reward_wei:t.rewardWei,result_digest:t.evidenceDigest.slice(2)},epoch:"5",deadline:1620});
+ const fresh=buildFeeAuthorizationPreview({...args,now:1320,candidate:{...candidate,head:{timestamp:1320,number:145},typed:nextTyped}});
+ const freshPkg={ownerReview:{binding:fresh.binding,legacy:fresh.legacy,expiresAt:fresh.expiresAt,signature:await owner.signMessage(fresh.identityMessage)},consent:fresh.consent,feeTerms:fresh.feeTerms,epoch:fresh.epoch,evidenceDigest:fresh.evidenceDigest,deadline:fresh.deadline,ownerSignature:await owner.signMessage(fresh.consentMessage),approval:{terms:fresh.terms,signature:await owner.signMessage(fresh.releaseMessage)}};
+ const previous={review:{...pkg.ownerReview,reviewedAt:1000,reviewDigest:id(p.identityMessage)},reservation:{consent:pkg.consent,feeTerms:pkg.feeTerms,epoch:pkg.epoch,evidenceDigest:pkg.evidenceDigest,deadline:pkg.deadline,signature:pkg.ownerSignature,reservedAt:1000,proofDigest:p.terms.proofDigest,voucherDigest:p.voucherDigest}};
+ const tables=["protocol_fee_wallet_reviews","protocol_fee_reservations","protocol_fee_attempts","protocol_fee_hashes","protocol_fee_outcomes","protocol_fee_receipt_links","confirmed_job_payments","router_intents","payment_intents","local_settlement_attempts","native_settlement_reservations","settlement_reservations","external_job_proposals","privy_production_consents","privy_voucher_reservations","privy_execution_attempts","standard_job_consents","agent_aa_attempts","privy_voucher_handoffs","privy_execution_hashes","privy_execution_receipts","router_relay_attempts"];
+ const observation={canonical:true,timestamp:1320,confirmedTimestamp:1305,settled:false,nonceLatest:0,noncePending:0,jobStatus:"pending",approvalPresent:false,deadline:1300,jobId:t.jobId,epoch:"4",proofDigest:p.terms.proofDigest,voucherDigest:p.voucherDigest,counts:{...Object.fromEntries(tables.map(x=>[x,0])),protocol_fee_wallet_reviews:1,protocol_fee_reservations:1}};
+ const reviewArgs={previous,pkg:freshPkg,owner:owner.address,observation,now:1320};
+ const reviewed=reviewFeeSuccessorPackage(reviewArgs);
+ assert.equal(reviewed.status,"fee_successor_package_reviewed_only");assert.equal(reviewed.proofDigest,fresh.terms.proofDigest);assert.equal(reviewed.previousProofDigest,p.terms.proofDigest);
+ for(const k of ["paymentAuthorized","broadcast","retryAllowed","recoveryAuthorized"])assert.equal(reviewed[k],false);
+ assert.equal(Object.hasOwn(reviewed,"signature"),false);
+ for(const patch of [{pkg},{owner:old.address},{now:1340},{observation:{...observation,confirmedTimestamp:1299}},{observation:{...observation,proofDigest:fresh.terms.proofDigest}},{observation:{...observation,counts:{...observation.counts,protocol_fee_attempts:1}}},{observation:{...observation,noncePending:1}},{previous:{...previous,review:{...previous.review,signature:pkg.ownerSignature}}},{pkg:{...freshPkg,ownerSignature:pkg.ownerSignature}},{pkg:{...freshPkg,approval:{...freshPkg.approval,signature:pkg.approval.signature}}}])assert.equal(reviewFeeSuccessorPackage({...reviewArgs,...patch}).status,"fee_successor_package_blocked");
+
  let calls=0;const fail=()=>{calls++;throw Error("unexpected access")};
  const url="postgresql://fixture@postgres-f-so.railway.internal/railway",operatorEnv={VERION_PROTOCOL_FEE_OPERATOR_ENABLED:"true",VERION_PROTOCOL_FEE_OPERATOR_ACK:"exact-job-operator-v1",SETTLEMENT_PAUSED:"true",STANDARD_PRIVY_CREDENTIAL_SCOPE:"read_only",STANDARD_PRIVY_HANDOFF_ROLE:"payment",RAILWAY_SERVICE_NAME:"nevocops-payment-worker",ROBINHOOD_DATABASE_URL:url,ROUTER_TEST_OWNER:owner.address};
  const operator={pkg,env:operatorEnv,clock:()=>1000000,pool:{options:{connectionString:url},connect:fail},provider:{getNetwork:fail,broadcastTransaction:fail}};
