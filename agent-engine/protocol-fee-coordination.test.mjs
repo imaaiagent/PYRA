@@ -292,6 +292,10 @@ test("additive generation review migration preserves legacy SQL guards and accou
   await assert.rejects(()=>storeVoucher({...packet,signature:sig}),/scope mismatch/);
   await assert.rejects(()=>storeVoucher({...packet,proofDigest:old.proof}),/scope mismatch/);
   await assert.rejects(()=>storeVoucher({...packet,ciphertext:"not-a-packet"}),/scope mismatch/);
+  await assert.rejects(()=>storeVoucher({...packet,ciphertext:"A".repeat(511)}),/scope mismatch/);
+  await assert.rejects(()=>storeVoucher({...packet,ciphertext:"A".repeat(513)}),/scope mismatch/);
+  await assert.rejects(()=>storeVoucher({...packet,ciphertext:"A".repeat(511)+"!"}),/scope mismatch/);
+  await assert.rejects(()=>storeVoucher({...packet,ciphertext:null}),/scope mismatch/);
   await assert.rejects(()=>storeVoucher(packet,1560),/scope mismatch/);
   const voucherRace=await Promise.allSettled([storeVoucher(),storeVoucher()]);
   assert.equal(voucherRace.filter(x=>x.status==="fulfilled").length,1);
