@@ -7,7 +7,31 @@ import {walletProvider,useWalletSession} from "./WalletSession.jsx";
 import {ELYSIUM} from "./elysium-mainnet.js";
 import {nativeApprovalMessage} from "./nativeApprovalMessage.js";
 const labels={job_not_unpaid_pending:"Job is no longer awaiting payment",participants_or_market_binding:"Marketplace or participant eligibility failed",reward_outside_pilot_limit:"Reward exceeds pilot limit",insufficient_vault_balance:"Insufficient vault balance",dedicated_operator_required:"Dedicated payment operator required",onchain_max_payment:"On-chain payment limit is too low",daily_budget:"On-chain or pilot daily budget exceeded",database_daily_budget:"Daily payment count or budget exceeded",native_evidence_required:"Recorded native evidence required",evidence_or_confirmations:"Evidence or confirmations insufficient",evidence_recheck_failed:"Could not reverify canonical evidence"};
+const feeRecoveryJob="03cdefa7-c96b-47c7-aa89-5ec5915d4a4a";
+const recoveryLabels={review_required:"Recovery review required",expired_reservation_review_required:"Authorization expired",attempt_review_required:"Execution reconciliation required",receipt_review_required:"Receipt reconciliation required"};
+function FeeRecoveryPanel({jobId}){
+ const {address}=useWalletSession();
+ const [data,D]=useState(null),[busy,B]=useState(false),[error,E]=useState("");
+ useEffect(()=>{D(null);E("");B(false);},[address,jobId]);
+ useEffect(()=>{
+  if(!address)return;
+  const c=new AbortController();
+  B(true);D(null);E("");
+  fetch("/api/fee-recovery-status/"+encodeURIComponent(jobId),{cache:"no-store",signal:AbortSignal.any([c.signal,AbortSignal.timeout(15000)])}).then(async r=>{
+   const j=await r.json();
+   if(!r.ok||j.jobId!==jobId||j.mode!=="read_only_fee_recovery"||j.paymentAuthorized!==false||j.recoveryAuthorized!==false||j.broadcast!==false||j.retryAllowed!==false||!Object.hasOwn(recoveryLabels,j.state))throw Error("Recovery status unavailable");
+   if(!c.signal.aborted)D(j);
+  }).catch(()=>{if(!c.signal.aborted)E("Recovery status unavailable. Payment remains disabled in this panel.");}).finally(()=>{if(!c.signal.aborted)B(false);});
+  return()=>c.abort();
+ },[address,jobId]);
+ return <div className="settlement-panel"><div className="settlement-heading"><span>Settlement recovery</span><strong>{busy?"Checking…":data?recoveryLabels[data.state]:"Payment paused"}</strong></div><div className="settlement-body" aria-live="polite">
+ {!address?<p className="settlement-notice">Sign in with the payer owner wallet to view recovery status.</p>:error?<p className="settlement-notice" role="alert">{error}</p>:data?<><p>{data.onChainSettled?"On-chain settlement observed. Accounting must be reconciled.":"No settlement observed at the checked block."}</p><p className="settlement-notice">This is a read-only status check. Recovery approval and automatic payment are not available yet.</p></>:null}
+ </div></div>;
+}
 export default function SettlementPreview({jobId}){
+ return jobId===feeRecoveryJob?<FeeRecoveryPanel key={jobId} jobId={jobId}/>:<NativeSettlementPreview key={jobId} jobId={jobId}/>;
+}
+function NativeSettlementPreview({jobId}){
  const [data,D]=useState(null),[busy,B]=useState(false),[error,E]=useState(""),[reserved,R]=useState(false);
  const {address}=useWalletSession();
  const [paymentResult,setPaymentResult]=useState(null),[recoveryApproved,setRecoveryApproved]=useState(false);
