@@ -1,11 +1,13 @@
 import {readFile} from "node:fs/promises";
 import {createHash} from "node:crypto";
+import {JsonRpcProvider} from "ethers";
+import {verifyLegacyQuarantine} from "./protocol-fee-legacy-quarantine.mjs";
 const names=["protocol_fee_wallet_reviews","protocol_fee_reservations","protocol_fee_attempts","protocol_fee_hashes","protocol_fee_receipt_links","protocol_fee_outcomes"];
 const overlap=["router_intents","payment_intents","local_settlement_attempts","native_settlement_reservations","settlement_reservations","external_job_proposals","privy_production_consents","privy_voucher_reservations","privy_execution_attempts","standard_job_consents","agent_aa_attempts"];
 const required=["jobs","native_job_evidence","revenue_receipts",...overlap.slice(0,9),"privy_execution_receipts","standard_privy_wallet_reviews"];
 const flags=["ROBINHOOD_SETTLEMENT_RELEASE","PAYMENT_EXECUTION_ENABLED","SETTLEMENT_EXECUTION_ENABLED","SETTLEMENT_AUTO_APPROVAL_ENABLED","NATIVE_SETTLEMENT_EXECUTION_ENABLED","NATIVE_AUTONOMOUS_EXECUTION_ENABLED","LOCAL_SETTLEMENT_PILOT_ENABLED","RESEARCH_MANUAL_SETTLEMENT_ENABLED","WALLET_REPORT_MANUAL_SETTLEMENT_ENABLED","ROUTER_RUNTIME_ENABLED","ROUTER_BROADCAST_PILOT_ENABLED","ROUTER_ISSUER_WORKER_ENABLED","ROUTER_RELAYER_WORKER_ENABLED","STANDARD_AGENT_EXECUTION_ENABLED","STANDARD_KMS_SIGNING_PILOT_ENABLED","STANDARD_PRIVY_SIGN_ONLY_PILOT_ENABLED","STANDARD_PRIVY_AUTH_TRANSPORT_ENABLED","STANDARD_PRIVY_LIVE_BROADCAST_ENABLED","STANDARD_PRIVY_LIVE_PAYMENT_WORKER_ENABLED","VERION_PROTOCOL_FEE_BROADCAST_ENABLED"];
 const sqlFiles=["protocol-fee-wallet-reviews.sql","protocol-fee-execution-journal.sql","protocol-fee-ledger.sql","protocol-fee-accounting.sql"];
-const additionalFlags=["VERION_PROTOCOL_FEE_RESERVATION_ENABLED","VERION_PROTOCOL_FEE_ACCOUNTING_ENABLED","VERION_PROTOCOL_FEE_WALLET_JOURNAL_ENABLED","STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED","STANDARD_PRIVY_ATTEMPT_STAGE_ENABLED","STANDARD_PRIVY_HANDOFF_ENABLED","STANDARD_PRIVY_HASH_RECONCILIATION_ENABLED","STANDARD_PRIVY_ACCOUNTING_ENABLED","STANDARD_PRIVY_ENFORCEMENT_PROBE_ENABLED","STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ENABLED","STANDARD_PRIVY_CONSENT_RENEWAL_ENABLED"];
+const additionalFlags=["NATIVE_SETTLEMENT_RESERVATION_ENABLED","SETTLEMENT_CONSENT_STORAGE_PILOT_ENABLED","STANDARD_PRIVY_COORDINATED_PILOT_ENABLED","STANDARD_PRIVY_SCHEMA_MIGRATION_ENABLED","VERION_PROTOCOL_FEE_RESERVATION_ENABLED","VERION_PROTOCOL_FEE_ACCOUNTING_ENABLED","VERION_PROTOCOL_FEE_WALLET_JOURNAL_ENABLED","STANDARD_PRIVY_VOUCHER_RESERVATION_ENABLED","STANDARD_PRIVY_ATTEMPT_STAGE_ENABLED","STANDARD_PRIVY_HANDOFF_ENABLED","STANDARD_PRIVY_HASH_RECONCILIATION_ENABLED","STANDARD_PRIVY_ACCOUNTING_ENABLED","STANDARD_PRIVY_ENFORCEMENT_PROBE_ENABLED","STANDARD_PRIVY_PRODUCTION_CONSENT_JOURNAL_ENABLED","STANDARD_PRIVY_CONSENT_RENEWAL_ENABLED"];
 const closed={paymentAuthorized:false,broadcast:false,productionActivated:false,collectionEnabled:false};
 // Explicit internal maintenance operation. Never imported by startup code.
 // Operator assertions in a maintenance manifest are NOT independent proof of
@@ -39,13 +41,21 @@ async function migrateFeeSchema({pool,env={},commitFixture=false,approval=null,p
  const {rows}=await c.query("SELECT relname FROM pg_class WHERE relnamespace='nevo_robinhood'::regnamespace AND relkind IN ('r','p','v')");
  const present=new Set(rows.map(r=>r.relname));
  if(required.some(t=>!present.has(t))||!present.has("confirmed_job_payments")||names.some(t=>present.has(t)))throw Error("Missing prerequisites or partially installed fee schema");
- if(present.has("agent_aa_attempts")){const {rows:[r]}=await c.query("SELECT EXISTS(SELECT 1 FROM nevo_robinhood.agent_aa_attempts) AS active");if(r.active)throw Error("AA ledger requires dedicated compatibility review");}
+ if(present.has("agent_aa_attempts")){await c.query("LOCK TABLE nevo_robinhood.agent_aa_attempts IN SHARE ROW EXCLUSIVE MODE");const {rows:[r]}=await c.query("SELECT EXISTS(SELECT 1 FROM nevo_robinhood.agent_aa_attempts) AS active");if(r.active)throw Error("AA ledger requires dedicated compatibility review");}
  await c.query("LOCK TABLE "+required.filter(t=>t!=="confirmed_job_payments").map(t=>"nevo_robinhood."+t).join(",")+" IN SHARE ROW EXCLUSIVE MODE");
  if(production){
  const extras=["privy_execution_hashes","privy_voucher_handoffs","router_relay_attempts","standard_job_consents","agent_aa_attempts"].filter(t=>present.has(t)&&!required.includes(t));
  if(extras.length)await c.query("LOCK TABLE "+extras.map(t=>"nevo_robinhood."+t).join(",")+" IN SHARE ROW EXCLUSIVE MODE");
+ let quarantined=[];
+ if(approval.legacyQuarantineJobIds!==undefined){
+  if(!env.ROBINHOOD_RPC_URL)throw Error("Legacy quarantine RPC required");
+  const provider=new JsonRpcProvider(env.ROBINHOOD_RPC_URL,undefined,{batchMaxCount:1});
+  try{quarantined=(await verifyLegacyQuarantine({client:c,present,provider,approvedIds:approval.legacyQuarantineJobIds})).jobIds;}
+  finally{provider.destroy();}
+ }
  for(const t of ["privy_voucher_reservations","privy_execution_attempts","native_settlement_reservations","settlement_reservations","external_job_proposals","standard_job_consents","agent_aa_attempts","privy_voucher_handoffs","router_relay_attempts"].filter(t=>present.has(t))){
- const {rows:[r]}=await c.query("SELECT EXISTS(SELECT 1 FROM nevo_robinhood."+t+" a LEFT JOIN nevo_robinhood.jobs j ON j.id=a.job_id WHERE j.id IS NULL OR j.status<>'completed') AS blocked");
+ const allowed=["privy_voucher_reservations","privy_voucher_handoffs"].includes(t)?quarantined:[];
+ const {rows:[r]}=await c.query("SELECT EXISTS(SELECT 1 FROM nevo_robinhood."+t+" a LEFT JOIN nevo_robinhood.jobs j ON j.id=a.job_id WHERE (j.id IS NULL OR j.status IS DISTINCT FROM 'completed') AND NOT(a.job_id=ANY($1::uuid[]))) AS blocked",[allowed]);
  if(r.blocked!==false)throw Error("Unresolved legacy journal requires review: "+t);
  }
  const {rows:[db]}=await c.query("SELECT current_database() AS name");
