@@ -1,3 +1,4 @@
+import {assertLegacyFeeGeneration} from "./protocol-fee-generation-fence.mjs";
 import {getAddress} from "ethers";
 import {readJournaledFeeIdentity} from "./protocol-fee-wallet-journal.mjs";
 import {reviewJournaledFeeReceipt} from "./protocol-fee-journal-recovery.mjs";
@@ -52,6 +53,7 @@ export async function reconcileJournaledFeeAccounting({pool,provider,env=process
  await c.query("BEGIN");await c.query("SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='15s'; SET LOCAL idle_in_transaction_session_timeout='45s'");
  await c.query("SELECT pg_advisory_xact_lock(4663,8135)");
  const {rows:[job]}=await c.query("SELECT id,payer_agent::text,worker_agent::text,reward_wei::text,result->>'digest' AS result_digest,status FROM nevo_robinhood.jobs WHERE id=$1 FOR UPDATE",[jobId]);
+ await assertLegacyFeeGeneration({client:c,jobId});
  const {rows:[reservation]}=await c.query("SELECT * FROM nevo_robinhood.protocol_fee_reservations WHERE job_id=$1",[jobId]);
  const {rows:[attempt]}=await c.query("SELECT * FROM nevo_robinhood.protocol_fee_attempts WHERE job_id=$1",[jobId]);
  const {rows:[hashRecord]}=await c.query("SELECT * FROM nevo_robinhood.protocol_fee_hashes WHERE job_id=$1",[jobId]);
