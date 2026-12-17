@@ -171,3 +171,75 @@ test("disposable PostgreSQL: CAS, idempotence, competing claims, immutable histo
 
  }finally{await pool.end();}
 });
+
+test("additive generation review migration preserves legacy SQL guards and accounting",{skip:!process.env.VERION_COORDINATION_TEST_DATABASE_URL},async()=>{
+ const url=process.env.VERION_COORDINATION_TEST_DATABASE_URL;
+ const u=new URL(url);assert.ok(["localhost","127.0.0.1"].includes(u.hostname));assert.equal(u.pathname,"/verion_coordination_test");
+ const pool=new pg.Pool({connectionString:url,max:4});
+ try{
+  // Minimal dependencies for the actual legacy journal/accounting SQL, not
+  // a copy of production data. No real signatures, keys, or chain operations.
+  await pool.query("CREATE SCHEMA IF NOT EXISTS nevo_robinhood");
+  await pool.query(`
+   CREATE TABLE nevo_robinhood.jobs(id uuid PRIMARY KEY,payer_agent numeric NOT NULL,worker_agent numeric NOT NULL,reward_wei numeric NOT NULL,status text NOT NULL,approval_signature text,result jsonb NOT NULL);
+   CREATE TABLE nevo_robinhood.native_job_evidence(job_id uuid PRIMARY KEY,result_digest text NOT NULL,evidence jsonb NOT NULL);
+   CREATE TABLE nevo_robinhood.payment_intents(job_id uuid,tx_hash text,status text,created_at timestamptz DEFAULT now());
+   CREATE TABLE nevo_robinhood.local_settlement_attempts(job_id uuid,tx_hash text,state text,created_at timestamptz DEFAULT now());
+   CREATE TABLE nevo_robinhood.router_intents(job_id uuid,tx_hash text,status text,created_at timestamptz DEFAULT now());
+   CREATE TABLE nevo_robinhood.protocol_fee_receipt_links(job_id uuid PRIMARY KEY);
+  `);
+  const sql=name=>readFileSync(new URL("./"+name,import.meta.url),"utf8");
+  await pool.query(sql("protocol-fee-wallet-reviews.sql"));
+  await pool.query(sql("protocol-fee-execution-journal.sql"));
+  await pool.query(sql("protocol-fee-accounting.sql"));
+  const sig="0x"+"ab".repeat(65),addr="0x"+"11".repeat(20);
+  const createLegacy=async(label)=>{
+   const jobId=randomUUID(),proof=hash(label+":proof"),voucher=hash(label+":voucher"),evidence=hash(label+":evidence"),review=hash(label+":review");
+   const gasWallet="0x"+hash(label+":wallet").slice(2,42);
+   const binding={jobId,agentId:"2",rewardWei:"10000000000000",feeWei:"20000000000",walletId:"wallet-"+label,policyId:"policy-"+label,signerId:"signer-"+label,gasWallet};
+   const legacy={walletId:"old-wallet",policyId:"old-policy",signerId:"old-signer",gasWallet:addr};
+   const consent={jobId,payer:"2",worker:"1",rewardWei:binding.rewardWei,maxGasWei:"10000000000000",gasWallet,expiresAt:1300};
+   const feeTerms={feeWei:binding.feeWei,maxTotalWei:"20020000000000",feeBps:20,treasuryAddress:"0x5ebc4d1fb9df0018174acda8ce61fb5102227644"};
+   await pool.query("INSERT INTO nevo_robinhood.jobs VALUES($1,2,1,10000000000000,'pending',NULL,$2)",[jobId,{digest:evidence.slice(2)}]);
+   await pool.query("INSERT INTO nevo_robinhood.native_job_evidence VALUES($1,$2,$3)",[jobId,evidence.slice(2),{state:"evidence_verified",paymentAuthorized:false}]);
+   await pool.query("INSERT INTO nevo_robinhood.protocol_fee_wallet_reviews(job_id,agent_id,binding,legacy_identity,review_digest,owner_signature,reviewed_at,expires_at,provider_block) VALUES($1,2,$2,$3,$4,$5,1000,1300,100)",[jobId,binding,legacy,review,sig]);
+   await pool.query("INSERT INTO nevo_robinhood.protocol_fee_reservations(job_id,proof_digest,voucher_digest,evidence_digest,consent,fee_terms,owner_signature,epoch,gas_wallet,policy_digest,wallet_digest,reward_wei,fee_wei,max_gas_wei,max_total_wei,reserved_at,deadline) VALUES($1,$2,$3,$4,$5,$6,$7,5,$8,$9,$10,10000000000000,20000000000,10000000000000,20020000000000,1000,1300)",[jobId,proof,voucher,evidence,consent,feeTerms,sig,gasWallet,hash(label+":policy"),hash(label+":wallet-digest")]);
+   return {jobId,proof,voucher,gasWallet};
+  };
+  const old=await createLegacy("original"),attempted=await createLegacy("attempted"),conflict=await createLegacy("conflict");
+  const reservationBefore=await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_reservations ORDER BY job_id");
+  const reviewBefore=await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_wallet_reviews ORDER BY job_id");
+  await pool.query("INSERT INTO nevo_robinhood.protocol_fee_attempts(job_id,gas_wallet,nonce,envelope_digest,maximum_network_fee_wei,transaction_value_wei,prepared_at) VALUES($1,$2,0,$3,10000000000000,20000000000,1100)",[attempted.jobId,attempted.gasWallet,hash("old-envelope")]);
+  await pool.query("INSERT INTO nevo_robinhood.protocol_fee_receipt_links(job_id) VALUES($1)",[conflict.jobId]);
+  await pool.query(sql("protocol-fee-generation-review.sql"));
+  const propose=(r,label,patch={})=>{
+   const p={jobId:r.jobId,previousProof:r.proof,previousVoucher:r.voucher,proof:hash(label+":new-proof"),voucher:hash(label+":new-voucher"),epoch:6,deadline:1620,observedAt:1320,confirmedTimestamp:1301,block:200,...patch};
+   return pool.query("INSERT INTO nevo_robinhood.protocol_fee_successor_proposals(job_id,generation,previous_proof_digest,previous_voucher_digest,proof_digest,voucher_digest,epoch,deadline,observed_at,confirmed_timestamp,observed_block) VALUES($1,2,$2,$3,$4,$5,$6,$7,$8,$9,$10)",[p.jobId,p.previousProof,p.previousVoucher,p.proof,p.voucher,p.epoch,p.deadline,p.observedAt,p.confirmedTimestamp,p.block]);
+  };
+  await assert.rejects(()=>propose(attempted,"attempted"),/conflicts with settlement evidence/);
+  await assert.rejects(()=>propose(conflict,"conflict"),/conflicts with settlement evidence/);
+  await assert.rejects(()=>propose(old,"wrong-history",{previousProof:hash("wrong")}),/history mismatch/);
+  await assert.rejects(()=>propose(old,"early",{confirmedTimestamp:1299}),/history mismatch/);
+  await assert.rejects(()=>propose(old,"replay",{proof:attempted.proof}),/digest already journaled/);
+  const race=await Promise.allSettled([propose(old,"candidate-a"),propose(old,"candidate-b")]);
+  assert.equal(race.filter(x=>x.status==="fulfilled").length,1);
+  assert.equal(race.filter(x=>x.status==="rejected").length,1);
+  const view=await pool.query("SELECT generation,status,proof_digest FROM nevo_robinhood.protocol_fee_generation_review WHERE job_id=$1 ORDER BY generation",[old.jobId]);
+  assert.deepEqual(view.rows.map(x=>[x.generation,x.status]),[[1,"legacy_reservation"],[2,"review_only"]]);
+  assert.equal(view.rows[0].proof_digest,old.proof);
+  await assert.rejects(()=>pool.query("UPDATE nevo_robinhood.protocol_fee_successor_proposals SET status='review_only' WHERE job_id=$1",[old.jobId]),/immutable/);
+  await assert.rejects(()=>pool.query("DELETE FROM nevo_robinhood.protocol_fee_successor_proposals WHERE job_id=$1",[old.jobId]),/immutable/);
+  await assert.rejects(()=>pool.query("TRUNCATE nevo_robinhood.protocol_fee_successor_proposals"),/immutable/);
+  await assert.rejects(()=>pool.query("UPDATE nevo_robinhood.protocol_fee_reservations SET deadline=1620 WHERE job_id=$1",[old.jobId]),/immutable/);
+  await assert.rejects(()=>pool.query("DELETE FROM nevo_robinhood.protocol_fee_wallet_reviews WHERE job_id=$1",[old.jobId]),/immutable/);
+  await assert.rejects(()=>pool.query("UPDATE nevo_robinhood.jobs SET status='completed' WHERE id=$1",[old.jobId]),/immutable/);
+  await assert.rejects(()=>pool.query("INSERT INTO nevo_robinhood.payment_intents(job_id,status) VALUES($1,'pending')",[old.jobId]),/reserved for protocol fee/);
+  await assert.rejects(()=>pool.query("INSERT INTO nevo_robinhood.protocol_fee_attempts(job_id,gas_wallet,nonce,envelope_digest,maximum_network_fee_wei,transaction_value_wei,prepared_at) VALUES($1,$2,0,$3,10000000000000,20000000000,1400)",[old.jobId,old.gasWallet,hash("expired-envelope")]),/scope mismatch/);
+  assert.deepEqual((await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_reservations ORDER BY job_id")).rows,reservationBefore.rows);
+  assert.deepEqual((await pool.query("SELECT * FROM nevo_robinhood.protocol_fee_wallet_reviews ORDER BY job_id")).rows,reviewBefore.rows);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.confirmed_job_payments")).rows[0].n,0);
+  // Idempotent install preserves review rows and the old journal.
+  await pool.query(sql("protocol-fee-generation-review.sql"));
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_successor_proposals")).rows[0].n,1);
+ }finally{await pool.end();}
+});
