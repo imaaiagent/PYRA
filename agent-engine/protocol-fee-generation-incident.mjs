@@ -1,3 +1,4 @@
+import {openIncidentArchiveReader} from "./protocol-fee-archive-reader.mjs";
 // Post-incident diagnostic only. No owner request, journal mutation, voucher
 // issuance, transaction signing, broadcast, replacement or retry.
 import {readFileSync} from "node:fs";
@@ -34,7 +35,7 @@ export function classifyIncidentRpcError(error){
  return "rpc_or_validation_failed";
 }
 export async function observeGenerationIncident({pool,provider,env={}}={}){
- let c,stage="configuration",observed={};
+ let c,archive,stage="configuration",observed={};
  try{
  if(env.VERION_GENERATION_INCIDENT_ENABLED!=="true"||env.VERION_GENERATION_WORKER_ENABLED!=="false"||env.VERION_FEE_RECOVERY_AUTHORIZATION_ENABLED!=="false"||!generationWorkerGate({pool,role:"payment",env:{...env,VERION_GENERATION_WORKER_ENABLED:"true"}}))return {...closed,status:"incident_observation_disabled"};
  stage="route";await verifyFeeRouteRelease(provider);
@@ -53,7 +54,7 @@ export async function observeGenerationIncident({pool,provider,env={}}={}){
  if(!head.hash||!confirmed.hash||(await provider.getBlock(head.number))?.hash!==head.hash||(await provider.getBlock(confirmed.number))?.hash!==confirmed.hash||(await provider.getNetwork()).chainId!==4663n)throw deny();
  const deadline=Number(p?.deadline),classification=classifyGenerationIncident({counts,settled,confirmedSettled,nonce,pendingNonce,confirmedNonce,confirmedTimestamp:confirmed.timestamp,deadline});
  observed={jobId:t.jobId,jobStatus:job.status,counts,classification,settled,confirmedSettled,nonce,pendingNonce,confirmedNonce,deadline,confirmedTimestamp:confirmed.timestamp,block:head.number};
- if(!["expired_before_attempt_observed","voucher_recorded_no_attempt_observed"].includes(classification))return {...closed,...observed,status:"incident_journal_observed"};
+ if(classification!=="expired_before_attempt_observed")return {...closed,...observed,status:"incident_journal_observed"};
  stage="historical_authorization";
  const pkg=a.package,verifiedAt=Number(a.verified_at),issuedAt=Number(v.issued_at);
  const proof=verifyFeeOperatorPackage({pkg,owner:env.ROUTER_TEST_OWNER,now:verifiedAt});
@@ -64,27 +65,39 @@ export async function observeGenerationIncident({pool,provider,env={}}={}){
  // Find the last confirmed historical block at or before voucher issuance.
  // Never modify deadline or call a signing endpoint to reconstruct the incident.
  stage="historical_block";
- let lo=Math.max(0,head.number-200000),hi=confirmed.number;
- const first=await provider.getBlock(lo);if(!first||first.timestamp>issuedAt)throw deny();
- while(lo<hi){const mid=Math.ceil((lo+hi)/2),block=await provider.getBlock(mid);if(!block)throw deny();if(block.timestamp<=issuedAt)lo=mid;else hi=mid-1;}
- const at=await provider.getBlock(lo);
- if(!at?.hash||at.timestamp<issuedAt-15||at.timestamp>=deadline||at.number>confirmed.number)throw deny();
+ let lo=d.deploymentBlock,hi=confirmed.number;
+ // The known incident block can be pinned explicitly, but only when its
+ // canonical timestamp brackets the immutable voucher issuance.
+ if(env.VERION_ARCHIVE_INCIDENT_BLOCK){
+  if(!/^[1-9][0-9]{0,15}$/.test(env.VERION_ARCHIVE_INCIDENT_BLOCK))throw deny();
+  lo=Number(env.VERION_ARCHIVE_INCIDENT_BLOCK);hi=lo;
+  if(!Number.isSafeInteger(lo)||lo<d.deploymentBlock||lo>=confirmed.number)throw deny();
+ }else{
+  const first=await provider.getBlock(lo);if(!first||first.timestamp>issuedAt)throw deny();
+  while(lo<hi){const mid=Math.ceil((lo+hi)/2),block=await provider.getBlock(mid);if(!block)throw deny();if(block.timestamp<=issuedAt)lo=mid;else hi=mid-1;}
+ }
+ const at=await provider.getBlock(lo),after=await provider.getBlock(lo+1);
+ if(!at?.hash||!after?.hash||after.parentHash!==at.hash||at.timestamp>issuedAt||after.timestamp<=issuedAt||at.timestamp<issuedAt-15||at.timestamp>=deadline||at.number>=confirmed.number)throw deny();
+ stage="archive_identity";
+ archive=await openIncidentArchiveReader({primary:provider,block:at,env});
+ const historical=archive.reader,historicalRouter=new Contract(d.router,ROUTER_ABI,historical);
+ observed.historicalReader=archive.source;
  observed.historicalBlock=at.number;observed.historicalTimestamp=at.timestamp;
  const tag=toQuantity(at.number),data=route.encodeFunctionData("settleWithFee",[typed.message,sig]),value=toQuantity(BigInt(t.feeWei)),call={from:wallet,to:d.routeAddress,data,value};
  // Independent harmless historical-state capability check. Header access
  // alone does not prove that state at the block remains available.
  stage="historical_state_probe";
  try{
-  const code=await provider.getCode(d.router,at.number);
-  const vault=await router.vault({blockTag:at.number});
+  const code=await historical.getCode(d.router,at.number);
+  const vault=await historicalRouter.vault({blockTag:at.number});
   observed.historicalStateStatus=keccak256(code)===d.routerCodeHash&&getAddress(vault)===getAddress(d.vault)?"observed":"state_identity_mismatch";
  }catch(error){observed.historicalStateStatus=classifyIncidentRpcError(error);}
  if(observed.historicalStateStatus!=="observed")return {...closed,...observed,status:"incident_historical_state_unavailable",stage};
  stage="historical_router_voucher";
- try{observed.historicalVoucherValid=await router.checkVoucher(typed.message,sig,{blockTag:at.number})===typed.digest;observed.historicalVoucherStatus=observed.historicalVoucherValid?"observed":"digest_mismatch";}
+ try{observed.historicalVoucherValid=await historicalRouter.checkVoucher(typed.message,sig,{blockTag:at.number})===typed.digest;observed.historicalVoucherStatus=observed.historicalVoucherValid?"observed":"digest_mismatch";}
  catch(error){observed.historicalVoucherStatus=classifyIncidentRpcError(error);}
  stage="historical_route_simulation";
- try{observed.historicalRouteSimulationPassed=await provider.send("eth_call",[call,tag])==="0x";observed.historicalRouteStatus=observed.historicalRouteSimulationPassed?"observed":"unexpected_response";}
+ try{observed.historicalRouteSimulationPassed=await historical.send("eth_call",[call,tag])==="0x";observed.historicalRouteStatus=observed.historicalRouteSimulationPassed?"observed":"unexpected_response";}
  catch(error){observed.historicalRouteStatus=classifyIncidentRpcError(error);}
  // Both checks must succeed before interpreting a fee estimate.
  if(observed.historicalVoucherValid!==true||observed.historicalRouteSimulationPassed!==true)return {...closed,...observed,status:"incident_historical_simulation_unverified",stage};
@@ -93,7 +106,7 @@ export async function observeGenerationIncident({pool,provider,env={}}={}){
  // response is logged: the calldata contains a historical voucher.
  let total=null;
  try{
-  const raw=await provider.send("eth_call",[{from:wallet,to:"0x00000000000000000000000000000000000000c8",value,data:node.encodeFunctionData("gasEstimateComponents",[d.routeAddress,false,data])},tag]);
+  const raw=await historical.send("eth_call",[{from:wallet,to:"0x00000000000000000000000000000000000000c8",value,data:node.encodeFunctionData("gasEstimateComponents",[d.routeAddress,false,data])},tag]);
   if(raw==="0x"){observed.nodeEstimateStatus="empty_response";}
   else{
    const [units,parent,base]=node.decodeFunctionResult("gasEstimateComponents",raw);
@@ -105,7 +118,7 @@ export async function observeGenerationIncident({pool,provider,env={}}={}){
  }catch(error){observed.nodeEstimateStatus=classifyIncidentRpcError(error);}
  observed.historicalBaseFeeWei=at.baseFeePerGas===null?null:String(at.baseFeePerGas);
  try{
-  const raw=await provider.send("eth_estimateGas",[call,tag]);
+  const raw=await historical.send("eth_estimateGas",[call,tag]);
   if(typeof raw!=="string"||!/^0x(?:0|[1-9a-f][0-9a-f]*)$/.test(raw)||raw.length>66)throw deny();
   const estimate=BigInt(raw);
   if(estimate<21000n||typeof at.baseFeePerGas!=="bigint"||at.baseFeePerGas<=0n)throw deny();
@@ -116,7 +129,7 @@ export async function observeGenerationIncident({pool,provider,env={}}={}){
   observed.historicalMinimumWithHeadroomWei=String(padded*minimum);
   observed.historicalMinimumWithinCap=padded*minimum<=BigInt(pkg.consent.maxGasWei);
  }catch(error){observed.nativeEstimateStatus=classifyIncidentRpcError(error);}
- if((await provider.getBlock(at.number))?.hash!==at.hash)throw deny();
+ if((await provider.getBlock(at.number))?.hash!==at.hash||(await historical.getBlock(at.number))?.hash!==at.hash)throw deny();
  return {...closed,...observed,status:"incident_historical_estimates_observed"};
- }catch{return {...closed,...observed,status:"incident_observation_blocked",stage};}finally{if(c){await c.query("ROLLBACK").catch(()=>{});c.release();}}
+ }catch{return {...closed,...observed,status:"incident_observation_blocked",stage};}finally{archive?.close();if(c){await c.query("ROLLBACK").catch(()=>{});c.release();}}
 }

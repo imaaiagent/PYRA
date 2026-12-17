@@ -96,3 +96,17 @@ test("historical diagnostic classifies provider failures without leaking payload
  assert.equal(classifyIncidentRpcError({code:"TIMEOUT"}),"rpc_timeout");
  assert.equal(classifyIncidentRpcError({message:"private secret payload"}),"rpc_or_validation_failed");
 });
+
+import {validateIncidentArchiveUrl,openIncidentArchiveReader} from "./protocol-fee-archive-reader.mjs";
+test("archive reader uses only explicit reviewed endpoint and matching canonical block, never dispatches",async()=>{
+ const url="https://robinhood-mainnet.g.alchemy.com/v2/fixture_key_12345";
+ const block={number:100,hash:"0x"+"11".repeat(32),timestamp:1234,baseFeePerGas:100n};
+ let closed=0,opened=0;const primary={getNetwork:async()=>({chainId:4663n}),getBlock:async()=>block};
+ const makeProvider=()=>{opened++;return {...primary,destroy:()=>closed++};};
+ assert.equal(validateIncidentArchiveUrl(url),url);
+ for(const bad of ["http://robinhood-mainnet.g.alchemy.com/v2/fixture_key_12345","https://evil.example/v2/fixture_key_12345","https://robinhood-mainnet.g.alchemy.com.evil.example/v2/fixture_key_12345","https://user:pass@robinhood-mainnet.g.alchemy.com/v2/fixture_key_12345",url+"?foo=bar"])assert.throws(()=>validateIncidentArchiveUrl(bad));
+ assert.equal((await openIncidentArchiveReader({primary,block,env:{},makeProvider})).source,"primary");assert.equal(opened,0);
+ const r=await openIncidentArchiveReader({primary,block,env:{VERION_ARCHIVE_RPC_URL:url},makeProvider});assert.equal(r.source,"archive");assert.equal(opened,1);r.close();assert.equal(closed,1);
+ await assert.rejects(()=>openIncidentArchiveReader({primary,block,env:{VERION_ARCHIVE_RPC_URL:url},makeProvider:()=>({...primary,getBlock:async()=>({...block,hash:"0x"+"22".repeat(32)}),destroy:()=>closed++})}));assert.equal(closed,2);
+ await assert.rejects(()=>openIncidentArchiveReader({primary,block,env:{VERION_ARCHIVE_RPC_URL:url},makeProvider:()=>({...primary,getNetwork:async()=>({chainId:1n}),destroy:()=>closed++})}));assert.equal(closed,3);
+});
