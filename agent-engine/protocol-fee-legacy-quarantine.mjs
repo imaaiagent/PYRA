@@ -8,7 +8,8 @@ const fail=()=>{throw Error("Legacy quarantine verification failed");};
 const tables=["privy_voucher_reservations","privy_voucher_handoffs","privy_execution_attempts","privy_execution_hashes","privy_execution_receipts","privy_production_consents","jobs","router_intents","payment_intents","local_settlement_attempts","native_settlement_reservations","settlement_reservations","external_job_proposals"];
 // Schema installation exception only. Never release a reservation, modify a job,
 // sign a voucher, broadcast or permit these jobs on the new fee route.
-export async function verifyLegacyQuarantine({client,present,provider,approvedIds}){
+// Generic observation helper for isolated fixtures; production wrapper below pins identity.
+export async function observeLegacyQuarantine({client,present,provider,approvedIds},{router,routerCodeHash}){
  if(!Array.isArray(approvedIds)||approvedIds.length!==expected.length||[...approvedIds].sort().some((x,i)=>x!==expected[i])||tables.some(t=>!present.has(t)))fail();
  const {rows}=await client.query(`SELECT j.id::text AS job_id,j.status,j.approval_signature IS NULL AS unsigned,
  r.deadline::text,r.voucher_digest=h.voucher_digest AND r.proof_digest=h.proof_digest AND r.proof_digest=c.proof_digest AS consistent
@@ -36,4 +37,19 @@ export async function verifyLegacyQuarantine({client,present,provider,approvedId
  }
  if((await provider.getBlock(head.number))?.hash!==head.hash||(await provider.getNetwork()).chainId!==4663n)fail();
  return {jobIds:[...expected],block:head.number,blockHash:head.hash};
+}
+
+// No caller-supplied router identity in the production entry point.
+export function verifyLegacyQuarantine(args){return observeLegacyQuarantine(args,{router,routerCodeHash});}
+
+export async function inspectLegacyQuarantine({pool,env,provider}){
+ if(env.SETTLEMENT_PAUSED!=="true"||env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only")throw Error("Maintenance inspection disabled");
+ const c=await pool.connect();
+ try{
+  await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+  await c.query("SET LOCAL statement_timeout='10s'");
+  const {rows}=await c.query("SELECT relname FROM pg_class WHERE relnamespace='nevo_robinhood'::regnamespace AND relkind IN ('r','p','v')");
+  const result=await verifyLegacyQuarantine({client:c,present:new Set(rows.map(r=>r.relname)),provider,approvedIds:expected});
+  return {...result,status:"legacy_quarantine_observed",paymentAuthorized:false,broadcast:false,migrationApplied:false};
+ }finally{await c.query("ROLLBACK").catch(()=>{});c.release();}
 }
