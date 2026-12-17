@@ -5,6 +5,18 @@ This review branch is not a production release. It neither enables execution nor
 ## Incident
 The exact-job pilot committed its immutable identity and reservation records, but the user-driven handoff ran out of time before voucher issuance. The browser could not proceed. Treat the job as blocked until independently observed; do not infer absence of an attempted transaction from the UI.
 
+## Incident observation — 2026-12-17, production payment-worker SSH
+
+Operator-provided output from a read-only database/RPC diagnostic for job `03cdefa7-c96b-47c7-aa89-5ec5915d4a4a`:
+- SETTLEMENT_PAUSED=true; jobs=1; protocol_fee_reservations=1; protocol_fee_wallet_reviews=1.
+- protocol_fee_attempts=0; protocol_fee_hashes=0; protocol_fee_outcomes=0; router settled=false.
+- Reservation was recorded with epoch 5 and deadline 1797500117. This is a point-in-time observation, not a recovery authorization or proof of absence of every other payment path.
+
+### Concrete migration boundary
+The reviewed `protocol-fee-execution-journal.sql` and `protocol-fee-wallet-reviews.sql` use job_id as a primary key and have immutable-row triggers. The attempt references the original reservation by job_id; the hash references the attempt. The existing overlap triggers block legacy payment paths and the job guard prevents status mutation without a canonical confirmed outcome. Do not remove or weaken these guards, copy the job into another UUID, modify the expired deadline, or delete the reservation to make a new one fit.
+
+Recovery needs a generation-aware successor journal with unique (job_id, generation), an append-only retirement record referencing the original proof and voucher digests, job-level single-settlement and wallet-nonce protection, and freshly verified owner signatures. The active-generation selection must be shared by reservation, verifier, one-shot execution and accounting, with old readers/writers fenced off before deployment. Existing attempts and ambiguous dispatch always go to reconciliation, never to generation replacement. The observed old job is a candidate for this procedure only after a complete, fresh, sufficiently confirmed chain and DB review; any actual retirement or replacement needs explicit authorization. The existing production job remains unchanged and blocked.
+
 ## Read-only diagnostic
 `node protocol-fee-expiry-observation.mjs` is an explicit CLI diagnostic for the existing payment-worker environment, pinned to the reviewed pilot target. It uses a read-only database transaction and canonical chain observations. It does not print credentials, signatures or signed packets. Missing data, conflicting legacy records, attempts, hashes, chain settlement or nonzero wallet nonce all block any inference of safe recovery. Even expired_reservation_no_attempt_observed is not permission to retry.
 
