@@ -1,3 +1,4 @@
+import {reviewGenerationReceipt,reconcileGenerationAccountingReview} from "./protocol-fee-generation-receipt.mjs";
 import {recordGenerationReviewAttempt} from "./protocol-fee-generation-attempt.mjs";
 import {reviewStoredGenerationAuthorization,reviewStoredGenerationEnvelope} from "./protocol-fee-generation-authorization.mjs";
 import test from "node:test";
@@ -109,6 +110,35 @@ test("combined owner preview binds exact job and caps to one deadline, without i
  prior=false;
  assert.equal((await recordGenerationReviewAttempt({...claimArgs,verifierSignature:await verifier.signTypedData(typed.domain,typed.types,typed.message)})).status,"generation_attempt_blocked");assert.equal(inserted,1);
  assert.equal((await recordGenerationReviewAttempt({...claimArgs,env:{...fixtureEnv,NODE_ENV:"production"}})).status,"generation_attempt_blocked");assert.equal(inserted,1);
+ // Receipt review reuses actual historical proofs. No hash is never treated
+ // as permission to resubmit; wrong-generation hashes and RPCs fail closed.
+ const receiptClaim={job_id:t.jobId,generation:2,proof_digest:fresh.terms.proofDigest,voucher_digest:fresh.voucherDigest,envelope_digest:keccak256(unsigned),gas_wallet:binding.gasWallet,nonce:"0",maximum_network_fee_wei:envelope.maximumNetworkFeeWei,transaction_value_wei:t.feeWei,prepared_at:"1322"};
+ const h={job_id:t.jobId,tx_hash:"0x"+"42".repeat(32),envelope_digest:receiptClaim.envelope_digest};
+ const receiptRows={jobs:journal.jobs,protocol_fee_generation_attempts:receiptClaim,protocol_fee_generation_authorizations:stored,protocol_fee_generation_hashes:null};
+ const receiptClient=records=>({query:async(sql,params)=>{
+  if(sql==="SELECT current_database() AS name")return {rows:[{name:"verion_coordination_test"}]};
+  return journalClient(records).query(sql,params);
+ }});
+ let rpcReads=0;
+ const readProvider={getNetwork:async()=>{rpcReads++;return {chainId:4663n}},getTransaction:async()=>{rpcReads++;return null}};
+ const reviewReceipt=(records,provider=readProvider)=>reviewGenerationReceipt({client:receiptClient(records),provider,jobId:t.jobId,owner:owner.address});
+ const missingHash=await reviewReceipt(receiptRows);
+ assert.equal(missingHash.status,"hash_unresolved");assert.equal(missingHash.retryAllowed,false);assert.equal(rpcReads,0);
+ assert.equal((await reviewReceipt({...receiptRows,protocol_fee_generation_hashes:h})).status,"receipt_unresolved");assert.equal(rpcReads,2);
+ assert.equal((await reviewReceipt({...receiptRows,protocol_fee_generation_hashes:{...h,envelope_digest:p.voucherDigest}})).status,"generation_receipt_blocked");
+ assert.equal((await reviewReceipt({...receiptRows,protocol_fee_generation_attempts:{...receiptClaim,proof_digest:p.terms.proofDigest}})).status,"generation_receipt_blocked");
+ assert.equal((await reviewReceipt({...receiptRows,protocol_fee_generation_authorizations:{...stored,package:pkg}})).status,"generation_receipt_blocked");
+ assert.equal((await reviewReceipt({...receiptRows,protocol_fee_generation_hashes:h},{getNetwork:async()=>({chainId:1n})})).status,"fee_journal_recovery_blocked");
+ const receiptStatements=[];const missingClient={query:async(sql,params)=>{
+  receiptStatements.push(sql);
+  if(sql.startsWith("SELECT ")&&!sql.includes("pg_advisory_xact_lock"))return receiptClient(receiptRows).query(sql,params);
+  return {rows:[]};
+ },release(){}};
+ const accountingArgs={pool:{options:{connectionString:fixtureUrl},connect:async()=>missingClient},provider:readProvider,jobId:t.jobId,owner:owner.address,env:fixtureEnv};
+ assert.equal((await reconcileGenerationAccountingReview(accountingArgs)).status,"hash_unresolved");
+ assert.ok(receiptStatements.includes("ROLLBACK"));assert.ok(!receiptStatements.some(x=>x.startsWith("INSERT")));
+ assert.equal((await reconcileGenerationAccountingReview({...accountingArgs,env:{...fixtureEnv,NODE_ENV:"production"}})).status,"generation_receipt_blocked");
+
 
  for(const k of ["paymentAuthorized","broadcast","retryAllowed","recoveryAuthorized","executionReady"])assert.equal(envelope[k],false);
  for(const k of ["unsigned","signature","package"])assert.equal(Object.hasOwn(envelope,k),false);
