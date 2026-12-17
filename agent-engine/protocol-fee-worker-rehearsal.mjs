@@ -23,7 +23,10 @@ export async function rehearseFeeWorker({pool,jobId,authorization,verifierSignat
  const {rows:[j]}=await c.query("SELECT status,approval_signature FROM nevo_robinhood.jobs WHERE id=$1 FOR UPDATE",[jobId]);
  if(j?.status!=="pending"||j.approval_signature!==null)throw Error("Job not eligible");
  const {rows:[old]}=await c.query("SELECT job_id FROM nevo_robinhood.protocol_fee_attempts WHERE job_id=$1",[jobId]);
- if(old){await c.query("ROLLBACK");return result("existing_attempt_manual_review",{jobId});}
+ if(old){
+  const {rows:[known]}=await c.query("SELECT tx_hash FROM nevo_robinhood.protocol_fee_hashes WHERE job_id=$1",[jobId]);
+  await c.query("ROLLBACK");return result(known?"existing_hash_receipt_review":"existing_attempt_manual_review",{jobId});
+ }
  const reviewed=await reviewJournaledFeeExecution({client:c,...args});
  const identity=await readJournaledFeeIdentity({client:c,jobId});
  if(reviewed.status!=="fee_envelope_candidate_reviewed"||!identity||reviewed.paymentAuthorized!==false||reviewed.broadcast!==false)throw Error("Envelope not eligible");
@@ -34,8 +37,19 @@ export async function rehearseFeeWorker({pool,jobId,authorization,verifierSignat
  await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
  const verified=await rehearseAuthenticatedFeeEnvelope({client:c,...args,fixtureAuthKey,fixtureSecret,fixtureTransport,env,clock});
  await c.query("ROLLBACK");
- if(verified.status!=="isolated_authenticated_fee_envelope_verified")throw Error("Response not verified");
- return result("isolated_worker_signing_rehearsed",{jobId,attemptDurable:true,signatureVerified:true,envelopeDigest:verified.envelopeDigest});
+ if(verified.status!=="isolated_authenticated_fee_envelope_verified"||!/^0x[0-9a-f]{64}$/.test(verified.signedTxHash||""))throw Error("Response not verified");
+ // Persist only the cryptographically derived hash before any future
+ // submission boundary. This rehearsal never submits anything.
+ await c.query("BEGIN");
+ await c.query("SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='15s'");
+ await c.query("SELECT pg_advisory_xact_lock(4663,8135)");
+ const {rows:[current]}=await c.query("SELECT status FROM nevo_robinhood.jobs WHERE id=$1 FOR UPDATE",[jobId]);
+ const {rows:[attempt]}=await c.query("SELECT envelope_digest FROM nevo_robinhood.protocol_fee_attempts WHERE job_id=$1",[jobId]);
+ const {rows:[known]}=await c.query("SELECT tx_hash FROM nevo_robinhood.protocol_fee_hashes WHERE job_id=$1",[jobId]);
+ if(current?.status!=="pending"||attempt?.envelope_digest!==verified.envelopeDigest||known)throw Error("Hash fence changed");
+ await c.query("INSERT INTO nevo_robinhood.protocol_fee_hashes(job_id,tx_hash) VALUES($1,$2)",[jobId,verified.signedTxHash]);
+ await c.query("COMMIT");
+ return result("isolated_worker_hash_journaled",{jobId,attemptDurable:true,signatureVerified:true,hashDurable:true,txHash:verified.signedTxHash,envelopeDigest:verified.envelopeDigest});
  }catch{
  if(c)await c.query("ROLLBACK").catch(()=>{});
  return result(committed?"attempt_response_unknown_manual_review":"worker_rehearsal_blocked",{jobId});
