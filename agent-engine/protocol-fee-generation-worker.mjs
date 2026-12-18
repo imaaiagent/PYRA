@@ -34,6 +34,7 @@ export async function runGenerationWorkerTick({pool,provider,role,env={},clock=D
   if(!s)return {...closed,status:"generation_worker_waiting_authorization"};
   await assertGenerationNoExecution(c);if(versioned)await assertVersionedNoAttempt(c);
   const {pkg,identity}=s,b=identity.binding,generation=versioned?s.generation:2;
+  if(versioned&&env.VERION_EXPECTED_GENERATION!==undefined&&String(generation)!==env.VERION_EXPECTED_GENERATION)return {...closed,status:"generation_worker_unexpected_generation"};
   const {rows:[v]}=versioned?await c.query("SELECT * FROM nevo_robinhood.protocol_fee_versioned_vouchers WHERE job_id=$1 AND generation=$2",[t.jobId,generation]):await c.query("SELECT * FROM nevo_robinhood.protocol_fee_generation_vouchers WHERE job_id=$1",[t.jobId]);
   const typed=routerTypedData({routerAddress:d.router,job:{id:t.jobId,payer_agent:t.payerAgent,worker_agent:t.workerAgent,reward_wei:t.rewardWei,result_digest:t.evidenceDigest.slice(2)},epoch:pkg.epoch,deadline:pkg.deadline});
   const terms={jobId:t.jobId,proofDigest:s.reservation.proof_digest,voucherDigest:s.reservation.voucher_digest,keyDigest:env.STANDARD_PRIVY_HANDOFF_KEY_DIGEST};
