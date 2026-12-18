@@ -9,7 +9,7 @@ import {observeGenerationReadiness} from "./protocol-fee-generation-readiness.mj
 const closed={paymentAuthorized:false,broadcast:false,retryAllowed:false,executionReady:false,authorizationAvailable:false};
 const off=["PAYMENT_EXECUTION_ENABLED","SETTLEMENT_EXECUTION_ENABLED","VERION_GENERATION_WORKER_ENABLED","VERION_VERSIONED_WORKER_ENABLED","VERION_FEE_RECOVERY_AUTHORIZATION_ENABLED","VERION_VERSIONED_AUTHORIZATION_ENABLED","VERION_GENERATION_SCHEMA_INSTALL_ENABLED","VERION_GENERATION_SCHEMA_ACTIVATE_ENABLED","VERION_VERSIONED_SCHEMA_INSTALL_ENABLED","VERION_VERSIONED_SCHEMA_ACTIVATE_ENABLED"];
 export function generation4DiagnosticRole(env={}){
- if(env.VERION_GENERATION4_READINESS_ENABLED!=="true"||env.VERION_VERSIONED_READINESS_ENABLED!=="true"||env.SETTLEMENT_PAUSED!=="true"||env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||off.some(k=>env[k]!=="false"))return null;
+ if((env.VERION_GENERATION4_READINESS_ENABLED==="true")===(env.VERION_GENERATION4_INCIDENT_REVIEW_ENABLED==="true")||env.VERION_VERSIONED_READINESS_ENABLED!=="true"||env.SETTLEMENT_PAUSED!=="true"||env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||off.some(k=>env[k]!=="false"))return null;
  if(env.RAILWAY_SERVICE_NAME==="nevocops-payment-worker"&&env.STANDARD_PRIVY_HANDOFF_ROLE==="payment")return "payment";
  if(env.RAILWAY_SERVICE_NAME==="nevocops-job-worker"&&env.STANDARD_PRIVY_HANDOFF_ROLE==="verifier")return "verifier";
  return null;
