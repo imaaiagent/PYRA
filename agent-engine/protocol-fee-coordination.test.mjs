@@ -721,3 +721,13 @@ test("generation 4 diagnostic entrypoint is explicit, role-scoped and refuses al
  assert.equal(closed.status,"generation4_diagnostic_disabled");
  assert.equal(closed.paymentAuthorized,false);assert.equal(closed.broadcast,false);
 });
+
+import {generation4StandbyRole} from "./protocol-fee-generation4-standby.mjs";
+test("generation 4 operational entrypoint is exact-generation and keeps all ordinary settlement and migrations disabled",()=>{
+ const off=["PAYMENT_EXECUTION_ENABLED","SETTLEMENT_EXECUTION_ENABLED","VERION_VERSIONED_AUTHORIZATION_ENABLED","VERION_GENERATION_SCHEMA_INSTALL_ENABLED","VERION_GENERATION_SCHEMA_ACTIVATE_ENABLED","VERION_VERSIONED_SCHEMA_INSTALL_ENABLED","VERION_VERSIONED_SCHEMA_ACTIVATE_ENABLED"];
+ const env={...Object.fromEntries(off.map(k=>[k,"false"])),VERION_GENERATION4_OPERATING_RELEASE:"exact-generation4-v1",VERION_EXPECTED_GENERATION:"4",SETTLEMENT_PAUSED:"true",RAILWAY_SERVICE_NAME:"nevocops-payment-worker",STANDARD_PRIVY_HANDOFF_ROLE:"payment"};
+ assert.equal(generation4StandbyRole(env),"payment");
+ assert.equal(generation4StandbyRole({...env,RAILWAY_SERVICE_NAME:"nevocops-job-worker",STANDARD_PRIVY_HANDOFF_ROLE:"verifier"}),"verifier");
+ for(const k of off)assert.equal(generation4StandbyRole({...env,[k]:"true"}),null);
+ for(const patch of [{VERION_EXPECTED_GENERATION:"3"},{VERION_EXPECTED_GENERATION:"5"},{VERION_GENERATION4_READINESS_ENABLED:"true"},{VERION_VERSIONED_READINESS_ENABLED:"true"},{SETTLEMENT_PAUSED:"false"},{RAILWAY_SERVICE_NAME:"nevocops-engine"}])assert.equal(generation4StandbyRole({...env,...patch}),null);
+});
