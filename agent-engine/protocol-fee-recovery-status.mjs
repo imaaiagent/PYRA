@@ -67,7 +67,8 @@ export async function readFeeRecoveryStatus({pool,provider,vault,sessionOwner,jo
     lifecycle={schemaStatus:"versioned_schema_active",generation:current.generation};
     if(settled||dispatch.hash||dispatch.outcome||state==="receipt_review_required")state="receipt_review_required";
     else if(dispatch.attempt||state==="attempt_review_required")state="attempt_review_required";
-    else if(head.timestamp>=Number(current.deadline))state=versionedBrowserConfigured(env)?"versioned_renewal_review":"versioned_reconciliation_required";
+    else if(head.timestamp>=Number(current.deadline))state=versionedBrowserConfigured(env)?"versioned_renewal_review":current.generation>=3?"successor_expired_review_required":"versioned_reconciliation_required";
+    else if(current.generation>=3&&!versionedBrowserConfigured(env))state="versioned_payment_paused";
     else state=dispatch.voucher?"successor_voucher_recorded":"successor_authorization_recorded";
    }else if(!["receipt_review_required","attempt_review_required"].includes(state))state="versioned_reconciliation_required";
   }

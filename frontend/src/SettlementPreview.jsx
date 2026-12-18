@@ -8,12 +8,12 @@ import {ELYSIUM} from "./elysium-mainnet.js";
 import {nativeApprovalMessage} from "./nativeApprovalMessage.js";
 const labels={job_not_unpaid_pending:"Job is no longer awaiting payment",participants_or_market_binding:"Marketplace or participant eligibility failed",reward_outside_pilot_limit:"Reward exceeds pilot limit",insufficient_vault_balance:"Insufficient vault balance",dedicated_operator_required:"Dedicated payment operator required",onchain_max_payment:"On-chain payment limit is too low",daily_budget:"On-chain or pilot daily budget exceeded",database_daily_budget:"Daily payment count or budget exceeded",native_evidence_required:"Recorded native evidence required",evidence_or_confirmations:"Evidence or confirmations insufficient",evidence_recheck_failed:"Could not reverify canonical evidence"};
 const feeRecoveryJob="03cdefa7-c96b-47c7-aa89-5ec5915d4a4a";
-const recoveryLabels={versioned_renewal_review:"Recovery limits ready for review",versioned_schema_frozen:"Recovery infrastructure installed",versioned_reconciliation_required:"Versioned recovery review required",successor_authorization_recorded:"Authorization recorded",successor_voucher_recorded:"Voucher recorded",successor_expired_review_required:"Authorization expired · review required",review_required:"Recovery review required",expired_reservation_review_required:"Authorization expired",attempt_review_required:"Execution reconciliation required",receipt_review_required:"Receipt reconciliation required"};
+const recoveryLabels={versioned_payment_paused:"Payment paused · review required",versioned_renewal_review:"Recovery limits ready for review",versioned_schema_frozen:"Recovery infrastructure installed",versioned_reconciliation_required:"Versioned recovery review required",successor_authorization_recorded:"Authorization recorded",successor_voucher_recorded:"Voucher recorded",successor_expired_review_required:"Authorization expired · review required",review_required:"Recovery review required",expired_reservation_review_required:"Authorization expired",attempt_review_required:"Execution reconciliation required",receipt_review_required:"Receipt reconciliation required"};
 function FeeRecoveryPanel({jobId}){
  const {address}=useWalletSession();
  const [data,D]=useState(null),[busy,B]=useState(false),[error,E]=useState("");
  const [preview,P]=useState(null),[previewBusy,PB]=useState(false),[previewError,PE]=useState("");
- const [authorizationBusy,AB]=useState(false),[authorizationStatus,AS]=useState("");
+ const [authorizationBusy,AB]=useState(false),[authorizationStatus,AS]=useState(""),[refreshTick,RT]=useState(0);
  useEffect(()=>{D(null);E("");B(false);P(null);PE("");PB(false);AB(false);AS("");},[address,jobId]);
  async function authorizeRecovery(){
   if(authorizationBusy||authorizationStatus||preview?.authorizationAvailable!==true||preview.ownerAtRequest!==address)return;
@@ -41,8 +41,9 @@ function FeeRecoveryPanel({jobId}){
    submitted=true;
    const posted=await fetch(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...signatures,deadline:j.deadline,proofDigest:j.proofDigest,voucherDigest:j.voucherDigest,...(j.generation!==undefined?{generation:j.generation}:{})}),signal:AbortSignal.timeout(25000)}),result=await posted.json();
    if(!posted.ok||result.status!=="fee_recovery_authorization_recorded"||result.jobId!==jobId||result.proofDigest!==j.proofDigest||result.voucherDigest!==j.voucherDigest||(j.generation!==undefined&&result.generation!==j.generation)||result.broadcast!==false||result.paymentAuthorized!==false)throw Error("Authorization outcome requires review");
-   AS("Authorization recorded. Payment is not confirmed.");
-  }catch{AS(submitted?"Submission outcome requires reconciliation. Do not resubmit.":"Authorization was not submitted. Recheck readiness before requesting a new prompt.");}
+   AS("Authorization recorded. Checking payment status…");
+   P(null);D(old=>old?{...old,state:"successor_authorization_recorded",authorizationGeneration:result.generation??old.authorizationGeneration,authorizationAvailable:false}:old);RT(x=>x+1);
+  }catch{AS(submitted?"Submission outcome requires reconciliation. Do not resubmit.":"Authorization was not submitted. Recheck readiness before requesting a new prompt.");P(null);RT(x=>x+1);}
   finally{AB(false);}
  }
 
@@ -59,17 +60,24 @@ function FeeRecoveryPanel({jobId}){
  }
  useEffect(()=>{
   if(!address)return;
-  const c=new AbortController();
-  B(true);D(null);E("");
-  fetch("/api/fee-recovery-status/"+encodeURIComponent(jobId),{cache:"no-store",signal:AbortSignal.any([c.signal,AbortSignal.timeout(15000)])}).then(async r=>{
-   const j=await r.json();
-   if(!r.ok||j.jobId!==jobId||j.mode!=="read_only_fee_recovery"||j.paymentAuthorized!==false||j.recoveryAuthorized!==false||j.broadcast!==false||j.retryAllowed!==false||!Object.hasOwn(recoveryLabels,j.state))throw Error("Recovery status unavailable");
-   if(!c.signal.aborted)D(j);
-  }).catch(()=>{if(!c.signal.aborted)E("Recovery status unavailable. Payment remains disabled in this panel.");}).finally(()=>{if(!c.signal.aborted)B(false);});
-  return()=>c.abort();
- },[address,jobId]);
+  const c=new AbortController();let timer,first=true;
+  async function poll(){
+   if(first)B(true);
+   try{
+    const r=await fetch("/api/fee-recovery-status/"+encodeURIComponent(jobId),{cache:"no-store",signal:AbortSignal.any([c.signal,AbortSignal.timeout(15000)])});
+    const j=await r.json();
+    if(!r.ok||j.jobId!==jobId||j.mode!=="read_only_fee_recovery"||j.paymentAuthorized!==false||j.recoveryAuthorized!==false||j.broadcast!==false||j.retryAllowed!==false||!Object.hasOwn(recoveryLabels,j.state))throw Error("Recovery status unavailable");
+    if(c.signal.aborted)return;
+    D(j);E("");
+    if(!["expired_reservation_review_required","versioned_renewal_review"].includes(j.state))P(null);
+   }catch{if(!c.signal.aborted){E("Current payment status unavailable. Do not submit another authorization.");P(null);}}
+   finally{if(!c.signal.aborted){B(false);first=false;timer=setTimeout(poll,5000);}}
+  }
+  poll();
+  return()=>{c.abort();clearTimeout(timer);};
+ },[address,jobId,refreshTick]);
  return <div className="settlement-panel"><div className="settlement-heading"><span>Settlement recovery</span><strong>{busy?"Checking…":data?recoveryLabels[data.state]:"Payment paused"}</strong></div><div className="settlement-body" aria-live="polite">
- {!address?<p className="settlement-notice">Sign in with the payer owner wallet to view recovery status.</p>:error?<p className="settlement-notice" role="alert">{error}</p>:data?<><p>{data.onChainSettled?"On-chain settlement observed. Accounting must be reconciled.":"No settlement observed at the checked block."}</p>{data.state==="versioned_schema_frozen"&&<dl className="settlement-technical"><dt>Last authorization generation</dt><dd>{data.authorizationGeneration}</dd><dt>Database lifecycle</dt><dd>Frozen</dd><dt>Automatic payment</dt><dd>Disabled</dd></dl>}{["expired_reservation_review_required","versioned_renewal_review"].includes(data.state)&&<><button className="settlement-action" type="button" disabled={previewBusy} onClick={checkPreview}>{previewBusy?"Checking…":"Review recovery limits"}</button>{previewError&&<p role="alert">{previewError}</p>}{preview?.ownerAtRequest===address&&<dl className="settlement-technical"><dt>Reward</dt><dd>{formatEther(preview.rewardWei)} ETH</dd><dt>Protocol fee</dt><dd>{formatEther(preview.feeWei)} ETH (0.2%)</dd><dt>Maximum network fee</dt><dd>{formatEther(preview.maxGasWei)} ETH</dd><dt>Maximum total</dt><dd>{formatEther(preview.maxTotalWei)} ETH</dd></dl>}{preview?.ownerAtRequest===address&&preview.authorizationAvailable===true&&<button type="button" className="settlement-action" disabled={authorizationBusy||Boolean(authorizationStatus)} onClick={authorizeRecovery}>{authorizationBusy?"Waiting for wallet…":"Authorize this job only"}</button>}{authorizationStatus&&<p role="status">{authorizationStatus}</p>}</>}<p className="settlement-notice">{data.state==="versioned_schema_frozen"?"Recovery database is installed and locked. No new authorization is requested until both workers pass readiness and the release is reviewed.":data.state==="versioned_reconciliation_required"?"Versioned recovery requires reconciliation. Do not sign again.":data.state==="successor_expired_review_required"?"The latest authorization has expired. Payment is not confirmed. Do not sign again; operator reconciliation is required.":data.state==="successor_authorization_recorded"||data.state==="successor_voucher_recorded"?"Authorization is recorded. Payment is not confirmed. Do not submit another authorization.":"Payment is not confirmed. Authorization is available only after the backend release is ready."}</p></>:null}
+ {!address?<p className="settlement-notice">Sign in with the payer owner wallet to view recovery status.</p>:error?<p className="settlement-notice" role="alert">{error}</p>:data?<><p>{data.onChainSettled?"On-chain settlement observed. Accounting must be reconciled.":"Payment is not confirmed on-chain."}</p>{data.authorizationGeneration!=null&&<p>Authorization generation {data.authorizationGeneration}</p>}<button className="settlement-action" type="button" disabled={busy||authorizationBusy} onClick={()=>RT(x=>x+1)}>Refresh payment status</button>{data.state==="versioned_schema_frozen"&&<dl className="settlement-technical"><dt>Last authorization generation</dt><dd>{data.authorizationGeneration}</dd><dt>Database lifecycle</dt><dd>Frozen</dd><dt>Automatic payment</dt><dd>Disabled</dd></dl>}{["expired_reservation_review_required","versioned_renewal_review"].includes(data.state)&&!authorizationStatus&&<><button className="settlement-action" type="button" disabled={previewBusy} onClick={checkPreview}>{previewBusy?"Checking…":"Review recovery limits"}</button>{previewError&&<p role="alert">{previewError}</p>}{preview?.ownerAtRequest===address&&<dl className="settlement-technical"><dt>Reward</dt><dd>{formatEther(preview.rewardWei)} ETH</dd><dt>Protocol fee</dt><dd>{formatEther(preview.feeWei)} ETH (0.2%)</dd><dt>Maximum network fee</dt><dd>{formatEther(preview.maxGasWei)} ETH</dd><dt>Maximum total</dt><dd>{formatEther(preview.maxTotalWei)} ETH</dd></dl>}{preview?.ownerAtRequest===address&&preview.authorizationAvailable===true&&<button type="button" className="settlement-action" disabled={authorizationBusy||Boolean(authorizationStatus)} onClick={authorizeRecovery}>{authorizationBusy?"Waiting for wallet…":"Authorize this job only"}</button>}</>}{authorizationStatus&&["expired_reservation_review_required","versioned_renewal_review"].includes(data.state)&&<p role="status">{authorizationStatus}</p>}<p className="settlement-notice">{data.state==="versioned_schema_frozen"?"Recovery database is installed and locked. No new authorization is requested until both workers pass readiness and the release is reviewed.":data.state==="versioned_payment_paused"?"Authorization is recorded, but payment execution is paused for operator review. Do not sign again.":data.state==="versioned_reconciliation_required"?"Versioned recovery requires reconciliation. Do not sign again.":data.state==="successor_expired_review_required"?"The latest authorization has expired. Payment is not confirmed. Do not sign again; operator reconciliation is required.":data.state==="successor_authorization_recorded"||data.state==="successor_voucher_recorded"?"Authorization is recorded. Payment is not confirmed. Do not submit another authorization.":data.state==="attempt_review_required"||data.state==="receipt_review_required"?"Payment evidence requires reconciliation. Do not submit another authorization.":"Review the current limits only if authorization is available."}</p></>:null}
  </div></div>;
 }
 export default function SettlementPreview({jobId}){
