@@ -731,3 +731,15 @@ test("generation 4 operational entrypoint is exact-generation and keeps all ordi
  for(const k of off)assert.equal(generation4StandbyRole({...env,[k]:"true"}),null);
  for(const patch of [{VERION_EXPECTED_GENERATION:"3"},{VERION_EXPECTED_GENERATION:"5"},{VERION_GENERATION4_READINESS_ENABLED:"true"},{VERION_VERSIONED_READINESS_ENABLED:"true"},{SETTLEMENT_PAUSED:"false"},{RAILWAY_SERVICE_NAME:"nevocops-engine"}])assert.equal(generation4StandbyRole({...env,...patch}),null);
 });
+
+import {tryVerifierJournalLock} from "./protocol-fee-generation-worker.mjs";
+test("busy authorization journal is observation-only, malformed lock result and database errors fail closed",async()=>{
+ const sql=[];
+ const client=acquired=>({query:async q=>{sql.push(q);return {rows:[{acquired}]};}});
+ assert.equal(await tryVerifierJournalLock(client(false)),false);
+ assert.equal(await tryVerifierJournalLock(client(true)),true);
+ assert.deepEqual(sql,["SELECT pg_try_advisory_xact_lock(4663,8135) AS acquired","SELECT pg_try_advisory_xact_lock(4663,8135) AS acquired"]);
+ await assert.rejects(()=>tryVerifierJournalLock(client("false")));
+ await assert.rejects(()=>tryVerifierJournalLock({query:async()=>({rows:[]})}));
+ await assert.rejects(()=>tryVerifierJournalLock({query:async()=>{throw Error("database unavailable");}}));
+});
