@@ -1,3 +1,4 @@
+import {verifyFreshFeeEnvelope} from "./protocol-fee-fresh-envelope.mjs";
 import {versionedWorkerGate,assertVersionedSchemaActive,assertVersionedNoAttempt} from "./protocol-fee-versioned-live-gate.mjs";
 import {assertRuntimeQuorum} from "./protocol-fee-runtime-quorum.mjs";
 import {generationWorkerGate,assertGenerationSchemaReady} from "./protocol-fee-generation-live-scope.mjs";
@@ -72,13 +73,11 @@ export async function executeOneShotFeePilot({pool,provider,verifierSignature,ap
  const q=JSON.parse(qtext);
  assertRuntimeQuorum(q,b.signerId,fp);
  async function fresh(){
-  const h=await provider.getBlock("latest"),seconds=Math.floor(clock()/1000);
-  if(!h?.hash||!Number.isSafeInteger(h.timestamp)||!Number.isSafeInteger(h.number)||h.timestamp<e.observation.now||h.timestamp-e.observation.now>15||h.timestamp>=e.deadline||seconds>=approval.terms.expiresAt||h.timestamp>=approval.terms.expiresAt||(await provider.getNetwork()).chainId!==4663n||(await provider.getBlock(e.observation.block))?.hash!==e.observation.blockHash||keccak256(await provider.getCode(d.routeAddress,h.number))!==d.routeCodeHash||keccak256(await provider.getCode(d.router,h.number))!==d.routerCodeHash||await provider.getCode(b.gasWallet,h.number)!=="0x"||await provider.getTransactionCount(b.gasWallet,"latest")!==tx.nonce||await provider.getTransactionCount(b.gasWallet,"pending")!==tx.nonce||await provider.getBalance(b.gasWallet,"pending")<tx.gasLimit*tx.maxFeePerGas+tx.value||typeof h.baseFeePerGas!=="bigint"||h.baseFeePerGas+tx.maxPriorityFeePerGas>tx.maxFeePerGas)throw deny();
-  const router=new Contract(d.router,ROUTER_ABI,provider),[v,sig]=new Interface(["function settleWithFee((bytes32 jobId,uint256 payer,uint256 worker,uint256 reward,bytes32 evidenceDigest,uint256 epoch,uint256 deadline),bytes) payable"]).decodeFunctionData("settleWithFee",tx.data);
-  if(await router.checkVoucher(v,sig,{blockTag:h.number})!==reviewed.voucherDigest||(await provider.getBlock(h.number))?.hash!==h.hash)throw deny();
+  // Provider identity checks may take several seconds. Obtain the fresh
+  // chain sample afterwards, not before the remote policy reads.
   const p=await probeFeeWalletIdentity({binding:b,legacy:identity.legacy,provider,env:{...env,VERION_PROTOCOL_FEE_WALLET_PROBE_ENABLED:"true"},fetchImpl});
-  const last=await provider.getBlock("latest");
-  if(p.status!=="fee_wallet_identity_observed"||p.snapshotsMatch!==true||!last?.hash||last.timestamp<h.timestamp||last.timestamp-e.observation.now>15||last.timestamp>=e.deadline||last.timestamp>=approval.terms.expiresAt||Math.floor(clock()/1000)>=approval.terms.expiresAt||(await provider.getBlock(h.number))?.hash!==h.hash||await provider.getTransactionCount(b.gasWallet,"pending")!==tx.nonce||await provider.getBalance(b.gasWallet,"pending")<tx.gasLimit*tx.maxFeePerGas+tx.value)throw deny();
+  if(p.status!=="fee_wallet_identity_observed"||p.snapshotsMatch!==true)throw deny();
+  await verifyFreshFeeEnvelope({provider,unsigned:e.unsigned,observation:e.observation,binding:b,expectedVoucherDigest:reviewed.voucherDigest,deadline:e.deadline,approvalExpiresAt:approval.terms.expiresAt,clock});
  }
  await fresh();
  stage="attempt";

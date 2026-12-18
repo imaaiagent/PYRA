@@ -127,3 +127,22 @@ test("archive identity failures identify only safe reason codes, never credentia
  await fail({getBlock:async()=>({...block,baseFeePerGas:101n})},"archive_block_base_fee_mismatch");
  assert.equal(safeArchiveFailure(Error(secret)),"archive_network_unavailable");
 });
+
+import {verifyFreshFeeEnvelope} from "./protocol-fee-fresh-envelope.mjs";
+
+test("fresh envelope uses a new canonical block after 15 seconds without extending consent or changing the envelope",async()=>{
+ const owner=Wallet.createRandom(),verifier=Wallet.createRandom();
+ const typed=routerTypedData({routerAddress:d.router,job:{id:target.jobId,payer_agent:target.payerAgent,worker_agent:target.workerAgent,reward_wei:target.rewardWei,result_digest:target.evidenceDigest.slice(2)},epoch:"6",deadline:1300});
+ const sig=await verifier.signTypedData(typed.domain,typed.types,typed.message);
+ const route=new Interface(["function settleWithFee((bytes32 jobId,uint256 payer,uint256 worker,uint256 reward,bytes32 evidenceDigest,uint256 epoch,uint256 deadline),bytes) payable"]);
+ // Use injected fixture code hashes via a matching provider only in the
+ // negative path; real archive rehearsal covers actual deployed bytecode.
+ const original={number:100,timestamp:1000,hash:h("11"),baseFeePerGas:20000000n},head={number:400,timestamp:1040,hash:h("22"),baseFeePerGas:20288000n};
+ const unsigned=Transaction.from({type:2,chainId:4663,to:d.routeAddress,data:route.encodeFunctionData("settleWithFee",[typed.message,sig]),value:BigInt(target.feeWei),nonce:0,gasLimit:370660n,maxFeePerGas:26978800n,maxPriorityFeePerGas:1000000n,accessList:[]}).unsignedSerialized;
+ let reads=0;const provider={getBlock:async tag=>{reads++;return tag===100?original:head;},getNetwork:async()=>({chainId:4663n}),getCode:async()=>"0x",getTransactionCount:async()=>0,getBalance:async()=>20000000000000n,send:async()=>"0x"};
+ const args={provider,unsigned,observation:{block:100,blockHash:original.hash,now:1000,nonce:0},binding:{gasWallet:owner.address},expectedVoucherDigest:typed.digest,deadline:1300,approvalExpiresAt:1300,clock:()=>1040000};
+ await assert.rejects(()=>verifyFreshFeeEnvelope(args),/Fresh fee envelope blocked/);assert.ok(reads>=2,"new block reached state verification rather than failing on original quote age");
+ reads=0;await assert.rejects(()=>verifyFreshFeeEnvelope({...args,clock:()=>1300000}));assert.equal(reads,0);
+ await assert.rejects(()=>verifyFreshFeeEnvelope({...args,clock:()=>1060000}));
+ await assert.rejects(()=>verifyFreshFeeEnvelope({...args,provider:{...provider,getBlock:async()=>({...head,baseFeePerGas:40000000n})}}));
+});

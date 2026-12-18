@@ -1,3 +1,9 @@
+import {verifyFreshFeeEnvelope} from "./protocol-fee-fresh-envelope.mjs";
+import {probeFeeWalletIdentity} from "./protocol-fee-wallet-binding.mjs";
+import {assertRuntimeQuorum} from "./protocol-fee-runtime-quorum.mjs";
+import {parsePrivyAuthorizationKey} from "./standard-privy-auth-transport.mjs";
+import {createPublicKey} from "node:crypto";
+import {Transaction} from "ethers";
 import {assertVersionedSchemaActive,assertVersionedNoAttempt} from "./protocol-fee-versioned-live-gate.mjs";
 import {quoteVerifiedFeeCall} from "./protocol-fee-exact-quote.mjs";
 import {openIncidentArchiveReader,safeArchiveFailure} from "./protocol-fee-archive-reader.mjs";
@@ -157,6 +163,7 @@ export async function observeGenerationIncident({pool,provider,env={}}={}){
    observed.historicalLaterBaseFeeWei=String(later.baseFeePerGas);
    observed.historicalLaterTimestamp=later.timestamp;
    observed.quoteReplay=await replayArchivedFeeQuote({primary:provider,historical,at,later,pkg,typed,proof,signature:sig,jobId:t.jobId});
+   if(observed.quoteReplay.status==="archive_quote_replay_passed")observed.executionRehearsal=await rehearseArchivedExecution({primary:provider,historical,at,later,pkg,typed,signature:sig,quote:observed.quoteReplay,env});
   }
  }
  return {...closed,...observed,status:"incident_historical_estimates_observed"};
@@ -196,9 +203,63 @@ export async function replayArchivedFeeQuote({primary,historical,at,later,pkg,ty
   };
   const result=await quoteVerifiedFeeCall({provider:adapter,head:at,b:pkg.ownerReview.binding,c:pkg.consent,t:typed,proof:{feeWei:pkg.feeTerms.feeWei,maxTotalWei:pkg.feeTerms.maxTotalWei,proofDigest:proof.proofDigest},verifierSignature:signature,deadline:pkg.deadline,allowBoundedDrift:true});
   if((await primary.getBlock(at.number))?.hash!==at.hash||(await primary.getBlock(later.number))?.hash!==later.hash)return blocked;
-  return {...closed,status:result.status==="exact_fee_quote_observed"?"archive_quote_replay_passed":result.status==="exact_fee_budget_blocked"?"archive_quote_replay_budget_blocked":"archive_quote_replay_blocked",feeSuggestionsSample:"current",headBlock:at.number,tipBlock:later.number,gasLimit:result.gasLimit??null,maximumNetworkFeeWei:result.maximumNetworkFeeWei??null,budgetBaseFeeWei:result.budgetBaseFeeWei??null,tipBaseFeeWei:result.tipBaseFeeWei??null,gasBudgetCovered:result.gasBudgetCovered??result.status==="exact_fee_quote_observed",walletBalanceCovered:result.walletBalanceCovered??result.status==="exact_fee_quote_observed"};
+  return {...closed,status:result.status==="exact_fee_quote_observed"?"archive_quote_replay_passed":result.status==="exact_fee_budget_blocked"?"archive_quote_replay_budget_blocked":"archive_quote_replay_blocked",feeSuggestionsSample:"current",headBlock:at.number,tipBlock:later.number,gasLimit:result.gasLimit??null,maxFeePerGas:result.maxFeePerGas??null,maxPriorityFeePerGas:result.maxPriorityFeePerGas??null,maximumNetworkFeeWei:result.maximumNetworkFeeWei??null,budgetBaseFeeWei:result.budgetBaseFeeWei??null,tipBaseFeeWei:result.tipBaseFeeWei??null,gasBudgetCovered:result.gasBudgetCovered??result.status==="exact_fee_quote_observed",walletBalanceCovered:result.walletBalanceCovered??result.status==="exact_fee_quote_observed"};
  }catch(error){
   const allowed=["wallet_snapshot","route_simulation","node_components","base_fee_comparison","native_estimate","final_freshness","fee_budget"];
   return {...blocked,detailStage:allowed.includes(error?.quoteStage)?error.quoteStage:null};
  }
+}
+
+// Production read-only rehearsal: genuine current Privy GET checks plus
+// historic exact transaction simulation. Never calls the signing endpoint,
+// never constructs a request signed by the production runtime key.
+export async function rehearseArchivedExecution({primary,historical,at,later,pkg,typed,signature,quote,env={},fetchImpl=globalThis.fetch}={}){
+ const closed={paymentAuthorized:false,broadcast:false,retryAllowed:false,referenceOnly:true,signingTested:false,journalWriteTested:false};
+ let stage="gate";const started=Date.now(),timings={};
+ try{
+  if(env.VERION_VERSIONED_INCIDENT_ENABLED!=="true"||env.VERION_VERSIONED_WORKER_ENABLED!=="false"||env.VERION_VERSIONED_AUTHORIZATION_ENABLED!=="false"||env.SETTLEMENT_PAUSED!=="true"||env.PAYMENT_EXECUTION_ENABLED!=="false"||env.SETTLEMENT_EXECUTION_ENABLED!=="false"||quote?.status!=="archive_quote_replay_passed"||pkg.consent.jobId!==t.jobId)throw deny();
+  const b=pkg.ownerReview.binding,legacy=pkg.ownerReview.legacy;
+  // GET only, exact reviewed provider origin and exact paths.
+  const allowed=new Set(["https://api.privy.io/v1/policies/"+b.policyId,"https://api.privy.io/v1/wallets/"+b.walletId,"https://api.privy.io/v1/key_quorums/"+b.signerId]);
+  const read=async(url,options)=>{if(!allowed.has(url)||options?.method!=="GET"||options?.redirect!=="error")throw deny();return fetchImpl(url,options);};
+  stage="provider_identity";let ms=Date.now();
+  const snapshot=await probeFeeWalletIdentity({binding:b,legacy,provider:primary,env:{...env,VERION_PROTOCOL_FEE_WALLET_PROBE_ENABLED:"true"},fetchImpl:read});
+  timings.providerIdentityMs=Date.now()-ms;
+  if(snapshot.status!=="fee_wallet_identity_observed"||snapshot.snapshotsMatch!==true)throw deny();
+  stage="runtime_quorum";ms=Date.now();
+  const fingerprint=k=>createPublicKey(parsePrivyAuthorizationKey(k)).export({format:"der",type:"spki"}).toString("base64");
+  const fp=fingerprint(env.VERION_PROTOCOL_FEE_RUNTIME_AUTH_KEY),secret=env.VERION_PROTOCOL_FEE_RUNTIME_APP_SECRET;
+  for(const other of [env.STANDARD_PRIVY_RUNTIME_AUTH_KEY,env.STANDARD_PRIVY_POLICY_ADMIN_AUTH_KEY])if(other&&fingerprint(other)===fp)throw deny();
+  if(!secret||secret===env.STANDARD_PRIVY_READONLY_APP_SECRET||secret===env.STANDARD_PRIVY_RUNTIME_APP_SECRET)throw deny();
+  const response=await read("https://api.privy.io/v1/key_quorums/"+b.signerId,{method:"GET",headers:{Authorization:"Basic "+Buffer.from(b.appId+":"+secret).toString("base64"),"privy-app-id":b.appId,Accept:"application/json"},redirect:"error",signal:AbortSignal.timeout(10000)});
+  if(!response.ok)throw deny();
+  const raw=await response.text();if(Buffer.byteLength(raw)>65536)throw deny();assertRuntimeQuorum(JSON.parse(raw),b.signerId,fp);
+  timings.runtimeQuorumMs=Date.now()-ms;
+  stage="historical_envelope";ms=Date.now();
+  const data=route.encodeFunctionData("settleWithFee",[typed.message,signature]),value=BigInt(pkg.feeTerms.feeWei),unsigned=Transaction.from({type:2,chainId:4663,to:d.routeAddress,data,value,nonce:pkg.approval.terms.nonce,gasLimit:BigInt(quote.gasLimit),maxFeePerGas:BigInt(quote.maxFeePerGas),maxPriorityFeePerGas:BigInt(quote.maxPriorityFeePerGas),accessList:[]}).unsignedSerialized;
+  const routerAbi=new Interface(ROUTER_ABI),voucherData=routerAbi.encodeFunctionData("checkVoucher",[typed.message,signature]);
+  // Each stage reuses exactly the same unsigned envelope against a
+  // different historical canonical block; no current voucher is forged.
+  const stages=[];
+  const blocks=[later,await historical.getBlock(later.number+80),await historical.getBlock(later.number+160)];
+  for(const [index,block] of blocks.entries()){
+   if(!block?.hash||block.timestamp>=pkg.deadline||block.timestamp<later.timestamp||(await primary.getBlock(block.number))?.hash!==block.hash)throw deny();
+   const tags=tag=>tag==="latest"||tag==="pending"?block.number:tag===at.number||tag===block.number?tag:(()=>{throw deny();})();
+   const adapter={
+    getNetwork:()=>historical.getNetwork(),getBlock:tag=>historical.getBlock(tags(tag)),
+    getCode:(address,tag)=>{if(![d.routeAddress,d.router,b.gasWallet].map(getAddress).includes(getAddress(address)))throw deny();return historical.getCode(address,tags(tag));},
+    getBalance:(address,tag)=>{if(getAddress(address)!==getAddress(b.gasWallet))throw deny();return historical.getBalance(address,tags(tag));},
+    getTransactionCount:(address,tag)=>{if(getAddress(address)!==getAddress(b.gasWallet))throw deny();return historical.getTransactionCount(address,tags(tag));},
+    send:(method,params)=>{const [call,tag]=params??[];if(params?.length!==2||tag!==toQuantity(block.number))throw deny();
+     if(method==="eth_call"&&call.to===d.router&&call.data===voucherData)return historical.send(method,params);
+     if(!["eth_call","eth_estimateGas"].includes(method)||call.to!==d.routeAddress||call.data!==data||getAddress(call.from)!==getAddress(b.gasWallet)||call.value!==toQuantity(value))throw deny();
+     return historical.send(method,params);}
+   };
+   stage=["before_attempt","before_signing","before_broadcast"][index];const begin=Date.now();
+   const checked=await verifyFreshFeeEnvelope({provider:adapter,unsigned,observation:{block:at.number,blockHash:at.hash,now:at.timestamp,nonce:pkg.approval.terms.nonce},binding:b,expectedVoucherDigest:typed.digest,deadline:pkg.deadline,approvalExpiresAt:pkg.approval.terms.expiresAt,clock:()=>block.timestamp*1000});
+   stages.push({stage,block:block.number,secondsSinceQuote:block.timestamp-at.timestamp,gasEstimate:checked.gasEstimate,elapsedMs:Date.now()-begin});
+  }
+  timings.historicalEnvelopeMs=Date.now()-ms;
+  return {...closed,status:"archive_execution_rehearsal_passed",providerSnapshotsMatch:true,runtimeQuorumMatches:true,stages,timings,totalMs:Date.now()-started};
+ }catch{return {...closed,status:"archive_execution_rehearsal_blocked",stage,timings,totalMs:Date.now()-started};}
 }
