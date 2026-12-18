@@ -526,6 +526,20 @@ test("additive generation review migration preserves legacy SQL guards and accou
     const candidate5=await makeNext(2280,"6"),candidateObs5=observationFor(expired4,2280);
     const next5=await appendVersionedAuthorizationFixture({...commonAppend,pkg:candidate5,observation:candidateObs5,now:2280,expectedGeneration:4});
     assert.equal(next5.generation,5);assert.equal(next5.broadcast,false);
+    const sig5=await signVoucher(candidate5);
+    await assert.rejects(()=>storeVersionedVoucherFixture({...handoff,generation:4,now:2282,verifierSignature:sig5}),/fixture blocked/);
+    assert.equal((await storeVersionedVoucherFixture({...handoff,generation:5,now:2282,verifierSignature:sig5})).status,"versioned_voucher_fixture_stored");
+    const identity5=verifyFeeWalletReview({...candidate5.ownerReview,now:2283});
+    const attempt5={client:lc,jobId:t.jobId,owner:owner.address,generation:5,now:2283,keyDigest,privateKey,env:{...env,STANDARD_PRIVY_HANDOFF_ROLE:"payment"},quote:{gasLimit:"100000",maxFeePerGas:"10000000",maxPriorityFeePerGas:"1000000"},observation:{...envelopeObservation,fixture:true,now:2283,epoch:"6",policyExpiresAt:3000,feeWalletReviewDigest:identity5.reviewDigest}};
+    await assert.rejects(()=>recordVersionedAttemptFixture({...attempt5,generation:4}),/fixture blocked/);
+    const claim5=await recordVersionedAttemptFixture(attempt5);
+    assert.equal(claim5.status,"versioned_attempt_fixture_recorded");assert.equal(claim5.broadcast,false);
+    await assert.rejects(()=>recordVersionedAttemptFixture(attempt5),/fixture blocked/);
+    const pending5=await readVersionedReceiptFixture({client:lc,jobId:t.jobId,owner:owner.address,env,provider:{}});
+    assert.equal(pending5.observed.status,"hash_unresolved");
+    assert.equal(pending5.attempt.generation,5);
+    assert.equal((await lc.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_versioned_hashes WHERE job_id=$1",[t.jobId])).rows[0].n,0);
+    assert.equal((await lc.query("SELECT count(*)::int AS n FROM nevo_robinhood.confirmed_job_payments WHERE job_id=$1",[t.jobId])).rows[0].n,0);
     await lc.query("ROLLBACK TO SAVEPOINT expired_without_voucher");
     assert.equal((await readCurrent()).generation,4);
     const sig4=await signVoucher(pkg4);
@@ -796,4 +810,14 @@ test("actual generation verifier tick observes busy lock without RPC, signing or
  assert.equal(result.status,"generation_worker_waiting_journal_lock");
  assert.equal(result.paymentAuthorized,false);assert.equal(result.broadcast,false);assert.equal(result.retryAllowed,false);
  assert.equal(released,1);assert.equal(calls[0],"BEGIN");assert.equal(calls.at(-1),"ROLLBACK");assert.equal(calls.length,4);
+});
+
+import {generation5StandbyRole} from "./protocol-fee-generation5-standby.mjs";
+test("generation 5 release is exact and excludes all diagnostics, ordinary execution and migration",()=>{
+ const off=["PAYMENT_EXECUTION_ENABLED","SETTLEMENT_EXECUTION_ENABLED","VERION_VERSIONED_AUTHORIZATION_ENABLED","VERION_GENERATION_SCHEMA_INSTALL_ENABLED","VERION_GENERATION_SCHEMA_ACTIVATE_ENABLED","VERION_VERSIONED_SCHEMA_INSTALL_ENABLED","VERION_VERSIONED_SCHEMA_ACTIVATE_ENABLED"];
+ const env={...Object.fromEntries(off.map(k=>[k,"false"])),VERION_GENERATION5_OPERATING_RELEASE:"exact-generation5-v1",VERION_EXPECTED_GENERATION:"5",SETTLEMENT_PAUSED:"true",RAILWAY_SERVICE_NAME:"nevocops-payment-worker",STANDARD_PRIVY_HANDOFF_ROLE:"payment"};
+ assert.equal(generation5StandbyRole(env),"payment");
+ assert.equal(generation5StandbyRole({...env,RAILWAY_SERVICE_NAME:"nevocops-job-worker",STANDARD_PRIVY_HANDOFF_ROLE:"verifier"}),"verifier");
+ for(const key of off)assert.equal(generation5StandbyRole({...env,[key]:"true"}),null);
+ for(const patch of [{VERION_EXPECTED_GENERATION:"4"},{VERION_EXPECTED_GENERATION:"6"},{VERION_GENERATION5_OPERATING_RELEASE:"exact-generation4-v1"},{VERION_GENERATION4_READINESS_ENABLED:"true"},{VERION_GENERATION4_INCIDENT_REVIEW_ENABLED:"true"},{VERION_VERSIONED_READINESS_ENABLED:"true"},{SETTLEMENT_PAUSED:"false"},{RAILWAY_SERVICE_NAME:"nevocops-engine"}])assert.equal(generation5StandbyRole({...env,...patch}),null);
 });
