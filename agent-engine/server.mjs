@@ -1,3 +1,4 @@
+import {inspectVersionedBrowserIntake,versionedBrowserConfigured} from "./protocol-fee-versioned-browser.mjs";
 import {previewFeeRecoveryForOwner,authorizeFeeRecoveryForOwner} from "./protocol-fee-expiry-observation.mjs";
 import {readFeeRecoveryStatus} from "./protocol-fee-recovery-status.mjs";
 import {prepareLocalAttempt,reconcileLocalAttempt} from "./local-settlement-attempt.mjs";
@@ -185,7 +186,7 @@ http.createServer(async(req,res)=>{
  const feeAuthorizationRoute=/^\/fee-recovery-authorization\/([0-9a-f-]{36})$/.exec(req.url);
  if(feeAuthorizationRoute&&["GET","POST"].includes(req.method)){
   if(!authorized(req.headers.authorization))return send(401,{error:"Unauthorized"});
-  if(process.env.VERION_FEE_RECOVERY_AUTHORIZATION_ENABLED!=="true")return send(404,{error:"Recovery authorization unavailable"});
+  if(process.env.VERION_FEE_RECOVERY_AUTHORIZATION_ENABLED!=="true"&&!versionedBrowserConfigured(process.env))return send(404,{error:"Recovery authorization unavailable"});
   if(!pool)return send(503,{error:"Database unavailable"});
   const owner=req.headers["x-nevo-owner"];
   if(typeof owner!=="string"||!/^0x[0-9a-f]{40}$/.test(owner))return send(401,{error:"Owner required"});
@@ -196,7 +197,7 @@ http.createServer(async(req,res)=>{
     let body="";for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>2048)return send(413,{error:"Too large"});}
     input=JSON.parse(body);
    }
-   const result=await authorizeFeeRecoveryForOwner({pool,provider:rpc,sessionOwner:owner,jobId:feeAuthorizationRoute[1],mode:req.method==="GET"?"prepare":"submit",input});
+   const result=await (versionedBrowserConfigured(process.env)?inspectVersionedBrowserIntake:authorizeFeeRecoveryForOwner)({pool,provider:rpc,sessionOwner:owner,jobId:feeAuthorizationRoute[1],mode:req.method==="GET"?"prepare":"submit",input});
    return send(result.status==="fee_recovery_authorization_blocked"?409:200,result);
   }catch{return send(400,{error:"Recovery authorization rejected"});}
  }
@@ -207,7 +208,7 @@ http.createServer(async(req,res)=>{
   if(!pool)return send(503,{error:"Database unavailable"});
   const owner=req.headers["x-nevo-owner"];
   if(typeof owner!=="string"||!/^0x[0-9a-f]{40}$/.test(owner))return send(401,{error:"Owner required"});
-  const result=await previewFeeRecoveryForOwner({pool,provider:rpc,sessionOwner:owner,jobId:feePreviewRoute[1]});
+  const result=await (versionedBrowserConfigured(process.env)?inspectVersionedBrowserIntake:previewFeeRecoveryForOwner)({pool,provider:rpc,sessionOwner:owner,jobId:feePreviewRoute[1]});
   return send(result.status==="fee_recovery_preview_blocked"?404:200,result);
  }
  const feeRecoveryRoute=/^\/fee-recovery-status\/([0-9a-f-]{36})$/.exec(req.url);

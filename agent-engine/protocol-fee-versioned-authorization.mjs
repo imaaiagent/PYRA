@@ -25,6 +25,14 @@ export async function appendVersionedAuthorizationFixture({client,env={},pkg,own
  const {rows:[db]}=await client.query("SELECT current_database() AS name");
  if(db?.name!=="verion_coordination_test")throw deny();
  await client.query("SELECT pg_advisory_xact_lock(4663,8135)");
+ return appendVerifiedVersionedAuthorization({client,pkg,owner,observation,now,expectedGeneration,fixture:true});
+}
+ // The private writer is shared by the fixture and authenticated server.
+ // Actual production input must originate in the canonical server review.
+export async function appendVerifiedVersionedAuthorization({client,pkg,owner,observation,now,expectedGeneration,fixture=false,env={}}){
+ const {rows:[db]}=await client.query("SELECT current_database() AS name");
+ if(fixture?db?.name!=="verion_coordination_test":db?.name!=="railway"||env.VERION_VERSIONED_AUTHORIZATION_ENABLED!=="true"||env.VERION_VERSIONED_AUTHORIZATION_RELEASE!=="versioned-owner-intake-v1"||env.SETTLEMENT_PAUSED!=="true"||env.PAYMENT_EXECUTION_ENABLED!=="false"||env.SETTLEMENT_EXECUTION_ENABLED!=="false")throw deny();
+ if(!fixture){const {assertVersionedSchemaActive}=await import("./protocol-fee-versioned-live-gate.mjs");await assertVersionedSchemaActive(client,env);}
  await assertGenerationNoExecution(client);
  const {rows:[attempt]}=await client.query("SELECT job_id FROM nevo_robinhood.protocol_fee_versioned_attempts WHERE job_id=$1",[observation.jobId]);
  if(attempt)throw deny();
@@ -33,5 +41,5 @@ export async function appendVersionedAuthorizationFixture({client,env={},pkg,own
  const r=verifyVersionedAuthorization({prior,pkg,owner,observation,now});
  if(r.status!=="versioned_authorization_reviewed_only")throw deny();
  await client.query("INSERT INTO nevo_robinhood.protocol_fee_authorization_versions(job_id,generation,previous_proof_digest,previous_voucher_digest,proof_digest,voucher_digest,epoch,deadline,verified_at,observed_at,confirmed_timestamp,observed_block,observed_block_hash,confirmed_block_hash,package) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",[r.jobId,r.generation,r.previousProofDigest,r.previousVoucherDigest,r.proofDigest,r.voucherDigest,r.epoch,r.deadline,now,observation.timestamp,observation.confirmedTimestamp,observation.block,observation.blockHash,observation.confirmedBlockHash,pkg]);
- return {...r,status:"versioned_authorization_fixture_recorded"};
+ return {...r,status:fixture?"versioned_authorization_fixture_recorded":"fee_recovery_authorization_recorded"};
 }

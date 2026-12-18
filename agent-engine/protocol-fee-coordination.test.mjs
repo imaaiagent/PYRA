@@ -1,3 +1,4 @@
+import {versionedBrowserConfigured,versionedSignatureInput,inspectVersionedBrowserIntake} from "./protocol-fee-versioned-browser.mjs";
 import {versionedWorkerGate,versionedSchemaActive,versionedJournalNames} from "./protocol-fee-versioned-live-gate.mjs";
 import {runGenerationWorkerTick} from "./protocol-fee-generation-worker.mjs";
 import {validateVersionedWorkerAuthorization} from "./protocol-fee-versioned-scope.mjs";
@@ -673,4 +674,14 @@ test("versioned execution release cannot be inferred from readiness, migration, 
  assert.equal(await versionedSchemaActive(client),false);
  assert.throws(()=>versionedJournalNames(2));assert.equal(versionedJournalNames(3).attempt,"protocol_fee_versioned_attempts");
  assert.throws(()=>validateVersionedWorkerAuthorization({}));
+});
+
+test("versioned browser rejects stale/malformed input and remains unavailable without explicit release",async()=>{
+ let touched=0;const pool={connect(){touched++;throw Error("unexpected access");}};
+ const r=await inspectVersionedBrowserIntake({pool,env:{VERION_VERSIONED_AUTHORIZATION_ENABLED:"true"},mode:"submit"});assert.equal(r.status,"fee_recovery_authorization_blocked");assert.equal(touched,0);
+ assert.equal(versionedBrowserConfigured({VERION_VERSIONED_AUTHORIZATION_ENABLED:"true"}),false);
+ const valid={generation:3,deadline:2000,proofDigest:"0x"+"11".repeat(32),voucherDigest:"0x"+"22".repeat(32),identitySignature:"0x"+"33".repeat(65),consentSignature:"0x"+"44".repeat(65),releaseSignature:"0x"+"55".repeat(65)};
+ assert.equal(versionedSignatureInput(valid).generation,3);
+ assert.throws(()=>versionedSignatureInput({...valid,generation:2}));
+ assert.throws(()=>versionedSignatureInput({...valid,feeWei:"1"}));
 });

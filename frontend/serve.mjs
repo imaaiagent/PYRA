@@ -27,7 +27,7 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
  if(/^\/api\/auth\/(?:challenge|verify|session|logout)$/.test(url.pathname)){if(!allowed(req.method))return send(429,{error:"Rate limited"});return await walletAuth(req,res,send,url.pathname);}
  if(/^\/api\/fee-recovery-authorization\/[0-9a-f-]{36}$/.test(url.pathname)&&["GET","POST"].includes(req.method)){
   const owner=sessionOwner(req);if(!owner)return send(401,{error:"Sign first"});
-  if(process.env.VERION_FEE_RECOVERY_AUTHORIZATION_ENABLED!=="true")return send(404,{error:"Recovery authorization unavailable"});
+  if(process.env.VERION_FEE_RECOVERY_AUTHORIZATION_ENABLED!=="true"&&process.env.VERION_VERSIONED_AUTHORIZATION_ENABLED!=="true")return send(404,{error:"Recovery authorization unavailable"});
   if(!base||!token)return send(503,{error:"Not configured"});if(!allowed(req.method))return send(429,{error:"Rate limited"});
   let body;
   if(req.method==="POST"){

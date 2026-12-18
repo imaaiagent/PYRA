@@ -1,3 +1,5 @@
+import {versionedSchemaActive} from "./protocol-fee-versioned-live-gate.mjs";
+import {versionedBrowserConfigured} from "./protocol-fee-versioned-browser.mjs";
 import {readVersionedJournalMetadata} from "./protocol-fee-versioned-scope.mjs";
 // Owner-only read model for the exact fee recovery pilot. No mutation.
 import {getAddress} from "ethers";
@@ -7,7 +9,7 @@ import {ROUTER_ABI} from "./router-settlement.mjs";
 import {feeRouteIdentity as d} from "./protocol-fee-release.mjs";
 const target=JSON.parse(readFileSync(new URL("./protocol-fee-pilot-target.json",import.meta.url)));
 const closed={paymentAuthorized:false,broadcast:false,retryAllowed:false,recoveryAuthorized:false};
-export async function readFeeRecoveryStatus({pool,provider,vault,sessionOwner,jobId}={}){
+export async function readFeeRecoveryStatus({pool,provider,vault,sessionOwner,jobId,env=process.env}={}){
  if(jobId!==target.jobId)throw Error("Unavailable");
  const owner=getAddress(sessionOwner);
  const c=await pool.connect();
@@ -54,8 +56,20 @@ export async function readFeeRecoveryStatus({pool,provider,vault,sessionOwner,jo
    const deadline=Number(r?.deadline);
    if(Number.isSafeInteger(deadline)&&deadline>0&&head.timestamp>=deadline)state="expired_reservation_review_required";
   }
-  if(lifecycle&&!["receipt_review_required","attempt_review_required"].includes(state)){
-   state=lifecycle.schemaStatus==="versioned_schema_frozen"?"versioned_schema_frozen":"versioned_reconciliation_required";
+  if(lifecycle){
+   if(lifecycle.schemaStatus==="versioned_schema_frozen"){
+    if(!["receipt_review_required","attempt_review_required"].includes(state))state="versioned_schema_frozen";
+   }else if(await versionedSchemaActive(c)){
+    const {rows:[current]}=await c.query("SELECT generation,deadline FROM nevo_robinhood.protocol_fee_current_authorization WHERE job_id=$1",[jobId]);
+    if(!Number.isSafeInteger(current?.generation)||current.generation<2||!Number.isSafeInteger(Number(current.deadline)))throw Error("Unavailable");
+    const {rows:[dispatch]}=await c.query("SELECT EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_versioned_attempts WHERE job_id=$1) AS attempt,EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_versioned_hashes WHERE job_id=$1) AS hash,EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_versioned_outcomes WHERE job_id=$1) AS outcome,EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_versioned_vouchers WHERE job_id=$1 AND generation=$2) AS voucher",[jobId,current.generation]);
+    if(!dispatch||![dispatch.attempt,dispatch.hash,dispatch.outcome,dispatch.voucher].every(x=>typeof x==="boolean"))throw Error("Unavailable");
+    lifecycle={schemaStatus:"versioned_schema_active",generation:current.generation};
+    if(settled||dispatch.hash||dispatch.outcome||state==="receipt_review_required")state="receipt_review_required";
+    else if(dispatch.attempt||state==="attempt_review_required")state="attempt_review_required";
+    else if(head.timestamp>=Number(current.deadline))state=versionedBrowserConfigured(env)?"versioned_renewal_review":"versioned_reconciliation_required";
+    else state=dispatch.voucher?"successor_voucher_recorded":"successor_authorization_recorded";
+   }else if(!["receipt_review_required","attempt_review_required"].includes(state))state="versioned_reconciliation_required";
   }
   // A status is not an expiry proof, release or execution permission.
   return {...closed,jobId,mode:"read_only_fee_recovery",state,onChainSettled:settled,jobStatus:j.status,...(lifecycle?{lifecycleSchema:lifecycle.schemaStatus,authorizationGeneration:lifecycle.generation,authorizationAvailable:false}:{})};
