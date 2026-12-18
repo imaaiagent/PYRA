@@ -35,6 +35,7 @@ export function verifyFeePilotRelease({approval,owner,now,reviewed}){
 export async function executeOneShotFeePilot({pool,provider,verifierSignature,approval,env={},fetchImpl=globalThis.fetch,clock=Date.now,generation=1}={}){
  const versioned=Number.isSafeInteger(generation)&&generation>=3,successor=versioned||generation===2;
  const result=(status,extra={})=>({...closed,paymentAuthorized:false,broadcast:false,status,...extra});
+ if(versioned&&env.VERION_EXPECTED_GENERATION!==undefined&&String(generation)!==env.VERION_EXPECTED_GENERATION)return result("disabled");
  // Explicit opt-in release gates; a cryptographic owner approval is mandatory.
  // This branch is not deployed and has no startup or CLI invocation.
  if((!versioned&&![1,2].includes(generation))|| (versioned?!versionedWorkerGate({pool,env,role:"payment"}):successor?!generationWorkerGate({pool,env,role:"payment"}):env.VERION_PROTOCOL_FEE_ONE_SHOT_RELEASE!=="reviewed-exact-job-v1"||env.VERION_PROTOCOL_FEE_ONE_SHOT_ENABLED!=="true")||env.SETTLEMENT_PAUSED!=="true"||env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||flags.some(k=>env[k]==="true")||env.VERION_PROTOCOL_FEE_TEST_JOB_ID!==target.jobId||!approval?.terms||!env.ROBINHOOD_DATABASE_URL||pool?.options?.connectionString!==env.ROBINHOOD_DATABASE_URL)return result("disabled");
