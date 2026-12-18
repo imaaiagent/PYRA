@@ -3,7 +3,7 @@ import {versionedBrowserConfigured,versionedSignatureInput,inspectVersionedBrows
 import {versionedWorkerGate,versionedSchemaActive,versionedJournalNames} from "./protocol-fee-versioned-live-gate.mjs";
 import {runGenerationWorkerTick} from "./protocol-fee-generation-worker.mjs";
 import {validateVersionedWorkerAuthorization} from "./protocol-fee-versioned-scope.mjs";
-import {readVersionedJournalMetadata} from "./protocol-fee-versioned-scope.mjs";
+import {readVersionedJournalMetadata,validateGeneration4Prior} from "./protocol-fee-versioned-scope.mjs";
 import {installFrozenVersionedSchemaFixture,inspectVersionedFrozenSchema,runFrozenVersionedSchemaRelease,versionedSchemaReleaseConfigured} from "./protocol-fee-versioned-schema.mjs";
 import {planHistoricalReferenceBudget,observeVersionedPreflight} from "./protocol-fee-versioned-preflight.mjs";
 import {readVersionedReceiptFixture,reconcileVersionedReceiptFixture} from "./protocol-fee-versioned-receipt.mjs";
@@ -491,6 +491,13 @@ test("additive generation review migration preserves legacy SQL guards and accou
     const handoff={client:lc,jobId:t.jobId,owner:owner.address,keyDigest,publicKey,env:{...env,STANDARD_PRIVY_HANDOFF_ROLE:"verifier"}};
     const v3packet=await storeVersionedVoucherFixture({...handoff,generation:3,now:1642,verifierSignature:await signVoucher(pkg3)});
     assert.equal(v3packet.status,"versioned_voucher_fixture_stored");
+    const {rows:[voucher3]}=await lc.query("SELECT * FROM nevo_robinhood.protocol_fee_versioned_vouchers WHERE job_id=$1 AND generation=3",[t.jobId]);
+    const check4={prior:prior3,voucher:voucher3,keyDigest,head:{number:200,timestamp:1960,hash:hash("g4-head")},confirmed:{number:189,timestamp:1955,hash:hash("g4-confirmed")}};
+    assert.equal(validateGeneration4Prior(check4).nextGeneration,4);
+    for(const patch of [{prior:{...prior3,generation:2}},{prior:{...prior3,generation:4}},{voucher:{...voucher3,proof_digest:hash("wrong")}},
+     {keyDigest:hash("wrong-key")},{confirmed:{...check4.confirmed,timestamp:Number(prior3.deadline)}},{confirmed:{...check4.confirmed,number:190}}]){
+      assert.throws(()=>validateGeneration4Prior({...check4,...patch}),/Versioned scope not ready/);
+    }
     const pkg4=await makeNext(1960,"6"),obs4=observationFor(prior3,1960);
     const v4=await appendVersionedAuthorizationFixture({...commonAppend,pkg:pkg4,observation:obs4,now:1960,expectedGeneration:3});
     assert.equal(v4.generation,4);assert.equal((await readCurrent()).generation,4);
