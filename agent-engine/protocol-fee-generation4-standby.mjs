@@ -34,7 +34,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
      const r=await runGenerationWorkerTick({pool,provider,role,env,versioned:true});
      const safe={status:r.status,role,paymentAuthorized:r.paymentAuthorized,broadcast:r.broadcast,retryAllowed:false,stage:r.stage??null,reviewStatus:r.reviewStatus??null,reviewStage:r.reviewStage??null,quoteStatus:r.quoteStatus??null,quoteStage:r.quoteStage??null,txHash:r.txHash??null};
      const line=JSON.stringify(safe);if(line!==last){console.log("VERION generation4 operating",line);last=line;}
-     if(["one_shot_blocked","attempt_manual_review","hash_recorded_manual_receipt_review","existing_attempt_manual_review","generation_worker_unexpected_generation"].includes(r.status)){halted=true;console.log("VERION generation4 halted; no retry");}
+     if(["one_shot_blocked","attempt_manual_review","hash_recorded_manual_receipt_review","existing_attempt_manual_review","generation_worker_unexpected_generation","generation_worker_blocked"].includes(r.status)){halted=true;console.log("VERION generation4 halted; no retry");}
     }
     if(!stop)await delay(1000);
    }
