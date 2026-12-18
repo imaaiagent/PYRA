@@ -105,3 +105,35 @@ export async function readExpiredGeneration4Scope({client,provider,env,owner,hea
  if(settled!==false||confirmedSettled!==false||[nonce,confirmedNonce,pendingNonce,latestNonce].some(n=>n!==0)||canonical?.hash!==head.hash||canonicalConfirmed?.hash!==confirmed.hash||network.chainId!==4663n)throw deny();
  return result;
 }
+
+// Exact generation-4 incident: unlike generation 3, no verifier voucher
+// was observed. Do not infer a clean journal merely from missing log lines.
+export function validateExpiredGeneration4NoVoucher({prior,voucherCount,head,confirmed}={}){
+ const deadline=Number(prior?.deadline),verifiedAt=Number(prior?.verified_at);
+ if(prior?.job_id!==t.jobId||prior.generation!==4||voucherCount!==0||
+ !Number.isSafeInteger(deadline)||!Number.isSafeInteger(verifiedAt)||verifiedAt>=deadline||
+ !head?.hash||!confirmed?.hash||!Number.isSafeInteger(head.number)||!Number.isSafeInteger(confirmed.number)||confirmed.number!==head.number-11||
+ !Number.isSafeInteger(head.timestamp)||!Number.isSafeInteger(confirmed.timestamp)||confirmed.timestamp<=deadline||confirmed.timestamp>head.timestamp)throw deny();
+ return {schemaStatus:"versioned_schema_active",generation:4,nextGeneration:5,priorDeadline:deadline,previousExpiryConfirmed:true,voucherCount:0,confirmedBlock:confirmed.number};
+}
+export async function readExpiredGeneration4NoVoucher({client,provider,env,owner,head}={}){
+ await assertVersionedSchemaActive(client,env);await assertGenerationNoExecution(client);await assertVersionedNoAttempt(client);
+ if(getAddress(owner)!==getAddress(env.ROUTER_TEST_OWNER))throw deny();
+ const {rows:[prior]}=await client.query("SELECT * FROM nevo_robinhood.protocol_fee_current_authorization WHERE job_id=$1",[t.jobId]);
+ if(prior?.generation!==4)throw deny();
+ const previous=await readLiveVersionedScope({client,env,now:Number(prior.verified_at),expectedGeneration:4});
+ if(previous?.generation!==4||previous.reservation.proof_digest!==prior.proof_digest||previous.reservation.voucher_digest!==prior.voucher_digest)throw deny();
+ const {rows:[job]}=await client.query("SELECT status,approval_signature FROM nevo_robinhood.jobs WHERE id=$1",[t.jobId]);
+ if(job?.status!=="pending"||job.approval_signature!==null)throw deny();
+ const {rows:[v]}=await client.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_versioned_vouchers WHERE job_id=$1 AND generation=4",[t.jobId]);
+ if(!Number.isSafeInteger(head?.number)||head.number<12)throw deny();
+ const confirmed=await provider.getBlock(head.number-11);
+ const result=validateExpiredGeneration4NoVoucher({prior,voucherCount:v?.n,head,confirmed});
+ const router=new Contract(d.router,ROUTER_ABI,provider),jobHash=id("VERION_JOB_V1:"+t.jobId),wallet=t.feeWalletAddress;
+ const [settled,confirmedSettled,nonce,confirmedNonce,pendingNonce,latestNonce,canonical,canonicalConfirmed,network]=await Promise.all([
+ router.settled(jobHash,{blockTag:head.number}),router.settled(jobHash,{blockTag:confirmed.number}),
+ provider.getTransactionCount(wallet,head.number),provider.getTransactionCount(wallet,confirmed.number),
+ provider.getTransactionCount(wallet,"pending"),provider.getTransactionCount(wallet,"latest"),provider.getBlock(head.number),provider.getBlock(confirmed.number),provider.getNetwork()]);
+ if(settled!==false||confirmedSettled!==false||[nonce,confirmedNonce,pendingNonce,latestNonce].some(n=>n!==0)||canonical?.hash!==head.hash||canonicalConfirmed?.hash!==confirmed.hash||network.chainId!==4663n)throw deny();
+ return {...result,nonce:0,attemptCount:0,hashCount:0,outcomeCount:0,onChainSettled:false};
+}
