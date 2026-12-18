@@ -1,3 +1,4 @@
+import {runVersionedSchemaActivation} from "./protocol-fee-versioned-activation.mjs";
 import {runFrozenVersionedSchemaRelease} from "./protocol-fee-versioned-schema.mjs";
 import {observeVersionedPreflight} from "./protocol-fee-versioned-preflight.mjs";
 import {observeGenerationIncident} from "./protocol-fee-generation-incident.mjs";
@@ -155,7 +156,17 @@ try{
  let nextCoordinatedPrivy=0,lastCoordinatedPrivyStatus="";
  if(process.env.STANDARD_PRIVY_PILOT_BUDGET_REVIEW_ENABLED==="true")console.log("VERION Privy pilot budget",JSON.stringify(await reviewPrivyPilotBudget({provider})));
  if(process.env.VERION_GENERATION_READINESS_ENABLED==="true")console.log("VERION generation readiness",JSON.stringify(await observeGenerationReadiness({pool,provider:provider,role:"payment",env:process.env})));
- if(process.env.VERION_VERSIONED_READINESS_ENABLED==="true")console.log("VERION versioned readiness",JSON.stringify(await observeGenerationReadiness({pool,provider:provider,role:"payment",env:process.env,versioned:true})));
+ if(process.env.VERION_VERSIONED_READINESS_ENABLED==="true"){
+  const readiness=await observeGenerationReadiness({pool,provider,role:"payment",env:process.env,versioned:true});
+  console.log("VERION versioned readiness",JSON.stringify(readiness));
+ }
+ // Activation independently obtains a fresh read-only observation while
+ // keeping the activation flag hidden only from that diagnostic gate.
+ if(process.env.VERION_VERSIONED_SCHEMA_ACTIVATE_ENABLED==="true"){
+  const readiness=await observeGenerationReadiness({pool,provider,role:"payment",env:{...process.env,VERION_VERSIONED_SCHEMA_ACTIVATE_ENABLED:"false",VERION_VERSIONED_READINESS_ENABLED:"true"},versioned:true});
+  const result=await runVersionedSchemaActivation({pool,provider,env:process.env,readiness});
+  console.log("VERION versioned schema activation",JSON.stringify(result));
+ }
  if(process.env.VERION_GENERATION_INCIDENT_ENABLED==="true"){
   const incident=await observeGenerationIncident({pool,provider,env:process.env});
   console.log("VERION generation incident",JSON.stringify(incident));

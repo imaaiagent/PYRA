@@ -1,3 +1,4 @@
+import {activateVersionedSchemaFixture,runVersionedSchemaActivation} from "./protocol-fee-versioned-activation.mjs";
 import {versionedBrowserConfigured,versionedSignatureInput,inspectVersionedBrowserIntake} from "./protocol-fee-versioned-browser.mjs";
 import {versionedWorkerGate,versionedSchemaActive,versionedJournalNames} from "./protocol-fee-versioned-live-gate.mjs";
 import {runGenerationWorkerTick} from "./protocol-fee-generation-worker.mjs";
@@ -456,6 +457,14 @@ test("additive generation review migration preserves legacy SQL guards and accou
     await fc.query("SAVEPOINT frozen_write");
     await assert.rejects(()=>fc.query("INSERT INTO nevo_robinhood.protocol_fee_authorization_versions(job_id,generation) VALUES($1,3)",[t.jobId]),/schema is frozen/);
     await fc.query("ROLLBACK TO SAVEPOINT frozen_write");
+    const active=await activateVersionedSchemaFixture({client:fc,env});
+    assert.equal(active.status,"versioned_schema_activated_fixture");assert.equal(active.tableCount,5);assert.equal(active.paymentAuthorized,false);
+    assert.equal(await versionedSchemaActive(fc),true);
+    await fc.query("SAVEPOINT wrong_job");
+    await assert.rejects(()=>fc.query("INSERT INTO nevo_robinhood.protocol_fee_authorization_versions(job_id,generation) VALUES('00000000-0000-4000-8000-000000000000',3)"),/restricted to exact pilot job/);
+    await fc.query("ROLLBACK TO SAVEPOINT wrong_job");
+    const {rows:[pgv]}=await fc.query("SELECT pg_get_viewdef('nevo_robinhood.confirmed_job_payments'::regclass,true) AS viewdef");
+    assert.ok(pgv.viewdef.includes("protocol_fee_versioned_outcomes"));
    }finally{await fc.query("ROLLBACK");fc.release();}
    await pool.query(sql("protocol-fee-versioned-authorization.sql"));
    const lc=await pool.connect();
@@ -685,3 +694,5 @@ test("versioned browser rejects stale/malformed input and remains unavailable wi
  assert.throws(()=>versionedSignatureInput({...valid,generation:2}));
  assert.throws(()=>versionedSignatureInput({...valid,feeWei:"1"}));
 });
+
+test("schema activation defaults to disabled without accessing provider or database",async()=>{const r=await runVersionedSchemaActivation({pool:{connect(){throw Error("unexpected DB");}},env:{}});assert.equal(r.status,"versioned_schema_activation_disabled");assert.equal(r.broadcast,false);});
