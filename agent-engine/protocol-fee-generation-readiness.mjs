@@ -1,4 +1,4 @@
-import {readExpiredVersionedScope} from "./protocol-fee-versioned-scope.mjs";
+import {readExpiredVersionedScope,readExpiredGeneration4Scope} from "./protocol-fee-versioned-scope.mjs";
 import {runtimeQuorumPublicKey} from "./protocol-fee-runtime-quorum.mjs";
 // Production read-only readiness. Never signs a voucher, signs a transaction,
 // writes a journal, submits a payment or accepts an owner package.
@@ -16,8 +16,10 @@ const closed={paymentAuthorized:false,broadcast:false,retryAllowed:false,executi
 const addr=x=>getAddress(x).toLowerCase(),deny=()=>Error("Generation readiness blocked");
 export async function observeGenerationReadiness({pool,provider,role,env={},fetchImpl=globalThis.fetch,versioned=false}={}){
  let c,stage="configuration";
+ const generation4=versioned&&env.VERION_GENERATION4_READINESS_ENABLED==="true";
  try{
   if((versioned?env.VERION_VERSIONED_READINESS_ENABLED:env.VERION_GENERATION_READINESS_ENABLED)!=="true"||(versioned&&["VERION_VERSIONED_SCHEMA_INSTALL_ENABLED","VERION_VERSIONED_SCHEMA_ACTIVATE_ENABLED","VERION_VERSIONED_WORKER_ENABLED","VERION_VERSIONED_AUTHORIZATION_ENABLED"].some(k=>env[k]==="true"))||env.VERION_GENERATION_WORKER_ENABLED!=="false"||env.VERION_FEE_RECOVERY_AUTHORIZATION_ENABLED!=="false"||!generationWorkerGate({pool,role,env:{...env,VERION_GENERATION_WORKER_ENABLED:"true"}}))return {...closed,status:"generation_readiness_disabled",stage};
+  if(generation4&&["VERION_VERSIONED_SCHEMA_INSTALL_ENABLED","VERION_VERSIONED_SCHEMA_ACTIVATE_ENABLED","VERION_VERSIONED_WORKER_ENABLED","VERION_VERSIONED_AUTHORIZATION_ENABLED","VERION_GENERATION_SCHEMA_INSTALL_ENABLED","VERION_GENERATION_SCHEMA_ACTIVATE_ENABLED"].some(k=>env[k]!=="false"))return {...closed,status:"generation4_readiness_disabled",stage};
   stage="handoff_key";
   const key=role==="payment"?createPrivateKey(env.STANDARD_PRIVY_HANDOFF_PRIVATE_KEY):createPublicKey(env.STANDARD_PRIVY_HANDOFF_PUBLIC_KEY);
   inspectFeeHandoffKey(key,env.STANDARD_PRIVY_HANDOFF_KEY_DIGEST);
@@ -29,7 +31,7 @@ export async function observeGenerationReadiness({pool,provider,role,env={},fetc
    const {rows:[row]}=await c.query("SELECT EXISTS(SELECT 1 FROM nevo_robinhood."+table+" WHERE job_id=$1) AS present",[t.jobId]);if(row?.present!==false)throw deny();
   }
   stage="canonical_job";const head=await provider.getBlock("latest");
-  stage="versioned_scope";const lifecycle=versioned?await readExpiredVersionedScope({client:c,provider,env,owner:env.ROUTER_TEST_OWNER,head}):null;
+  stage="versioned_scope";const lifecycle=generation4?await readExpiredGeneration4Scope({client:c,provider,env,owner:env.ROUTER_TEST_OWNER,head}):versioned?await readExpiredVersionedScope({client:c,provider,env,owner:env.ROUTER_TEST_OWNER,head}):null;
   stage="canonical_job";
   const s=await readCanonicalJobFeeScope({client:c,provider,jobId:t.jobId,sessionOwner:env.ROUTER_TEST_OWNER,deadline:head.timestamp+300,maxGasWei:"10000000000000",maxTotalWei:"20020000000000"});
   if(s.status!=="job_fee_scope_reviewed_only"||s.scope.nonce!==0)throw deny();
@@ -61,6 +63,6 @@ export async function observeGenerationReadiness({pool,provider,role,env={},fetc
   }
   stage="freshness";const tip=await provider.getBlock("latest");
   if(!tip?.hash||tip.timestamp<s.candidate.head.timestamp||tip.timestamp-s.candidate.head.timestamp>15||(await provider.getBlock(s.candidate.head.number))?.hash!==s.candidate.head.hash||await provider.getTransactionCount(b.gasWallet,"latest")!==0||await provider.getTransactionCount(b.gasWallet,"pending")!==0)throw deny();
-  return {...closed,status:versioned?"versioned_readiness_observed":"generation_readiness_observed",role,jobId:t.jobId,epoch:s.scope.epoch,block:tip.number,gasWalletBalanceWei:String(s.gasWalletBalanceWei),handoffKeyMatches:true,providerSnapshotsMatch:true,...(versioned?{schemaStatus:lifecycle.schemaStatus,generation:lifecycle.generation,previousExpiryConfirmed:true,authorizationAvailable:false}: {})};
+  return {...closed,status:generation4?"generation4_readiness_observed":versioned?"versioned_readiness_observed":"generation_readiness_observed",role,jobId:t.jobId,epoch:s.scope.epoch,block:tip.number,gasWalletBalanceWei:String(s.gasWalletBalanceWei),handoffKeyMatches:true,providerSnapshotsMatch:true,...(versioned?{schemaStatus:lifecycle.schemaStatus,generation:lifecycle.generation,previousExpiryConfirmed:true,authorizationAvailable:false,...(generation4?{nextGeneration:4}: {})}: {})};
  }catch{return {...closed,status:"generation_readiness_blocked",role,stage};}finally{if(c){await c.query("ROLLBACK").catch(()=>{});c.release();}}
 }
