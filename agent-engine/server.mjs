@@ -1,3 +1,4 @@
+import {versionedSchemaActive} from "./protocol-fee-versioned-live-gate.mjs";
 import {inspectVersionedBrowserIntake,versionedBrowserConfigured} from "./protocol-fee-versioned-browser.mjs";
 import {previewFeeRecoveryForOwner,authorizeFeeRecoveryForOwner} from "./protocol-fee-expiry-observation.mjs";
 import {readFeeRecoveryStatus} from "./protocol-fee-recovery-status.mjs";
@@ -47,7 +48,17 @@ import pg from "pg";
 import {createJob,approveJob,approvalMessage} from "./job-api.mjs";
 const pool=process.env.ROBINHOOD_DATABASE_URL?new pg.Pool({connectionString:process.env.ROBINHOOD_DATABASE_URL,max:4,connectionTimeoutMillis:5000,statement_timeout:15000}):null;
 if(!pool)throw Error("Robinhood database required");
-await initializeRobinhoodSchema(pool);
+if(process.env.VERION_GENERATION4_EXISTING_SCHEMA_ONLY==="true"){
+ const e=process.env;
+ const off=["PAYMENT_EXECUTION_ENABLED","SETTLEMENT_EXECUTION_ENABLED","VERION_GENERATION_WORKER_ENABLED","VERION_VERSIONED_WORKER_ENABLED","VERION_FEE_RECOVERY_AUTHORIZATION_ENABLED","VERION_GENERATION_SCHEMA_INSTALL_ENABLED","VERION_GENERATION_SCHEMA_ACTIVATE_ENABLED","VERION_VERSIONED_SCHEMA_INSTALL_ENABLED","VERION_VERSIONED_SCHEMA_ACTIVATE_ENABLED","STANDARD_PRIVY_REVIEW_SCHEMA_ENABLED","STANDARD_PRIVY_CONSENT_SCHEMA_ENABLED","STANDARD_PRIVY_EXECUTION_SCHEMA_ENABLED","LOCAL_SETTLEMENT_PILOT_ENABLED"];
+ if(e.RAILWAY_SERVICE_NAME!=="nevocops-engine"||e.VERION_EXPECTED_GENERATION!=="4"||e.SETTLEMENT_PAUSED!=="true"||off.some(k=>e[k]!=="false")||new URL(e.ROBINHOOD_DATABASE_URL).hostname!=="postgres-f-so.railway.internal")throw Error("Existing schema release blocked");
+ const client=await pool.connect();
+ try{
+  await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+  if(!await versionedSchemaActive(client))throw Error("Existing versioned schema unavailable");
+  console.log("VERION generation4 existing schema verified; no startup migration");
+ }finally{await client.query("ROLLBACK").catch(()=>{});client.release();}
+}else await initializeRobinhoodSchema(pool);
 import http from "node:http";
 import {timingSafeEqual,createHash} from "node:crypto";
 function authorized(value){const token=process.env.ENGINE_API_TOKEN;if(!token||typeof value!=="string")return false;const a=Buffer.from(value),b=Buffer.from("Bearer "+token);return a.length===b.length&&timingSafeEqual(a,b); }
