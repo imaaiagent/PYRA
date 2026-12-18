@@ -48,15 +48,18 @@ import pg from "pg";
 import {createJob,approveJob,approvalMessage} from "./job-api.mjs";
 const pool=process.env.ROBINHOOD_DATABASE_URL?new pg.Pool({connectionString:process.env.ROBINHOOD_DATABASE_URL,max:4,connectionTimeoutMillis:5000,statement_timeout:15000}):null;
 if(!pool)throw Error("Robinhood database required");
-if(process.env.VERION_GENERATION4_EXISTING_SCHEMA_ONLY==="true"){
+if(process.env.VERION_GENERATION4_EXISTING_SCHEMA_ONLY==="true"||process.env.VERION_GENERATION5_EXISTING_SCHEMA_ONLY==="true"){
  const e=process.env;
+ const g4=e.VERION_GENERATION4_EXISTING_SCHEMA_ONLY==="true",g5=e.VERION_GENERATION5_EXISTING_SCHEMA_ONLY==="true";
+ if(g4===g5)throw Error("Existing schema release ambiguous");
+ const expectedGeneration=g5?"5":"4";
  const off=["PAYMENT_EXECUTION_ENABLED","SETTLEMENT_EXECUTION_ENABLED","VERION_GENERATION_WORKER_ENABLED","VERION_VERSIONED_WORKER_ENABLED","VERION_FEE_RECOVERY_AUTHORIZATION_ENABLED","VERION_GENERATION_SCHEMA_INSTALL_ENABLED","VERION_GENERATION_SCHEMA_ACTIVATE_ENABLED","VERION_VERSIONED_SCHEMA_INSTALL_ENABLED","VERION_VERSIONED_SCHEMA_ACTIVATE_ENABLED","STANDARD_PRIVY_REVIEW_SCHEMA_ENABLED","STANDARD_PRIVY_CONSENT_SCHEMA_ENABLED","STANDARD_PRIVY_EXECUTION_SCHEMA_ENABLED","LOCAL_SETTLEMENT_PILOT_ENABLED"];
- if(e.RAILWAY_SERVICE_NAME!=="nevocops-engine"||e.VERION_EXPECTED_GENERATION!=="4"||e.SETTLEMENT_PAUSED!=="true"||off.some(k=>e[k]!=="false")||new URL(e.ROBINHOOD_DATABASE_URL).hostname!=="postgres-f-so.railway.internal")throw Error("Existing schema release blocked");
+ if(e.RAILWAY_SERVICE_NAME!=="nevocops-engine"||e.VERION_EXPECTED_GENERATION!==expectedGeneration||e.SETTLEMENT_PAUSED!=="true"||off.some(k=>e[k]!=="false")||new URL(e.ROBINHOOD_DATABASE_URL).hostname!=="postgres-f-so.railway.internal")throw Error("Existing schema release blocked");
  const client=await pool.connect();
  try{
   await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
   if(!await versionedSchemaActive(client))throw Error("Existing versioned schema unavailable");
-  console.log("VERION generation4 existing schema verified; no startup migration");
+  console.log("VERION generation"+expectedGeneration+" existing schema verified; no startup migration");
  }finally{await client.query("ROLLBACK").catch(()=>{});client.release();}
 }else await initializeRobinhoodSchema(pool);
 import http from "node:http";
