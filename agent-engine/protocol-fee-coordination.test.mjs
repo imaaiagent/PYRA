@@ -3,7 +3,7 @@ import {versionedBrowserConfigured,versionedSignatureInput,inspectVersionedBrows
 import {versionedWorkerGate,versionedSchemaActive,versionedJournalNames} from "./protocol-fee-versioned-live-gate.mjs";
 import {runGenerationWorkerTick} from "./protocol-fee-generation-worker.mjs";
 import {validateVersionedWorkerAuthorization} from "./protocol-fee-versioned-scope.mjs";
-import {readVersionedJournalMetadata,validateGeneration4Prior} from "./protocol-fee-versioned-scope.mjs";
+import {readVersionedJournalMetadata,validateGeneration4Prior,validateExpiredGeneration4NoVoucher} from "./protocol-fee-versioned-scope.mjs";
 import {installFrozenVersionedSchemaFixture,inspectVersionedFrozenSchema,runFrozenVersionedSchemaRelease,versionedSchemaReleaseConfigured} from "./protocol-fee-versioned-schema.mjs";
 import {planHistoricalReferenceBudget,observeVersionedPreflight} from "./protocol-fee-versioned-preflight.mjs";
 import {readVersionedReceiptFixture,reconcileVersionedReceiptFixture} from "./protocol-fee-versioned-receipt.mjs";
@@ -512,6 +512,22 @@ test("additive generation review migration preserves legacy SQL guards and accou
     await assert.rejects(()=>lc.query("DELETE FROM nevo_robinhood.protocol_fee_authorization_versions WHERE job_id=$1",[t.jobId]),/history immutable/);
     await lc.query("ROLLBACK TO SAVEPOINT immutable_version");
     assert.equal((await lc.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_generation_attempts WHERE job_id=$1",[t.jobId])).rows[0].n,0);
+    // Reproduce the actual generation-4 incident: the owner authorization
+    // is durable but no voucher/attempt was written. A successor must still
+    // be explicitly authorized and can only follow confirmed expiry.
+    const expired4=await readCurrent();
+    const {rows:[voucherCount4]}=await lc.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_versioned_vouchers WHERE job_id=$1 AND generation=4",[t.jobId]);
+    const check5={prior:expired4,voucherCount:voucherCount4.n,head:{number:200,timestamp:2280,hash:hash("g5-head")},confirmed:{number:189,timestamp:2275,hash:hash("g5-confirmed")}};
+    assert.equal(validateExpiredGeneration4NoVoucher(check5).nextGeneration,5);
+    for(const patch of [{voucherCount:1},{voucherCount:undefined},{prior:{...expired4,generation:3}},{confirmed:{...check5.confirmed,timestamp:Number(expired4.deadline)}},{confirmed:{...check5.confirmed,number:190}}]){
+     assert.throws(()=>validateExpiredGeneration4NoVoucher({...check5,...patch}),/Versioned scope not ready/);
+    }
+    await lc.query("SAVEPOINT expired_without_voucher");
+    const candidate5=await makeNext(2280,"6"),candidateObs5=observationFor(expired4,2280);
+    const next5=await appendVersionedAuthorizationFixture({...commonAppend,pkg:candidate5,observation:candidateObs5,now:2280,expectedGeneration:4});
+    assert.equal(next5.generation,5);assert.equal(next5.broadcast,false);
+    await lc.query("ROLLBACK TO SAVEPOINT expired_without_voucher");
+    assert.equal((await readCurrent()).generation,4);
     const sig4=await signVoucher(pkg4);
     await assert.rejects(()=>storeVersionedVoucherFixture({...handoff,generation:3,now:1962,verifierSignature:sig4}),/fixture blocked/);
     assert.equal((await storeVersionedVoucherFixture({...handoff,generation:4,now:1962,verifierSignature:sig4})).status,"versioned_voucher_fixture_stored");
@@ -709,6 +725,8 @@ test("generation 4 diagnostic entrypoint is explicit, role-scoped and refuses al
  const off=["PAYMENT_EXECUTION_ENABLED","SETTLEMENT_EXECUTION_ENABLED","VERION_GENERATION_WORKER_ENABLED","VERION_VERSIONED_WORKER_ENABLED","VERION_FEE_RECOVERY_AUTHORIZATION_ENABLED","VERION_VERSIONED_AUTHORIZATION_ENABLED","VERION_GENERATION_SCHEMA_INSTALL_ENABLED","VERION_GENERATION_SCHEMA_ACTIVATE_ENABLED","VERION_VERSIONED_SCHEMA_INSTALL_ENABLED","VERION_VERSIONED_SCHEMA_ACTIVATE_ENABLED"];
  const base={...Object.fromEntries(off.map(k=>[k,"false"])),VERION_GENERATION4_READINESS_ENABLED:"true",VERION_VERSIONED_READINESS_ENABLED:"true",SETTLEMENT_PAUSED:"true",STANDARD_PRIVY_CREDENTIAL_SCOPE:"read_only",RAILWAY_SERVICE_NAME:"nevocops-payment-worker",STANDARD_PRIVY_HANDOFF_ROLE:"payment"};
  assert.equal(generation4DiagnosticRole(base),"payment");
+ assert.equal(generation4DiagnosticRole({...base,VERION_GENERATION4_READINESS_ENABLED:"false",VERION_GENERATION4_INCIDENT_REVIEW_ENABLED:"true"}),"payment");
+ assert.equal(generation4DiagnosticRole({...base,VERION_GENERATION4_INCIDENT_REVIEW_ENABLED:"true"}),null);
  assert.equal(generation4DiagnosticRole({...base,RAILWAY_SERVICE_NAME:"nevocops-job-worker",STANDARD_PRIVY_HANDOFF_ROLE:"verifier"}),"verifier");
  for(const key of off){
   assert.equal(generation4DiagnosticRole({...base,[key]:"true"}),null);
