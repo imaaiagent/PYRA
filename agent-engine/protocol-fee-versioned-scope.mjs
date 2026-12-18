@@ -71,3 +71,37 @@ export async function readLiveVersionedScope({client,env,now,expectedGeneration}
  const oldIdentity=await readJournaledFeeIdentity({client,jobId:t.jobId});
  return validateVersionedWorkerAuthorization({row,previous,old,oldIdentity,owner:env.ROUTER_TEST_OWNER,now});
 }
+
+// Generation 4 diagnostic only: the active predecessor must be exactly 3.
+// Keep the frozen-generation-2 activation observer unchanged.
+export function validateGeneration4Prior({prior,voucher,head,confirmed,keyDigest}={}){
+ const deadline=Number(prior?.deadline),verifiedAt=Number(prior?.verified_at),issuedAt=Number(voucher?.issued_at);
+ if(prior?.generation!==3||prior.job_id!==t.jobId||voucher?.job_id!==t.jobId||voucher.generation!==3||
+  voucher.proof_digest!==prior.proof_digest||voucher.voucher_digest!==prior.voucher_digest||voucher.key_digest!==keyDigest||
+  !Number.isSafeInteger(deadline)||!Number.isSafeInteger(verifiedAt)||!Number.isSafeInteger(issuedAt)||issuedAt<verifiedAt||issuedAt>=deadline||
+  !head?.hash||!confirmed?.hash||!Number.isSafeInteger(head.number)||!Number.isSafeInteger(confirmed.number)||confirmed.number!==head.number-11||
+  !Number.isSafeInteger(head.timestamp)||!Number.isSafeInteger(confirmed.timestamp)||confirmed.timestamp<=deadline||confirmed.timestamp>head.timestamp)throw deny();
+ return {schemaStatus:"versioned_schema_active",generation:3,nextGeneration:4,priorDeadline:deadline,previousExpiryConfirmed:true,confirmedBlock:confirmed.number};
+}
+export async function readExpiredGeneration4Scope({client,provider,env,owner,head}={}){
+ await assertVersionedSchemaActive(client,env);await assertGenerationNoExecution(client);await assertVersionedNoAttempt(client);
+ if(getAddress(owner)!==getAddress(env.ROUTER_TEST_OWNER))throw deny();
+ const {rows:[prior]}=await client.query("SELECT * FROM nevo_robinhood.protocol_fee_current_authorization WHERE job_id=$1",[t.jobId]);
+ if(prior?.generation!==3)throw deny();
+ const previous=await readLiveVersionedScope({client,env,now:Number(prior.verified_at),expectedGeneration:3});
+ if(previous?.generation!==3||previous.reservation.proof_digest!==prior.proof_digest||previous.reservation.voucher_digest!==prior.voucher_digest)throw deny();
+ const {rows:[job]}=await client.query("SELECT status,approval_signature FROM nevo_robinhood.jobs WHERE id=$1",[t.jobId]);
+ if(job?.status!=="pending"||job.approval_signature!==null)throw deny();
+ const {rows:[voucher]}=await client.query("SELECT job_id,generation,proof_digest,voucher_digest,key_digest,issued_at FROM nevo_robinhood.protocol_fee_versioned_vouchers WHERE job_id=$1 AND generation=3",[t.jobId]);
+ if(!Number.isSafeInteger(head?.number)||head.number<12)throw deny();
+ const confirmed=await provider.getBlock(head.number-11);
+ const result=validateGeneration4Prior({prior,voucher,head,confirmed,keyDigest:env.STANDARD_PRIVY_HANDOFF_KEY_DIGEST});
+ const router=new Contract(d.router,ROUTER_ABI,provider),jobHash=id("VERION_JOB_V1:"+t.jobId),wallet=t.feeWalletAddress;
+ const [settled,confirmedSettled,nonce,confirmedNonce,pendingNonce,latestNonce,canonical,canonicalConfirmed,network]=await Promise.all([
+  router.settled(jobHash,{blockTag:head.number}),router.settled(jobHash,{blockTag:confirmed.number}),
+  provider.getTransactionCount(wallet,head.number),provider.getTransactionCount(wallet,confirmed.number),
+  provider.getTransactionCount(wallet,"pending"),provider.getTransactionCount(wallet,"latest"),
+  provider.getBlock(head.number),provider.getBlock(confirmed.number),provider.getNetwork()]);
+ if(settled!==false||confirmedSettled!==false||[nonce,confirmedNonce,pendingNonce,latestNonce].some(n=>n!==0)||canonical?.hash!==head.hash||canonicalConfirmed?.hash!==confirmed.hash||network.chainId!==4663n)throw deny();
+ return result;
+}
