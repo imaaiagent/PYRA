@@ -703,3 +703,21 @@ test("versioned browser rejects stale/malformed input and remains unavailable wi
 });
 
 test("schema activation defaults to disabled without accessing provider or database",async()=>{const r=await runVersionedSchemaActivation({pool:{connect(){throw Error("unexpected DB");}},env:{}});assert.equal(r.status,"versioned_schema_activation_disabled");assert.equal(r.broadcast,false);});
+
+import {generation4DiagnosticRole,runGeneration4Diagnostic} from "./protocol-fee-generation4-diagnostic.mjs";
+test("generation 4 diagnostic entrypoint is explicit, role-scoped and refuses all mutation gates",async()=>{
+ const off=["PAYMENT_EXECUTION_ENABLED","SETTLEMENT_EXECUTION_ENABLED","VERION_GENERATION_WORKER_ENABLED","VERION_VERSIONED_WORKER_ENABLED","VERION_FEE_RECOVERY_AUTHORIZATION_ENABLED","VERION_VERSIONED_AUTHORIZATION_ENABLED","VERION_GENERATION_SCHEMA_INSTALL_ENABLED","VERION_GENERATION_SCHEMA_ACTIVATE_ENABLED","VERION_VERSIONED_SCHEMA_INSTALL_ENABLED","VERION_VERSIONED_SCHEMA_ACTIVATE_ENABLED"];
+ const base={...Object.fromEntries(off.map(k=>[k,"false"])),VERION_GENERATION4_READINESS_ENABLED:"true",VERION_VERSIONED_READINESS_ENABLED:"true",SETTLEMENT_PAUSED:"true",STANDARD_PRIVY_CREDENTIAL_SCOPE:"read_only",RAILWAY_SERVICE_NAME:"nevocops-payment-worker",STANDARD_PRIVY_HANDOFF_ROLE:"payment"};
+ assert.equal(generation4DiagnosticRole(base),"payment");
+ assert.equal(generation4DiagnosticRole({...base,RAILWAY_SERVICE_NAME:"nevocops-job-worker",STANDARD_PRIVY_HANDOFF_ROLE:"verifier"}),"verifier");
+ for(const key of off){
+  assert.equal(generation4DiagnosticRole({...base,[key]:"true"}),null);
+  assert.equal(generation4DiagnosticRole({...base,[key]:undefined}),null);
+ }
+ for(const patch of [{SETTLEMENT_PAUSED:"false"},{STANDARD_PRIVY_CREDENTIAL_SCOPE:"runtime"},{RAILWAY_SERVICE_NAME:"nevocops-engine"},{STANDARD_PRIVY_HANDOFF_ROLE:"verifier"},{VERION_GENERATION4_READINESS_ENABLED:"false"}]){
+  assert.equal(generation4DiagnosticRole({...base,...patch}),null);
+ }
+ const closed=await runGeneration4Diagnostic({});
+ assert.equal(closed.status,"generation4_diagnostic_disabled");
+ assert.equal(closed.paymentAuthorized,false);assert.equal(closed.broadcast,false);
+});
