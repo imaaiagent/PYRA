@@ -1,3 +1,5 @@
+import {assertVersionedSchemaActive,assertVersionedNoAttempt} from "./protocol-fee-versioned-live-gate.mjs";
+import {quoteVerifiedFeeCall} from "./protocol-fee-exact-quote.mjs";
 import {openIncidentArchiveReader,safeArchiveFailure} from "./protocol-fee-archive-reader.mjs";
 // Post-incident diagnostic only. No owner request, journal mutation, voucher
 // issuance, transaction signing, broadcast, replacement or retry.
@@ -36,24 +38,39 @@ export function classifyIncidentRpcError(error){
 }
 export async function observeGenerationIncident({pool,provider,env={}}={}){
  let c,archive,stage="configuration",observed={};
+ const versioned=env.VERION_VERSIONED_INCIDENT_ENABLED==="true";
  try{
- if(env.VERION_GENERATION_INCIDENT_ENABLED!=="true"||env.VERION_GENERATION_WORKER_ENABLED!=="false"||env.VERION_FEE_RECOVERY_AUTHORIZATION_ENABLED!=="false"||!generationWorkerGate({pool,role:"payment",env:{...env,VERION_GENERATION_WORKER_ENABLED:"true"}}))return {...closed,status:"incident_observation_disabled"};
+ if((versioned?env.VERION_VERSIONED_INCIDENT_ENABLED:env.VERION_GENERATION_INCIDENT_ENABLED)!=="true"||(versioned&&(env.VERION_VERSIONED_WORKER_ENABLED!=="false"||env.VERION_VERSIONED_AUTHORIZATION_ENABLED!=="false"))||env.VERION_GENERATION_WORKER_ENABLED!=="false"||env.VERION_FEE_RECOVERY_AUTHORIZATION_ENABLED!=="false"||!generationWorkerGate({pool,role:"payment",env:{...env,VERION_GENERATION_WORKER_ENABLED:"true"}}))return {...closed,status:"incident_observation_disabled"};
  stage="route";await verifyFeeRouteRelease(provider);
  c=await pool.connect();await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");await c.query("SET LOCAL statement_timeout='15s'; SET LOCAL idle_in_transaction_session_timeout='90s'");
  stage="journal";await assertGenerationSchemaReady(c,env);
  const counts={};
  for(const [key,table] of Object.entries(tables)){const {rows:[r]}=await c.query("SELECT count(*)::int AS n FROM nevo_robinhood."+table+" WHERE job_id=$1",[t.jobId]);counts[key]=r?.n;}
  const {rows:[job]}=await c.query("SELECT id,status,payer_agent::text,worker_agent::text,reward_wei::text,result->>'digest' AS result_digest FROM nevo_robinhood.jobs WHERE id=$1",[t.jobId]);
- const {rows:[a]}=await c.query("SELECT * FROM nevo_robinhood.protocol_fee_generation_authorizations WHERE job_id=$1",[t.jobId]);
- const {rows:[v]}=await c.query("SELECT * FROM nevo_robinhood.protocol_fee_generation_vouchers WHERE job_id=$1",[t.jobId]);
- const {rows:[p]}=await c.query("SELECT deadline,epoch::text FROM nevo_robinhood.protocol_fee_successor_proposals WHERE job_id=$1",[t.jobId]);
+ let a,v,p;
+ if(versioned){
+  await assertVersionedSchemaActive(c,env);
+  const {rows:[current]}=await c.query("SELECT * FROM nevo_robinhood.protocol_fee_current_authorization WHERE job_id=$1",[t.jobId]);
+  if(current?.generation!==3)throw deny();
+  a=current;p={deadline:current.deadline,epoch:String(current.epoch)};
+  ({rows:[v]}=await c.query("SELECT * FROM nevo_robinhood.protocol_fee_versioned_vouchers WHERE job_id=$1 AND generation=$2",[t.jobId,current.generation]));
+  for(const [key,table] of Object.entries({versionedAttempt:"protocol_fee_versioned_attempts",versionedHash:"protocol_fee_versioned_hashes",versionedOutcome:"protocol_fee_versioned_outcomes"})){
+   const {rows:[r]}=await c.query("SELECT count(*)::int AS n FROM nevo_robinhood."+table+" WHERE job_id=$1",[t.jobId]);counts[key]=r?.n;
+  }
+  counts.versionedAuthorization=1;counts.versionedVoucher=v?1:0;
+ }else{
+  ({rows:[a]}=await c.query("SELECT * FROM nevo_robinhood.protocol_fee_generation_authorizations WHERE job_id=$1",[t.jobId]));
+  ({rows:[v]}=await c.query("SELECT * FROM nevo_robinhood.protocol_fee_generation_vouchers WHERE job_id=$1",[t.jobId]));
+  ({rows:[p]}=await c.query("SELECT deadline,epoch::text FROM nevo_robinhood.protocol_fee_successor_proposals WHERE job_id=$1",[t.jobId]));
+ }
  if(!job||job.payer_agent!==t.payerAgent||job.worker_agent!==t.workerAgent||job.reward_wei!==t.rewardWei||"0x"+job.result_digest!==t.evidenceDigest)throw deny();
  stage="canonical_chain";
  const head=await provider.getBlock("latest"),confirmed=await provider.getBlock(head.number-11),router=new Contract(d.router,ROUTER_ABI,provider),wallet=t.feeWalletAddress,jobHash=id("VERION_JOB_V1:"+t.jobId);
  const [settled,confirmedSettled,nonce,pendingNonce,confirmedNonce]=await Promise.all([router.settled(jobHash,{blockTag:head.number}),router.settled(jobHash,{blockTag:confirmed.number}),provider.getTransactionCount(wallet,head.number),provider.getTransactionCount(wallet,"pending"),provider.getTransactionCount(wallet,confirmed.number)]);
  if(!head.hash||!confirmed.hash||(await provider.getBlock(head.number))?.hash!==head.hash||(await provider.getBlock(confirmed.number))?.hash!==confirmed.hash||(await provider.getNetwork()).chainId!==4663n)throw deny();
- const deadline=Number(p?.deadline),classification=classifyGenerationIncident({counts,settled,confirmedSettled,nonce,pendingNonce,confirmedNonce,confirmedTimestamp:confirmed.timestamp,deadline});
- observed={jobId:t.jobId,jobStatus:job.status,counts,classification,settled,confirmedSettled,nonce,pendingNonce,confirmedNonce,deadline,confirmedTimestamp:confirmed.timestamp,block:head.number};
+ const deadline=Number(p?.deadline);let classification=classifyGenerationIncident({counts,settled,confirmedSettled,nonce,pendingNonce,confirmedNonce,confirmedTimestamp:confirmed.timestamp,deadline});
+ if(versioned){if(counts.versionedHash||counts.versionedOutcome)classification="receipt_reconciliation_required";else if(counts.versionedAttempt)classification="attempt_reconciliation_required";else if(counts.versionedVoucher!==1||![counts.versionedAttempt,counts.versionedHash,counts.versionedOutcome].every(n=>n===0))classification="journal_review_required";}
+ observed={jobId:t.jobId,generation:versioned?3:2,jobStatus:job.status,counts,classification,settled,confirmedSettled,nonce,pendingNonce,confirmedNonce,deadline,confirmedTimestamp:confirmed.timestamp,block:head.number};
  if(classification!=="expired_before_attempt_observed")return {...closed,...observed,status:"incident_journal_observed"};
  stage="historical_authorization";
  const pkg=a.package,verifiedAt=Number(a.verified_at),issuedAt=Number(v.issued_at);
@@ -68,7 +85,7 @@ export async function observeGenerationIncident({pool,provider,env={}}={}){
  let lo=d.deploymentBlock,hi=confirmed.number;
  // The known incident block can be pinned explicitly, but only when its
  // canonical timestamp brackets the immutable voucher issuance.
- if(env.VERION_ARCHIVE_INCIDENT_BLOCK){
+ if(env.VERION_ARCHIVE_INCIDENT_BLOCK&&!versioned){
   if(!/^[1-9][0-9]{0,15}$/.test(env.VERION_ARCHIVE_INCIDENT_BLOCK))throw deny();
   lo=Number(env.VERION_ARCHIVE_INCIDENT_BLOCK);hi=lo;
   if(!Number.isSafeInteger(lo)||lo<d.deploymentBlock||lo>=confirmed.number)throw deny();
@@ -131,6 +148,16 @@ export async function observeGenerationIncident({pool,provider,env={}}={}){
   observed.historicalMinimumWithinCap=padded*minimum<=BigInt(pkg.consent.maxGasWei);
  }catch(error){observed.nativeEstimateStatus=classifyIncidentRpcError(error);}
  if((await provider.getBlock(at.number))?.hash!==at.hash||(await historical.getBlock(at.number))?.hash!==at.hash)throw deny();
+ if(versioned){
+  // Historical samples are pinned to issuance, not the actual failing
+  // live block. Use a second canonical sample ~10 seconds later to
+  // evaluate the same budget envelope against realistic fee movement.
+  const later=await historical.getBlock(Math.min(at.number+40,confirmed.number));
+  if(later?.hash&&later.timestamp>=at.timestamp&&later.timestamp-at.timestamp<=15&&later.timestamp<deadline){
+   observed.historicalLaterBaseFeeWei=String(later.baseFeePerGas);
+   observed.historicalLaterTimestamp=later.timestamp;
+  }
+ }
  return {...closed,...observed,status:"incident_historical_estimates_observed"};
  }catch{return {...closed,...observed,status:"incident_observation_blocked",stage};}finally{archive?.close();if(c){await c.query("ROLLBACK").catch(()=>{});c.release();}}
 }

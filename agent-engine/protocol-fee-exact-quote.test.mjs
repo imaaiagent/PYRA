@@ -80,7 +80,11 @@ test("verified read-only quote uses exact calldata, larger estimate, and rejects
  assert.equal(conservative.estimationMethod,"native_and_node_conservative_base_fee");
  assert.equal(conservative.budgetBaseFeeWei,"20062000");assert.equal(conservative.parentGasBreakdownAvailable,true);
  assert.ok(BigInt(conservative.maximumNetworkFeeWei)<=BigInt(c.maxGasWei));
- await assert.rejects(quoteVerifiedFeeCall({...args,provider:{...slightDrift,getBlock:async n=>n==="latest"?{...head,baseFeePerGas:20100000n}:head},allowBoundedDrift:true}));
+ const moving=await quoteVerifiedFeeCall({...args,provider:{...slightDrift,getBlock:async n=>n==="latest"?{...head,baseFeePerGas:20100000n}:head},allowBoundedDrift:true});
+ assert.equal(moving.status,"exact_fee_quote_observed");assert.equal(moving.budgetBaseFeeWei,"20100000");assert.ok(BigInt(moving.maximumNetworkFeeWei)<=BigInt(c.maxGasWei));
+ const tooHigh=await quoteVerifiedFeeCall({...args,provider:{...slightDrift,getBlock:async n=>n==="latest"?{...head,baseFeePerGas:35000000n}:head},allowBoundedDrift:true});
+ assert.equal(tooHigh.status,"exact_fee_budget_blocked");
+ await assert.rejects(quoteVerifiedFeeCall({...args,provider:{...provider,send:async()=>{throw Error("private RPC data");}}}),e=>e.quoteStage==="route_simulation"&&!e.message.includes("private"));
  await assert.rejects(quoteVerifiedFeeCall({...args,provider:{...noNode,send:async(method,params)=>{if(method==="eth_estimateGas")throw Error("native unavailable");return noNode.send(method,params);}},allowNativeEstimate:true}));
  await assert.rejects(quoteVerifiedFeeCall({...args,provider:{...noNode,getTransactionCount:async(_,tag)=>tag==="pending"?8:7},allowNativeEstimate:true}));
 });

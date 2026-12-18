@@ -167,7 +167,7 @@ try{
   const result=await runVersionedSchemaActivation({pool,provider,env:process.env,readiness});
   console.log("VERION versioned schema activation",JSON.stringify(result));
  }
- if(process.env.VERION_GENERATION_INCIDENT_ENABLED==="true"){
+ if(process.env.VERION_GENERATION_INCIDENT_ENABLED==="true"||process.env.VERION_VERSIONED_INCIDENT_ENABLED==="true"){
   const incident=await observeGenerationIncident({pool,provider,env:process.env});
   console.log("VERION generation incident",JSON.stringify(incident));
   if(process.env.VERION_VERSIONED_PREFLIGHT_ENABLED==="true"){
