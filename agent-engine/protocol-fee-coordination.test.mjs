@@ -743,3 +743,25 @@ test("busy authorization journal is observation-only, malformed lock result and 
  await assert.rejects(()=>tryVerifierJournalLock({query:async()=>({rows:[]})}));
  await assert.rejects(()=>tryVerifierJournalLock({query:async()=>{throw Error("database unavailable");}}));
 });
+
+test("disposable PostgreSQL: owner intake lock contention never halts the verifier or claims a voucher",{skip:!process.env.VERION_COORDINATION_TEST_DATABASE_URL},async()=>{
+ const url=process.env.VERION_COORDINATION_TEST_DATABASE_URL,u=new URL(url);
+ assert.ok(["localhost","127.0.0.1"].includes(u.hostname));assert.equal(u.pathname,"/verion_coordination_test");
+ const pool=new pg.Pool({connectionString:url,max:2});
+ let owner,verifier;
+ try{
+  owner=await pool.connect();verifier=await pool.connect();
+  await owner.query("BEGIN");await owner.query("SELECT pg_advisory_xact_lock(4663,8135)");
+  await verifier.query("BEGIN");await verifier.query("SET LOCAL statement_timeout='1s'");
+  assert.equal(await tryVerifierJournalLock(verifier),false);
+  await verifier.query("ROLLBACK");
+  await owner.query("COMMIT");
+  await verifier.query("BEGIN");
+  assert.equal(await tryVerifierJournalLock(verifier),true);
+  await verifier.query("ROLLBACK");
+ }finally{
+  if(owner){await owner.query("ROLLBACK").catch(()=>{});owner.release();}
+  if(verifier){await verifier.query("ROLLBACK").catch(()=>{});verifier.release();}
+  await pool.end();
+ }
+});
