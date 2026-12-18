@@ -39,6 +39,7 @@ export async function inspectVersionedBrowserIntake({pool,provider,env=process.e
   await assertVersionedSchemaActive(c,env);await assertGenerationNoExecution(c);await assertVersionedNoAttempt(c);
   const {rows:[prior]}=await c.query("SELECT * FROM nevo_robinhood.protocol_fee_current_authorization WHERE job_id=$1",[jobId]);
   if(!Number.isSafeInteger(prior?.generation)||prior.generation<2||submitting&&parsed.generation!==prior.generation+1)throw deny();
+  if(env.VERION_EXPECTED_GENERATION!==undefined&&String(prior.generation+1)!==env.VERION_EXPECTED_GENERATION)throw deny();
   const previous=verifyFeeOperatorPackage({pkg:prior.package,owner:sessionOwner,now:Number(prior.verified_at)});
   if(previous.jobId!==jobId||previous.proofDigest!==prior.proof_digest||previous.voucherDigest!==prior.voucher_digest||previous.deadline!==Number(prior.deadline))throw deny();
   const head=await provider.getBlock("latest"),confirmed=await provider.getBlock(head.number-11),wallet=target.feeWalletAddress,router=new Contract(d.router,ROUTER_ABI,provider),jobHash=id("VERION_JOB_V1:"+jobId);
