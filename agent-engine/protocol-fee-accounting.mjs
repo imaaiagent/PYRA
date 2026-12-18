@@ -1,3 +1,4 @@
+import {versionedWorkerGate,assertVersionedSchemaActive} from "./protocol-fee-versioned-live-gate.mjs";
 import {assertLegacyFeeGeneration} from "./protocol-fee-generation-fence.mjs";
 import {getAddress} from "ethers";
 import {readJournaledFeeIdentity} from "./protocol-fee-wallet-journal.mjs";
@@ -13,14 +14,17 @@ const same=(row,keys,values)=>!!row&&keys.every((k,i)=>String(row[k])===String(v
 // Private transaction primitive, NOT a public endpoint. Caller holds the
 // common advisory lock and supplies the exact result of canonical review.
 // Exported to exercise SQL with synthetic CI receipts, not to grant authority.
-export async function persistReviewedFeeOutcome(c,{observed:o,reservation:r,attempt:a,job,generation=1}){
+export async function persistReviewedFeeOutcome(c,{observed:o,reservation:r,attempt:a,job,generation=1,versionedRelease}){
  if(!Number.isSafeInteger(generation)||generation<1)throw Error("Unknown fee generation");
  const versioned=generation>=3,successor=generation>=2;
  // No new production accounting entrypoint: versioned writes are
  // explicitly confined to the disposable database until a reviewed release.
  if(versioned){
   const {rows:[db]}=await c.query("SELECT current_database() AS name");
-  if(db?.name!=="verion_coordination_test")throw Error("Versioned accounting fixture only");
+  if(db?.name!=="verion_coordination_test"){
+   if(db?.name!=="railway"||!versionedWorkerGate({...versionedRelease,role:"payment"}))throw Error("Versioned accounting release blocked");
+   await assertVersionedSchemaActive(c,versionedRelease.env);
+  }
  }
  const hashTable=versioned?"protocol_fee_versioned_hashes":successor?"protocol_fee_generation_hashes":"protocol_fee_hashes",outcomeTable=versioned?"protocol_fee_versioned_outcomes":successor?"protocol_fee_generation_outcomes":"protocol_fee_outcomes";
  if(successor&&(o.generation!==generation||a.generation!==generation||a.proof_digest!==r.proof_digest||a.voucher_digest!==r.voucher_digest))throw Error("Generation outcome mismatch");

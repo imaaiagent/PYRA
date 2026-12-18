@@ -1,3 +1,5 @@
+import {versionedWorkerGate,assertVersionedNoAttempt} from "./protocol-fee-versioned-live-gate.mjs";
+import {readLiveVersionedScope} from "./protocol-fee-versioned-scope.mjs";
 import {generationWorkerGate,readLiveGenerationScope,assertGenerationNoExecution} from "./protocol-fee-generation-live-scope.mjs";
 import {reviewProtocolFeeEnvelope} from "./protocol-fee-consent.mjs";
 import {assertLegacyFeeGeneration} from "./protocol-fee-generation-fence.mjs";
@@ -28,9 +30,9 @@ export async function reviewLockedFeeCandidate({client,...args}={}){
 }
 async function reviewCandidate({pool,provider,verifierSignature,env={},fetchImpl=globalThis.fetch,generation=1}={},lockedClient){
  let c,stage="configuration";
- const successor=generation===2;
- if(generation!==1&&generation!==2)return {...closed,status:"disabled"};
- if(successor&&(!lockedClient||!generationWorkerGate({pool,env,role:"payment"})))return {...closed,status:"disabled"};
+ const versioned=Number.isSafeInteger(generation)&&generation>=3,successor=versioned||generation===2;
+ if(!versioned&&generation!==1&&generation!==2)return {...closed,status:"disabled"};
+ if(successor&&(!lockedClient||!(versioned?versionedWorkerGate({pool,env,role:"payment"}):generationWorkerGate({pool,env,role:"payment"}))))return {...closed,status:"disabled"};
  try{
  if(env.VERION_PROTOCOL_FEE_LIVE_REVIEW_ENABLED!=="true"||env.SETTLEMENT_PAUSED!=="true"||env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||flags.some(k=>env[k]==="true")||env.VERION_PROTOCOL_FEE_TEST_JOB_ID!==target.jobId||!env.ROBINHOOD_DATABASE_URL||new URL(env.ROBINHOOD_DATABASE_URL).hostname!=="postgres-f-so.railway.internal"||pool?.options?.connectionString!==env.ROBINHOOD_DATABASE_URL||typeof verifierSignature!=="string"||!/^0x[0-9a-f]{130}$/i.test(verifierSignature))return {...closed,status:"disabled"};
  if(addr(env.VERION_PROTOCOL_FEE_WALLET_ADDRESS)!==addr(target.feeWalletAddress))throw deny();
@@ -39,12 +41,12 @@ async function reviewCandidate({pool,provider,verifierSignature,env={},fetchImpl
  if(!lockedClient){await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");await c.query("SET LOCAL statement_timeout='10s'; SET LOCAL idle_in_transaction_session_timeout='45s'");}
  const jobId=target.jobId;
  if(!successor)await assertLegacyFeeGeneration({client:c,jobId});
- const generationScope=successor?await readLiveGenerationScope({client:c,env,now:Math.floor(Date.now()/1000)}):null;
+ const generationScope=successor?await (versioned?readLiveVersionedScope:readLiveGenerationScope)({client:c,env,now:Math.floor(Date.now()/1000),expectedGeneration:generation}):null;
  if(successor&&!generationScope)throw deny();
  const {rows:[j]}=await c.query("SELECT id,payer_agent::text,worker_agent::text,reward_wei::text,status,approval_signature,result->>'digest' AS result_digest FROM nevo_robinhood.jobs WHERE id=$1",[jobId]);
  const r=successor?generationScope.reservation:(await c.query("SELECT * FROM nevo_robinhood.protocol_fee_reservations WHERE job_id=$1",[jobId])).rows[0];
  const identity=successor?generationScope.identity:await readJournaledFeeIdentity({client:c,jobId});
- if(successor)await assertGenerationNoExecution(c);
+ if(successor)await assertGenerationNoExecution(c);if(versioned)await assertVersionedNoAttempt(c);
  if(!j||j.status!=="pending"||j.approval_signature!==null||j.payer_agent!==target.payerAgent||j.worker_agent!==target.workerAgent||j.reward_wei!==target.rewardWei||"0x"+j.result_digest!==target.evidenceDigest||!r||!identity||String(r.reward_wei)!==target.rewardWei||String(r.fee_wei)!==target.feeWei||r.evidence_digest!==target.evidenceDigest||addr(identity.binding.gasWallet)!==addr(target.feeWalletAddress)||addr(identity.binding.owner)!==addr(env.ROUTER_TEST_OWNER))throw deny();
  for(const table of ["protocol_fee_attempts","protocol_fee_hashes","protocol_fee_outcomes","protocol_fee_receipt_links","router_intents","payment_intents","local_settlement_attempts","native_settlement_reservations","settlement_reservations","external_job_proposals","privy_production_consents","privy_voucher_reservations","privy_execution_attempts","standard_job_consents","agent_aa_attempts","privy_voucher_handoffs","privy_execution_hashes","privy_execution_receipts","router_relay_attempts","confirmed_job_payments"]){
   const {rows:[p]}=await c.query("SELECT to_regclass($1) IS NOT NULL AS present",["nevo_robinhood."+table]);

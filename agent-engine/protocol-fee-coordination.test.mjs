@@ -1,3 +1,6 @@
+import {versionedWorkerGate,versionedSchemaActive,versionedJournalNames} from "./protocol-fee-versioned-live-gate.mjs";
+import {runGenerationWorkerTick} from "./protocol-fee-generation-worker.mjs";
+import {validateVersionedWorkerAuthorization} from "./protocol-fee-versioned-scope.mjs";
 import {readVersionedJournalMetadata} from "./protocol-fee-versioned-scope.mjs";
 import {installFrozenVersionedSchemaFixture,inspectVersionedFrozenSchema,runFrozenVersionedSchemaRelease,versionedSchemaReleaseConfigured} from "./protocol-fee-versioned-schema.mjs";
 import {planHistoricalReferenceBudget,observeVersionedPreflight} from "./protocol-fee-versioned-preflight.mjs";
@@ -656,4 +659,18 @@ test("versioned schema release disabled without exact frozen release and role; n
   const result=await runFrozenVersionedSchemaRelease({pool,provider,env});assert.equal(result.status,"versioned_schema_release_disabled");assert.equal(result.broadcast,false);assert.equal(result.recoveryAuthorized,false);
  }
  assert.equal(calls,0);
+});
+
+test("versioned execution release cannot be inferred from readiness, migration, or worker flag",async()=>{
+ let touched=0;const pool={connect(){touched++;throw Error("must not touch");}};
+ for(const env of [{},{VERION_VERSIONED_WORKER_ENABLED:"true"},{VERION_VERSIONED_WORKER_ENABLED:"true",VERION_VERSIONED_EXECUTION_RELEASE:"versioned-exact-job-v1",VERION_GENERATION_WORKER_ENABLED:"true"},{NODE_ENV:"test",VERION_VERSIONED_WORKER_ENABLED:"true"}]){
+  assert.equal(versionedWorkerGate({pool,env,role:"payment"}),false);
+  const r=await runGenerationWorkerTick({pool,env,role:"payment",versioned:true});assert.equal(r.status,"generation_worker_disabled");assert.equal(r.broadcast,false);
+ }
+ assert.equal(touched,0);
+ const names=["protocol_fee_authorization_versions","protocol_fee_versioned_vouchers","protocol_fee_versioned_attempts","protocol_fee_versioned_hashes","protocol_fee_versioned_outcomes"];
+ const client={query:async()=>({rows:names.map(name=>({name,frozen:true,scoped:false}))})};
+ assert.equal(await versionedSchemaActive(client),false);
+ assert.throws(()=>versionedJournalNames(2));assert.equal(versionedJournalNames(3).attempt,"protocol_fee_versioned_attempts");
+ assert.throws(()=>validateVersionedWorkerAuthorization({}));
 });

@@ -1,3 +1,4 @@
+import {versionedWorkerGate,assertVersionedSchemaActive,assertVersionedNoAttempt} from "./protocol-fee-versioned-live-gate.mjs";
 import {assertRuntimeQuorum} from "./protocol-fee-runtime-quorum.mjs";
 import {generationWorkerGate,assertGenerationSchemaReady} from "./protocol-fee-generation-live-scope.mjs";
 import {readFileSync} from "node:fs";
@@ -31,11 +32,11 @@ export function verifyFeePilotRelease({approval,owner,now,reviewed}){
 // CLI. Never run in CI against real credentials. Deployment and live invocation
 // require separate explicit approval; the current production pin lacks this file.
 export async function executeOneShotFeePilot({pool,provider,verifierSignature,approval,env={},fetchImpl=globalThis.fetch,clock=Date.now,generation=1}={}){
- const successor=generation===2;
+ const versioned=Number.isSafeInteger(generation)&&generation>=3,successor=versioned||generation===2;
  const result=(status,extra={})=>({...closed,paymentAuthorized:false,broadcast:false,status,...extra});
  // Explicit opt-in release gates; a cryptographic owner approval is mandatory.
  // This branch is not deployed and has no startup or CLI invocation.
- if(![1,2].includes(generation)|| (successor?!generationWorkerGate({pool,env,role:"payment"}):env.VERION_PROTOCOL_FEE_ONE_SHOT_RELEASE!=="reviewed-exact-job-v1"||env.VERION_PROTOCOL_FEE_ONE_SHOT_ENABLED!=="true")||env.SETTLEMENT_PAUSED!=="true"||env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||flags.some(k=>env[k]==="true")||env.VERION_PROTOCOL_FEE_TEST_JOB_ID!==target.jobId||!approval?.terms||!env.ROBINHOOD_DATABASE_URL||pool?.options?.connectionString!==env.ROBINHOOD_DATABASE_URL)return result("disabled");
+ if((!versioned&&![1,2].includes(generation))|| (versioned?!versionedWorkerGate({pool,env,role:"payment"}):successor?!generationWorkerGate({pool,env,role:"payment"}):env.VERION_PROTOCOL_FEE_ONE_SHOT_RELEASE!=="reviewed-exact-job-v1"||env.VERION_PROTOCOL_FEE_ONE_SHOT_ENABLED!=="true")||env.SETTLEMENT_PAUSED!=="true"||env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||flags.some(k=>env[k]==="true")||env.VERION_PROTOCOL_FEE_TEST_JOB_ID!==target.jobId||!approval?.terms||!env.ROBINHOOD_DATABASE_URL||pool?.options?.connectionString!==env.ROBINHOOD_DATABASE_URL)return result("disabled");
  let c,stage="configuration",attemptDurable=false,hashDurable=false,txHash;
  try{
  if(new URL(env.ROBINHOOD_DATABASE_URL).hostname!=="postgres-f-so.railway.internal"||addr(env.VERION_PROTOCOL_FEE_WALLET_ADDRESS)!==addr(target.feeWalletAddress))throw deny();
@@ -52,8 +53,8 @@ export async function executeOneShotFeePilot({pool,provider,verifierSignature,ap
  await c.query("SELECT pg_advisory_xact_lock(4663,8135)");
  const {rows:[job]}=await c.query("SELECT status,approval_signature FROM nevo_robinhood.jobs WHERE id=$1 FOR UPDATE",[target.jobId]);
  if(job?.status!=="pending"||job.approval_signature!==null)throw deny();
- if(successor)await assertGenerationSchemaReady(c,env);
- const attemptTable=successor?"protocol_fee_generation_attempts":"protocol_fee_attempts";
+ if(versioned)await assertVersionedSchemaActive(c,env);else if(successor)await assertGenerationSchemaReady(c,env);
+ const attemptTable=versioned?"protocol_fee_versioned_attempts":successor?"protocol_fee_generation_attempts":"protocol_fee_attempts";
  const {rows:[prior]}=await c.query("SELECT job_id FROM nevo_robinhood."+attemptTable+" WHERE job_id=$1",[target.jobId]);
  if(prior){await c.query("ROLLBACK");return result("existing_attempt_manual_review");}
  const reviewed=await reviewLockedFeeCandidate({client:c,pool,provider,verifierSignature,env:{...env,VERION_PROTOCOL_FEE_LIVE_REVIEW_ENABLED:"true"},fetchImpl,generation});
@@ -81,7 +82,8 @@ export async function executeOneShotFeePilot({pool,provider,verifierSignature,ap
  }
  await fresh();
  stage="attempt";
- if(successor)await c.query("INSERT INTO nevo_robinhood.protocol_fee_generation_attempts(job_id,generation,proof_digest,voucher_digest,envelope_digest,gas_wallet,nonce,maximum_network_fee_wei,transaction_value_wei,prepared_at) VALUES($1,2,$2,$3,$4,$5,$6,$7,$8,$9)",[target.jobId,reviewed.proofDigest,reviewed.voucherDigest,reviewed.envelopeDigest,addr(b.gasWallet),tx.nonce,reviewed.maximumNetworkFeeWei,reviewed.feeWei,e.observation.now]);
+ if(versioned)await c.query("INSERT INTO nevo_robinhood.protocol_fee_versioned_attempts(job_id,generation,proof_digest,voucher_digest,envelope_digest,gas_wallet,nonce,maximum_network_fee_wei,transaction_value_wei,prepared_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",[target.jobId,generation,reviewed.proofDigest,reviewed.voucherDigest,reviewed.envelopeDigest,addr(b.gasWallet),tx.nonce,reviewed.maximumNetworkFeeWei,reviewed.feeWei,e.observation.now]);
+ else if(successor)await c.query("INSERT INTO nevo_robinhood.protocol_fee_generation_attempts(job_id,generation,proof_digest,voucher_digest,envelope_digest,gas_wallet,nonce,maximum_network_fee_wei,transaction_value_wei,prepared_at) VALUES($1,2,$2,$3,$4,$5,$6,$7,$8,$9)",[target.jobId,reviewed.proofDigest,reviewed.voucherDigest,reviewed.envelopeDigest,addr(b.gasWallet),tx.nonce,reviewed.maximumNetworkFeeWei,reviewed.feeWei,e.observation.now]);
  else await c.query("INSERT INTO nevo_robinhood.protocol_fee_attempts(job_id,gas_wallet,nonce,envelope_digest,maximum_network_fee_wei,transaction_value_wei,prepared_at) VALUES($1,$2,$3,$4,$5,$6,$7)",[target.jobId,addr(b.gasWallet),tx.nonce,reviewed.envelopeDigest,reviewed.maximumNetworkFeeWei,reviewed.feeWei,e.observation.now]);
  await c.query("COMMIT");attemptDurable=true;
  stage="signing";await fresh();
@@ -93,7 +95,8 @@ export async function executeOneShotFeePilot({pool,provider,verifierSignature,ap
  stage="hash";await c.query("BEGIN");await c.query("SELECT pg_advisory_xact_lock(4663,8135)");
  const {rows:[attempt]}=await c.query("SELECT envelope_digest FROM nevo_robinhood."+attemptTable+" WHERE job_id=$1",[target.jobId]);
  if(attempt?.envelope_digest!==verified.envelopeDigest)throw deny();
- if(successor)await c.query("INSERT INTO nevo_robinhood.protocol_fee_generation_hashes(job_id,tx_hash,envelope_digest) VALUES($1,$2,$3)",[target.jobId,txHash,verified.envelopeDigest]);
+ if(versioned)await c.query("INSERT INTO nevo_robinhood.protocol_fee_versioned_hashes(job_id,generation,tx_hash,envelope_digest) VALUES($1,$2,$3,$4)",[target.jobId,generation,txHash,verified.envelopeDigest]);
+ else if(successor)await c.query("INSERT INTO nevo_robinhood.protocol_fee_generation_hashes(job_id,tx_hash,envelope_digest) VALUES($1,$2,$3)",[target.jobId,txHash,verified.envelopeDigest]);
  else await c.query("INSERT INTO nevo_robinhood.protocol_fee_hashes(job_id,tx_hash) VALUES($1,$2)",[target.jobId,txHash]);await c.query("COMMIT");hashDurable=true;
  stage="broadcast";await fresh();
  // Exactly one submission call. A timeout or mismatched response is not

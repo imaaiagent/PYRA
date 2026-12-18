@@ -106,9 +106,9 @@ try{
  if(process.env.VERION_VERSIONED_READINESS_ENABLED==="true")console.log("VERION versioned readiness",JSON.stringify(await observeGenerationReadiness({pool,provider:rpc,role:"verifier",env:process.env,versioned:true})));
  let nextGenerationTick=0,lastGenerationStatus="";
  while(!stopping){
- if(process.env.VERION_GENERATION_WORKER_ENABLED==="true"&&Date.now()>=nextGenerationTick){
+ if((process.env.VERION_GENERATION_WORKER_ENABLED==="true"||process.env.VERION_VERSIONED_WORKER_ENABLED==="true")&&Date.now()>=nextGenerationTick){
   nextGenerationTick=Date.now()+5000;
-  const result=await runGenerationWorkerTick({pool,provider:rpc,role:"verifier",env:process.env});
+  const result=await runGenerationWorkerTick({pool,provider:rpc,role:"verifier",env:process.env,versioned:process.env.VERION_VERSIONED_WORKER_ENABLED==="true"});
   if(result.status!==lastGenerationStatus){console.log("VERION generation worker:",result.status);lastGenerationStatus=result.status;}
  }
  if(process.env.STANDARD_PRIVY_COORDINATED_PILOT_ENABLED==="true"&&Date.now()>=nextCoordinatedPrivy){

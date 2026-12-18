@@ -170,9 +170,9 @@ try{
  }
  let nextGenerationTick=0,lastGenerationStatus="",generationDispatchHalted=false;
  while(!stop){
- if(process.env.VERION_GENERATION_WORKER_ENABLED==="true"&&!generationDispatchHalted&&Date.now()>=nextGenerationTick){
+ if((process.env.VERION_GENERATION_WORKER_ENABLED==="true"||process.env.VERION_VERSIONED_WORKER_ENABLED==="true")&&!generationDispatchHalted&&Date.now()>=nextGenerationTick){
   nextGenerationTick=Date.now()+5000;
-  const result=await runGenerationWorkerTick({pool,provider:provider,role:"payment",env:process.env});
+  const result=await runGenerationWorkerTick({pool,provider:provider,role:"payment",env:process.env,versioned:process.env.VERION_VERSIONED_WORKER_ENABLED==="true"});
   const safeStage=["configuration","locked_review","credential_review","attempt","signing","hash","broadcast"].includes(result.stage)?result.stage:"";
   const allowedReview=["disabled","live_candidate_review_blocked","live_review_budget_blocked","live_review_quote_blocked"],allowedStage=["configuration","contract","journal","provider","evidence_and_budget","quote","journal_binding","gate","authorization","chain","simulation_and_freshness"];
   const details={stage:safeStage,reviewStatus:allowedReview.includes(result.reviewStatus)?result.reviewStatus:null,reviewStage:allowedStage.includes(result.reviewStage)?result.reviewStage:null,quoteStatus:["disabled","exact_fee_quote_blocked","exact_fee_budget_blocked"].includes(result.quoteStatus)?result.quoteStatus:null,quoteStage:allowedStage.includes(result.quoteStage)?result.quoteStage:null};
