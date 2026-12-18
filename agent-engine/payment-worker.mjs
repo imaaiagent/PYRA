@@ -185,7 +185,7 @@ try{
   nextGenerationTick=Date.now()+5000;
   const result=await runGenerationWorkerTick({pool,provider:provider,role:"payment",env:process.env,versioned:process.env.VERION_VERSIONED_WORKER_ENABLED==="true"});
   const safeStage=["configuration","locked_review","credential_review","attempt","signing","hash","broadcast"].includes(result.stage)?result.stage:"";
-  const allowedReview=["disabled","live_candidate_review_blocked","live_review_budget_blocked","live_review_quote_blocked"],allowedStage=["configuration","contract","journal","provider","evidence_and_budget","quote","journal_binding","gate","authorization","chain","simulation_and_freshness"];
+  const allowedReview=["disabled","live_candidate_review_blocked","live_review_budget_blocked","live_review_quote_blocked"],allowedStage=["configuration","contract","journal","provider","evidence_and_budget","quote","journal_binding","gate","authorization","chain","simulation_and_freshness","wallet_snapshot","route_simulation","node_components","base_fee_comparison","native_estimate","final_freshness","fee_budget"];
   const details={stage:safeStage,reviewStatus:allowedReview.includes(result.reviewStatus)?result.reviewStatus:null,reviewStage:allowedStage.includes(result.reviewStage)?result.reviewStage:null,quoteStatus:["disabled","exact_fee_quote_blocked","exact_fee_budget_blocked"].includes(result.quoteStatus)?result.quoteStatus:null,quoteStage:allowedStage.includes(result.quoteStage)?result.quoteStage:null};
   const diagnosticStatus=result.status+":"+JSON.stringify(details);
   if(diagnosticStatus!==lastGenerationStatus){console.log("VERION generation worker:",result.status,JSON.stringify(details));lastGenerationStatus=diagnosticStatus;}

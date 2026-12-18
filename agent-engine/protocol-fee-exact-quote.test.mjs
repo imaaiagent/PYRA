@@ -99,3 +99,11 @@ test("observed production base fee discrepancy stays within exact signed gas cap
  assert.equal(planExactFeeEnvelope({...input,feeData:{...input.feeData,maxPriorityFeePerGas:2000000n}}).covered,false);
  for(const bad of [0n,-1n,1n,21000000n])assert.throws(()=>selectConservativeQuoteBaseFee({blockBaseFee,nodeBaseFee:bad,allowBoundedDrift:true}));
 });
+
+test("generation 3 observed gas and five-second base fee movement remain bounded by original owner cap",()=>{
+ const head=20096000n,node=20126000n,tip=20288000n;
+ assert.ok(tip>selectConservativeQuoteBaseFee({blockBaseFee:head,nodeBaseFee:node,allowBoundedDrift:true}));
+ const input={gasEstimate:308883n,parentGas:0n,baseFee:tip,feeData:{maxFeePerGas:40000000n,maxPriorityFeePerGas:1000000n},balanceWei:16438985372000n,maxGasWei:10000000000000n,feeWei:20000000000n};
+ const q=planExactFeeEnvelope(input);assert.equal(q.gasLimit,370660n);assert.equal(q.covered,true);assert.ok(q.maximumNetworkFeeWei<=input.maxGasWei);
+ assert.equal(planExactFeeEnvelope({...input,feeData:{...input.feeData,maxPriorityFeePerGas:2000000n}}).covered,false);
+});

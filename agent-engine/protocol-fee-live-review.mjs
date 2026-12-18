@@ -68,7 +68,7 @@ async function reviewCandidate({pool,provider,verifierSignature,env={},fetchImpl
  const p=await candidate.contract.policy(j.payer_agent,{blockTag:head.number});
  stage="quote";
  const quote=await observeExactFeeQuote({provider,candidate,authorization:{binding:b,consent:r.consent,epoch:String(r.epoch),evidenceDigest:r.evidence_digest,feeTerms:r.fee_terms,signature:r.owner_signature,now},verifierSignature,env:{...env,VERION_PROTOCOL_FEE_EXACT_QUOTE_ENABLED:"true"}});
- if(quote.status!=="exact_fee_quote_observed")return {...closed,status:"live_review_quote_blocked",quoteStatus:quote.status,quoteStage:quote.stage??null};
+ if(quote.status!=="exact_fee_quote_observed")return {...closed,status:"live_review_quote_blocked",quoteStatus:quote.status,quoteStage:quote.detailStage??quote.stage??null};
  const balance=await provider.getBalance(b.gasWallet,head.number);
  const observation={canonical:true,evidenceRechecked:true,noConflictingPayments:true,providerSnapshotsMatch:true,legacyGasDisabled:budget.checks.legacyGasDisabled,recipientAllowed:budget.checks.recipientAllowed,now,block:head.number,blockHash:head.hash,chainId:4663,routeCodeHash:d.routeCodeHash,routerCodeHash:d.routerCodeHash,epoch:String(r.epoch),gasWalletBalanceWei:String(balance),remainingRewardWei:target.rewardWei,nonce:quote.nonce,pendingNonce:quote.nonce,policyExpiresAt:Number(p.terms.expiresAt),owner:b.owner,gasWallet:b.gasWallet,vaultOperator:d.router,verifier:candidate.verifier,routeRouter:d.router,routeTreasury:d.treasury,routeFeeBps:20,policyDigest:b.policyDigest,walletDigest:b.walletDigest,feeWalletReviewDigest:identity.reviewDigest};
  stage="journal_binding";

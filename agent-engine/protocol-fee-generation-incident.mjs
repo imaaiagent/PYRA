@@ -156,8 +156,49 @@ export async function observeGenerationIncident({pool,provider,env={}}={}){
   if(later?.hash&&later.timestamp>=at.timestamp&&later.timestamp-at.timestamp<=15&&later.timestamp<deadline){
    observed.historicalLaterBaseFeeWei=String(later.baseFeePerGas);
    observed.historicalLaterTimestamp=later.timestamp;
+   observed.quoteReplay=await replayArchivedFeeQuote({primary:provider,historical,at,later,pkg,typed,proof,signature:sig,jobId:t.jobId});
   }
  }
  return {...closed,...observed,status:"incident_historical_estimates_observed"};
  }catch{return {...closed,...observed,status:"incident_observation_blocked",stage};}finally{archive?.close();if(c){await c.query("ROLLBACK").catch(()=>{});c.release();}}
+}
+
+// Replay only: the archive adapter cannot send a transaction, sign or
+// access unpinned state. Fee suggestions are sampled now (not historical).
+// This checks the quote algorithm against a real historical paid-route call,
+// not live execution readiness or a current exact quote.
+export async function replayArchivedFeeQuote({primary,historical,at,later,pkg,typed,proof,signature,jobId}={}){
+ const closed={paymentAuthorized:false,broadcast:false,retryAllowed:false,referenceOnly:true};
+ const blocked={...closed,status:"archive_quote_replay_blocked"};
+ try{
+  if(jobId!==t.jobId||pkg?.consent?.jobId!==jobId||proof?.jobId!==jobId||proof.voucherDigest!==typed.digest||!at?.hash||!later?.hash||later.number<=at.number||later.timestamp<at.timestamp||later.timestamp-at.timestamp>15||later.timestamp>=pkg.deadline||typeof later.baseFeePerGas!=="bigint")return blocked;
+  for(const sample of [at,later]){
+   const p=await primary.getBlock(sample.number),h=await historical.getBlock(sample.number);
+   if(p?.hash!==sample.hash||h?.hash!==sample.hash||p.baseFeePerGas!==sample.baseFeePerGas||h.baseFeePerGas!==sample.baseFeePerGas||p.timestamp!==sample.timestamp||h.timestamp!==sample.timestamp)return blocked;
+  }
+  if((await primary.getNetwork()).chainId!==4663n||(await historical.getNetwork()).chainId!==4663n)return blocked;
+  const wallet=pkg.ownerReview.binding.gasWallet;
+  const stateTag=tag=>tag==="latest"||tag==="pending"?later.number:tag===at.number?at.number:(()=>{throw deny();})();
+  const expectedData=route.encodeFunctionData("settleWithFee",[typed.message,signature]),expectedValue=toQuantity(BigInt(pkg.feeTerms.feeWei)),expectedNodeData=node.encodeFunctionData("gasEstimateComponents",[d.routeAddress,false,expectedData]);
+  const feeData=await primary.getFeeData();
+  const adapter={
+   getNetwork:()=>historical.getNetwork(),
+   getBlock:tag=>historical.getBlock(tag==="latest"?later.number:stateTag(tag)),
+   getTransactionCount:(address,tag)=>{if(getAddress(address)!==getAddress(wallet))throw deny();return historical.getTransactionCount(address,stateTag(tag));},
+   getBalance:(address,tag)=>{if(getAddress(address)!==getAddress(wallet))throw deny();return historical.getBalance(address,stateTag(tag));},
+   getFeeData:async()=>feeData,
+   send:(method,params)=>{
+    const [call,tag]=params??[];
+    if(params?.length!==2||tag!==toQuantity(at.number)||!call||getAddress(call.from)!==getAddress(wallet)||call.value!==expectedValue)throw deny();
+    if(!((method==="eth_call"||method==="eth_estimateGas")&&call.to===d.routeAddress&&call.data===expectedData)&&!(method==="eth_call"&&call.to==="0x00000000000000000000000000000000000000c8"&&call.data===expectedNodeData))throw deny();
+    return historical.send(method,params);
+   }
+  };
+  const result=await quoteVerifiedFeeCall({provider:adapter,head:at,b:pkg.ownerReview.binding,c:pkg.consent,t:typed,proof:{feeWei:pkg.feeTerms.feeWei,maxTotalWei:pkg.feeTerms.maxTotalWei,proofDigest:proof.proofDigest},verifierSignature:signature,deadline:pkg.deadline,allowBoundedDrift:true});
+  if((await primary.getBlock(at.number))?.hash!==at.hash||(await primary.getBlock(later.number))?.hash!==later.hash)return blocked;
+  return {...closed,status:result.status==="exact_fee_quote_observed"?"archive_quote_replay_passed":result.status==="exact_fee_budget_blocked"?"archive_quote_replay_budget_blocked":"archive_quote_replay_blocked",feeSuggestionsSample:"current",headBlock:at.number,tipBlock:later.number,gasLimit:result.gasLimit??null,maximumNetworkFeeWei:result.maximumNetworkFeeWei??null,budgetBaseFeeWei:result.budgetBaseFeeWei??null,tipBaseFeeWei:result.tipBaseFeeWei??null,gasBudgetCovered:result.gasBudgetCovered??result.status==="exact_fee_quote_observed",walletBalanceCovered:result.walletBalanceCovered??result.status==="exact_fee_quote_observed"};
+ }catch(error){
+  const allowed=["wallet_snapshot","route_simulation","node_components","base_fee_comparison","native_estimate","final_freshness","fee_budget"];
+  return {...blocked,detailStage:allowed.includes(error?.quoteStage)?error.quoteStage:null};
+ }
 }
