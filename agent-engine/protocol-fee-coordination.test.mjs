@@ -783,3 +783,17 @@ test("disposable PostgreSQL: owner intake lock contention never halts the verifi
   await pool.end();
  }
 });
+
+test("actual generation verifier tick observes busy lock without RPC, signing or writes and rolls back",async()=>{
+ const url="postgresql://fixture@postgres-f-so.railway.internal/railway";
+ const env={NODE_ENV:"production",VERION_GENERATION_WORKER_ENABLED:"false",VERION_VERSIONED_WORKER_ENABLED:"true",VERION_VERSIONED_EXECUTION_RELEASE:"versioned-exact-job-v1",VERION_GENERATION_EXECUTION_RELEASE:"generation2-exact-job-v1",VERION_FEE_RECOVERY_AUTHORIZATION_ENABLED:"false",VERION_VERSIONED_SCHEMA_INSTALL_ENABLED:"false",VERION_VERSIONED_SCHEMA_ACTIVATE_ENABLED:"false",VERION_PROTOCOL_FEE_BASE_FEE_DRIFT_ENABLED:"true",SETTLEMENT_PAUSED:"true",PAYMENT_EXECUTION_ENABLED:"false",SETTLEMENT_EXECUTION_ENABLED:"false",STANDARD_PRIVY_CREDENTIAL_SCOPE:"read_only",STANDARD_PRIVY_HANDOFF_ROLE:"verifier",RAILWAY_SERVICE_NAME:"nevocops-job-worker",VERION_PROTOCOL_FEE_TEST_JOB_ID:"03cdefa7-c96b-47c7-aa89-5ec5915d4a4a",VERION_PROTOCOL_FEE_WALLET_ADDRESS:"0xb455986ce4644C7d29292CCdbfF22778e99aB321",ROBINHOOD_DATABASE_URL:url,ROUTER_VERIFIER_PRIVATE_KEY:"fixture-not-a-key",STANDARD_PRIVY_HANDOFF_PUBLIC_KEY:"fixture-not-a-key"};
+ const calls=[];let released=0;
+ const client={query:async q=>{calls.push(q);if(q.startsWith("SELECT pg_try_advisory_xact_lock"))return {rows:[{acquired:false}]};if(q==="BEGIN"||q==="ROLLBACK"||q.startsWith("SET LOCAL "))return {rows:[]};throw Error("Unexpected query");},release:()=>{released++;}};
+ const pool={options:{connectionString:url},connect:async()=>client};
+ assert.equal(versionedWorkerGate({pool,env,role:"verifier"}),true);
+ const provider=new Proxy({}, {get(){throw Error("Unexpected RPC");}});
+ const result=await runGenerationWorkerTick({pool,provider,role:"verifier",env,versioned:true});
+ assert.equal(result.status,"generation_worker_waiting_journal_lock");
+ assert.equal(result.paymentAuthorized,false);assert.equal(result.broadcast,false);assert.equal(result.retryAllowed,false);
+ assert.equal(released,1);assert.equal(calls[0],"BEGIN");assert.equal(calls.at(-1),"ROLLBACK");assert.equal(calls.length,4);
+});
