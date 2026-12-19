@@ -67,3 +67,38 @@ test("agent wallet setup review is reusable across distinct jobs but each exact 
  assert.throws(()=>reviewAgentJobWallet({setupInput,job,policy:f.policy,wallet:{...f.wallet,policy_ids:[f.policy.id,"extra"]},now}));
  assert.throws(()=>reviewAgentJobWallet({setupInput,job,policy:f.policy,wallet:{...f.wallet,exported_at:"2026-12-19"},now}));
 });
+
+import {provisioningFixtureMessage,startProvisioningFixture,advanceProvisioningFixture,provisioningFixtureIntent,projectProvisioningFixture} from "./agent-wallet-provisioning.fixture.mjs";
+test("wallet provisioning rehearsal binds owner and agent; deny-all policy precedes unfunded wallet",async()=>{
+ const owner=Wallet.createRandom(),gas=Wallet.createRandom(),now=1000;
+ const request={requestId:"81000000-0000-4000-8000-000000000099",agentId:"2",owner:owner.address,appId:"fixture-app",adminId:"fixture-admin",expiresAt:1600};
+ const signature=await owner.signMessage(provisioningFixtureMessage(request));
+ const args={request,signature,sessionOwner:owner.address,canonicalOwner:owner.address,now};
+ const start=startProvisioningFixture(args);
+ assert.equal(start.phase,"requested");assert.equal(provisioningFixtureIntent(start),null);
+ for(const patch of [{sessionOwner:gas.address},{canonicalOwner:gas.address},{request:{...request,agentId:"3"}},{now:1600}])assert.throws(()=>startProvisioningFixture({...args,...patch}));
+ const step=(s,action,observation,at=s.at+1)=>advanceProvisioningFixture(s,{action,observation,expectedRevision:s.revision,now:at});
+ assert.throws(()=>step(start,"claim_wallet"));
+ const p=step(start,"claim_policy"),intent=provisioningFixtureIntent(p);
+ assert.equal(intent.operation,"create_deny_all_policy");assert.equal(intent.providerMutation,false);
+ const po={fixture:true,idempotencyKey:intent.idempotencyKey,appId:request.appId,adminId:request.adminId,policyId:"fixture-policy",denyAll:true,allowRules:0};
+ for(const patch of [{allowRules:1},{denyAll:false},{fixture:false},{idempotencyKey:"wrong"},{adminId:"other"}])assert.throws(()=>step(p,"observe_policy",{...po,...patch}));
+ const policy=step(p,"observe_policy",po);
+ const w=step(policy,"claim_wallet"),wi=provisioningFixtureIntent(w);
+ assert.equal(wi.operation,"create_unfunded_wallet");assert.equal(wi.policyId,po.policyId);
+ const wo={fixture:true,idempotencyKey:wi.idempotencyKey,appId:request.appId,adminId:request.adminId,walletId:"fixture-wallet",walletAddress:gas.address,policyId:po.policyId,chainId:4663,balanceWei:"0",runtimeSignerCount:0,exported:false,imported:false};
+ for(const patch of [{balanceWei:"1"},{runtimeSignerCount:1},{exported:true},{imported:true},{chainId:1},{policyId:"other"},{walletAddress:owner.address}])assert.throws(()=>step(w,"observe_wallet",{...wo,...patch}));
+ const observed=step(w,"observe_wallet",wo),done=step(observed,"finish_review");
+ assert.equal(done.phase,"review_ready");assert.equal(done.revision,6);
+ assert.throws(()=>step(done,"claim_wallet"));
+ assert.throws(()=>advanceProvisioningFixture(p,{action:"observe_policy",observation:po,expectedRevision:1,now:1002}));
+ for(const s of [start,p,policy,w,observed,done]){
+  const view=projectProvisioningFixture(s);
+  for(const k of ["paymentAuthorized","broadcast","retryAllowed","providerMutation","walletCreated","policyChanged","fundingAuthorized"])assert.equal(view[k],false);
+  assert.equal(Object.hasOwn(view,"request"),false);
+ }
+ const uncertain=step(w,"uncertain",undefined,1700);
+ assert.equal(uncertain.phase,"uncertain");assert.equal(provisioningFixtureIntent(uncertain),null);
+ assert.throws(()=>step(uncertain,"claim_wallet"));assert.throws(()=>step(uncertain,"observe_wallet",wo));
+ assert.throws(()=>step(p,"observe_policy",po,1600));
+});
