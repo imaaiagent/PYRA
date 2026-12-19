@@ -94,3 +94,21 @@ test("research settlement labels require explicit server eligibility or recorded
  assert.match(buildJobReport({...research,research_payment_authorized:true}).text,/Payment status: Confirmed/);
  assert.match(buildJobReport({...research,research_payment_authorized:false}).text,/Payment status: Not payable/);
 });
+
+import {jobReportSummary} from "./src/job-report.js";
+test("full job results must match recorded evidence digest; recent public summaries retain historical evidence status",()=>{
+ assert.equal(hasVerifiedResult(job),true);
+ assert.equal(hasVerifiedResult({...job,evidence_result_digest:"d".repeat(64)}),false);
+ assert.equal(hasVerifiedResult({...job,result:{...job.result,digest:"invalid"}}),false);
+ assert.equal(hasVerifiedResult({has_result:true,evidence_status:"verified"}),true);
+ const s=jobReportSummary({...job,evidence_result_digest:"d".repeat(64)});
+ assert.equal(s.verified,false);
+ assert.equal(jobReportSummary({...job,task_type:"unknown"}),null);
+ assert.equal(jobReportSummary({...job,result:{...job.result,result:{...job.result.result,type:"wrong"}}}),null);
+});
+test("market intelligence, forecast, trading and development have structured on-screen summaries",()=>{
+ for(const type of ["market_intelligence_report","v4_pool_forecast_report","v4_trading_analysis_report","abi_codec_development"]){
+  const j={...job,task_type:type,status:"pending",payment_status:null,result:{digest,result:{type}}};
+  const s=jobReportSummary(j);assert.ok(s?.fields.length);assert.ok(s.title);assert.ok(s.note);
+ }
+});
