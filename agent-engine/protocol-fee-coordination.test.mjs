@@ -444,8 +444,8 @@ test("additive generation review migration preserves legacy SQL guards and accou
    // Use actual signed packages and the installed Generation 2 journal.
    // Roll back this independent lifecycle exercise so the existing
    // Generation 2 attempt/accounting regression can still run.
-   // Verify additive frozen installation independently, then roll back the
-   // fixture-only migration before exercising the full lifecycle.
+   // Verify additive frozen installation and activate the disposable schema
+   // before exercising the full lifecycle with the same production guards.
    const fc=await pool.connect();
    try{
     await fc.query("BEGIN");
@@ -466,8 +466,11 @@ test("additive generation review migration preserves legacy SQL guards and accou
     await fc.query("ROLLBACK TO SAVEPOINT wrong_job");
     const {rows:[pgv]}=await fc.query("SELECT pg_get_viewdef('nevo_robinhood.confirmed_job_payments'::regclass,true) AS viewdef");
     assert.ok(pgv.viewdef.includes("protocol_fee_versioned_outcomes"));
+    // Keep the actual activated schema in the disposable database for the
+    // lifecycle and read-model assertions, rather than reinstalling bare SQL
+    // without the exact-job activation triggers.
+    await fc.query("COMMIT");
    }finally{await fc.query("ROLLBACK");fc.release();}
-   await pool.query(sql("protocol-fee-versioned-authorization.sql"));
    const lc=await pool.connect();
    try{
     await lc.query("BEGIN");
