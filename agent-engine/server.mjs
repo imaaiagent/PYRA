@@ -1,3 +1,4 @@
+import {readAgentPaymentSetup} from "./agent-payment-setup-status.mjs";
 import {versionedSchemaActive} from "./protocol-fee-versioned-live-gate.mjs";
 import {inspectVersionedBrowserIntake,versionedBrowserConfigured} from "./protocol-fee-versioned-browser.mjs";
 import {previewFeeRecoveryForOwner,authorizeFeeRecoveryForOwner} from "./protocol-fee-expiry-observation.mjs";
@@ -278,6 +279,15 @@ http.createServer(async(req,res)=>{
    const input=JSON.parse(body);if(input?.agentId!==enrollmentRoute[1])return send(400,{error:"Agent mismatch"});
    return send(200,await configureEnrollment(pool,rpc,vault,owner,input));
   }catch{return send(400,{error:"Capability preferences unavailable or rejected. Reload and verify ownership."});}
+ }
+ const paymentSetupRoute=/^\/my-agents\/([1-9][0-9]{0,77})\/payment-setup$/.exec(req.url);
+ if(paymentSetupRoute){
+  if(req.method!=="GET")return send(405,{error:"Read-only payment setup"});
+  if(!authorized(req.headers.authorization))return send(401,{error:"Unauthorized"});
+  if(process.env.VERION_AGENT_PAYMENT_SETUP_READONLY_ENABLED!=="true")return send(404,{error:"Payment setup unavailable"});
+  const owner=req.headers["x-nevo-owner"];if(typeof owner!=="string"||!/^0x[0-9a-f]{40}$/.test(owner))return send(401,{error:"Owner required"});
+  try{return send(200,await readAgentPaymentSetup({pool,provider:rpc,vault,agentId:paymentSetupRoute[1],sessionOwner:owner,env:process.env}));}
+  catch{return send(403,{error:"Payment setup unavailable or ownership not verified"});}
  }
  const privyReviewRoute=/^\/my-agents\/([1-9][0-9]{0,77})\/gas-wallet-review$/.exec(req.url);
  if(privyReviewRoute&&["GET","POST"].includes(req.method)){
