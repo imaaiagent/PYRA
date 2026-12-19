@@ -23,7 +23,7 @@ export function bootstrapExternalId(args){
 }
 export function buildBootstrapRequests(args){
  const b=identity(args),externalId=bootstrapExternalId(b);
- const policy={name:"VERION bootstrap "+externalId.slice(0,16),version:"1.0",chain_type:"ethereum",owner_id:b.adminId,rules:[{name:"Deny all wallet actions",method:"*",action:"DENY",conditions:[]}]};
+ const policy={name:"VERION bootstrap "+externalId.slice(0,16),version:"1.0",chain_type:"ethereum",owner_id:b.adminId,rules:[]};
  return {...closed,status:"privy_bootstrap_requests_review_only",externalId,policy:{method:"POST",path:"/v1/policies",body:policy},wallet:args.policyId===undefined?null:buildWalletRequest(b,args.policyId)};
 }
 function buildWalletRequest(b,policyId){
@@ -32,9 +32,7 @@ function buildWalletRequest(b,policyId){
 }
 export function verifyBootstrapSnapshots({identity:input,policyId,policy,wallet}={}){
  const b=identity(input),plan=buildBootstrapRequests({...b,policyId}),w=plan.wallet.body,p=plan.policy.body;
- if(!ident(policyId)||policy?.id!==policyId||policy.owner_id!==b.adminId||policy.name!==p.name||policy.chain_type!=="ethereum"||policy.version!=="1.0"||!Array.isArray(policy.rules)||policy.rules.length!==1)throw deny();
- const rule=policy.rules[0];
- if(rule?.method!=="*"||rule.action!=="DENY"||!Array.isArray(rule.conditions)||rule.conditions.length!==0)throw deny();
+ if(!ident(policyId)||policy?.id!==policyId||policy.owner_id!==b.adminId||policy.name!==p.name||policy.chain_type!=="ethereum"||policy.version!=="1.0"||!Array.isArray(policy.rules)||policy.rules.length!==0)throw deny();
  if(!ident(wallet?.id)||wallet.chain_type!=="ethereum"||wallet.owner_id!==b.adminId||wallet.external_id!==w.external_id||!Array.isArray(wallet.policy_ids)||wallet.policy_ids.length!==1||wallet.policy_ids[0]!==policyId||!Array.isArray(wallet.additional_signers)||wallet.additional_signers.length!==0||wallet.exported_at!==null||wallet.imported_at!==null||wallet.archived_at!==null)throw deny();
  const a=addr(wallet.address);
  if([b.owner,d.vault,d.router,d.routeAddress,d.treasury].map(addr).includes(a))throw deny();
