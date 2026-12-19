@@ -41,7 +41,7 @@ export async function readFeeRecoveryStatus({pool,provider,vault,sessionOwner,jo
   if(!head?.hash||!Number.isSafeInteger(head.timestamp))throw Error("Unavailable");
   const settled=await router.settled(id("VERION_JOB_V1:"+jobId),{blockTag:head.number});
   if(typeof settled!=="boolean"||(await provider.getBlock(head.number))?.hash!==head.hash)throw Error("Unavailable");
-  let state="review_required";
+  let state="review_required",paymentReceipt=null;
   if(settled||counts.protocol_fee_hashes||counts.protocol_fee_outcomes||counts.protocol_fee_generation_hashes||counts.protocol_fee_generation_outcomes)state="receipt_review_required";
   else if(counts.protocol_fee_attempts||counts.protocol_fee_generation_attempts)state="attempt_review_required";
   else if(counts.protocol_fee_generation_authorizations===1){
@@ -65,7 +65,18 @@ export async function readFeeRecoveryStatus({pool,provider,vault,sessionOwner,jo
     const {rows:[dispatch]}=await c.query("SELECT EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_versioned_attempts WHERE job_id=$1) AS attempt,EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_versioned_hashes WHERE job_id=$1) AS hash,EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_versioned_outcomes WHERE job_id=$1) AS outcome,EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_versioned_vouchers WHERE job_id=$1 AND generation=$2) AS voucher",[jobId,current.generation]);
     if(!dispatch||![dispatch.attempt,dispatch.hash,dispatch.outcome,dispatch.voucher].every(x=>typeof x==="boolean"))throw Error("Unavailable");
     lifecycle={schemaStatus:"versioned_schema_active",generation:current.generation};
-    if(settled||dispatch.hash||dispatch.outcome||state==="receipt_review_required")state="receipt_review_required";
+    if(settled&&j.status==="completed"&&dispatch.attempt&&dispatch.hash&&dispatch.outcome){
+     // A completed job or chain flag alone is not a verified payment.
+     // Match the immutable outcome, hash journal, confirmed payment, fee
+     // receipt link and treasury revenue within the same read-only snapshot.
+     const {rows}=await c.query("SELECT o.tx_hash,o.block_number::text,o.block_hash,o.actual_network_fee_wei::text,l.reward_wei::text,l.fee_wei::text FROM nevo_robinhood.protocol_fee_versioned_outcomes o JOIN nevo_robinhood.protocol_fee_versioned_hashes h ON h.job_id=o.job_id AND h.generation=o.generation AND h.tx_hash=o.tx_hash JOIN nevo_robinhood.protocol_fee_versioned_attempts a ON a.job_id=o.job_id AND a.generation=o.generation AND a.envelope_digest=h.envelope_digest AND a.proof_digest=o.proof_digest JOIN nevo_robinhood.confirmed_job_payments p ON p.job_id=o.job_id AND p.tx_hash=o.tx_hash JOIN nevo_robinhood.protocol_fee_receipt_links l ON l.job_id=o.job_id AND l.tx_hash=o.tx_hash AND l.chain_id=4663 AND l.block_hash=o.block_hash AND l.event_index=o.event_index AND l.fee_wei=o.fee_wei JOIN nevo_robinhood.revenue_receipts v ON v.chain_id=l.chain_id AND v.tx_hash=l.tx_hash AND v.event_index=l.event_index AND v.amount_wei=l.fee_wei AND v.block_number=o.block_number AND v.source='platform_fee' WHERE o.job_id=$1 AND o.generation=$2 AND o.status='confirmed' AND l.reward_wei=$3 AND l.fee_wei=$4 AND o.actual_network_fee_wei>=0 AND o.actual_network_fee_wei<=a.maximum_network_fee_wei AND l.route_address=$5 AND l.route_code_hash=$6 AND v.treasury_address=$7 AND l.fee_payer_address=a.gas_wallet",[jobId,current.generation,target.rewardWei,target.feeWei,d.routeAddress.toLowerCase(),d.routeCodeHash,d.treasury.toLowerCase()]);
+     const receipt=rows[0],height=Number(receipt?.block_number);
+     if(rows.length===1&&/^0x[0-9a-f]{64}$/.test(receipt.tx_hash)&&/^0x[0-9a-f]{64}$/.test(receipt.block_hash)&&Number.isSafeInteger(height)&&height>0&&head.number-height+1>=12&&/^(0|[1-9][0-9]*)$/.test(receipt.actual_network_fee_wei)&&(await provider.getBlock(height))?.hash===receipt.block_hash&&(await provider.getBlock(head.number))?.hash===head.hash){
+      paymentReceipt={txHash:receipt.tx_hash,blockNumber:height,rewardWei:receipt.reward_wei,feeWei:receipt.fee_wei,actualNetworkFeeWei:receipt.actual_network_fee_wei};
+     }
+    }
+    if(paymentReceipt)state="payment_confirmed";
+    else if(settled||dispatch.hash||dispatch.outcome||state==="receipt_review_required")state="receipt_review_required";
     else if(dispatch.attempt||state==="attempt_review_required")state="attempt_review_required";
     else if(head.timestamp>=Number(current.deadline))state=versionedBrowserConfigured(env)?"versioned_renewal_review":current.generation>=3?"successor_expired_review_required":"versioned_reconciliation_required";
     else if(current.generation>=3&&!versionedBrowserConfigured(env))state="versioned_payment_paused";
@@ -73,6 +84,6 @@ export async function readFeeRecoveryStatus({pool,provider,vault,sessionOwner,jo
    }else if(!["receipt_review_required","attempt_review_required"].includes(state))state="versioned_reconciliation_required";
   }
   // A status is not an expiry proof, release or execution permission.
-  return {...closed,jobId,mode:"read_only_fee_recovery",state,onChainSettled:settled,jobStatus:j.status,...(lifecycle?{lifecycleSchema:lifecycle.schemaStatus,authorizationGeneration:lifecycle.generation,authorizationAvailable:false}:{})};
+  return {...closed,jobId,mode:"read_only_fee_recovery",state,onChainSettled:settled,jobStatus:j.status,...(paymentReceipt?{paymentConfirmed:true,accountingRecorded:true,receipt:paymentReceipt}:{}),...(lifecycle?{lifecycleSchema:lifecycle.schemaStatus,authorizationGeneration:lifecycle.generation,authorizationAvailable:false}:{})};
  }finally{await c.query("ROLLBACK").catch(()=>{});c.release();}
 }
