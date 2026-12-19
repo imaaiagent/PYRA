@@ -841,3 +841,52 @@ test("generation 5 release is exact and excludes all diagnostics, ordinary execu
  for(const key of off)assert.equal(generation5StandbyRole({...env,[key]:"true"}),null);
  for(const patch of [{VERION_EXPECTED_GENERATION:"4"},{VERION_EXPECTED_GENERATION:"6"},{VERION_GENERATION5_OPERATING_RELEASE:"exact-generation4-v1"},{VERION_GENERATION4_READINESS_ENABLED:"true"},{VERION_GENERATION4_INCIDENT_REVIEW_ENABLED:"true"},{VERION_VERSIONED_READINESS_ENABLED:"true"},{SETTLEMENT_PAUSED:"false"},{RAILWAY_SERVICE_NAME:"nevocops-engine"}])assert.equal(generation5StandbyRole({...env,...patch}),null);
 });
+
+import {installMultiJobQueueFixture,reserveMultiJobFixture,advanceMultiJobFixture} from "./multi-job-queue.fixture.mjs";
+test("multi-job queue fixture cannot access production or enable execution",async()=>{
+ const url="postgresql://fixture@localhost/verion_coordination_test";
+ const pool={options:{connectionString:url},connect(){throw Error("unexpected connection");}};
+ const env={VERION_COORDINATION_TEST_ONLY:"true",NODE_ENV:"test",SETTLEMENT_PAUSED:"true",PAYMENT_EXECUTION_ENABLED:"false",SETTLEMENT_EXECUTION_ENABLED:"false",VERION_COORDINATION_TEST_DATABASE_URL:url};
+ for(const patch of [{NODE_ENV:"production"},{VERION_COORDINATION_TEST_ONLY:"false"},{SETTLEMENT_PAUSED:"false"},{PAYMENT_EXECUTION_ENABLED:"true"},{SETTLEMENT_EXECUTION_ENABLED:"true"},{VERION_COORDINATION_TEST_DATABASE_URL:"postgresql://fixture@production.internal/railway"}]){
+  await assert.rejects(()=>installMultiJobQueueFixture({pool,env:{...env,...patch}}),/fixture blocked/);
+ }
+});
+test("disposable PostgreSQL: per-wallet queue survives restart, rejects duplicate claims and quarantines uncertainty",{skip:!process.env.VERION_COORDINATION_TEST_DATABASE_URL},async()=>{
+ const url=process.env.VERION_COORDINATION_TEST_DATABASE_URL,u=new URL(url);
+ assert.ok(["localhost","127.0.0.1"].includes(u.hostname));assert.equal(u.pathname,"/verion_coordination_test");
+ const env={VERION_COORDINATION_TEST_ONLY:"true",NODE_ENV:"test",SETTLEMENT_PAUSED:"true",PAYMENT_EXECUTION_ENABLED:"false",SETTLEMENT_EXECUTION_ENABLED:"false",VERION_COORDINATION_TEST_DATABASE_URL:url};
+ const pool=new pg.Pool({connectionString:url,max:6});
+ const wallet=Wallet.createRandom().address,other=Wallet.createRandom().address,owner=Wallet.createRandom().address;
+ const fixture=(w,nonce=4)=>{const jobId=randomUUID();return {wallet:w,owner,proofDigest:hash(jobId+"proof"),voucherDigest:hash(jobId+"voucher"),plan:{status:"job_payment_plan_review_only",paymentAuthorized:false,broadcast:false,jobId,payerAgent:"10",workerAgent:"11",rewardWei:"10000000000000",feeWei:"20000000000",maxGasWei:"10000000000000",maxTotalWei:"20020000000000",nonce,deadline:1300}};};
+ const reserve=(input,p=pool,now=1000)=>reserveMultiJobFixture({pool:p,env,input,now});
+ const advance=(jobId,expectedRevision,action,now,p=pool)=>advanceMultiJobFixture({pool:p,env,jobId,expectedRevision,action,now});
+ try{
+  assert.equal((await installMultiJobQueueFixture({pool,env})).status,"fixture_schema_ready");
+  const a=fixture(wallet),b=fixture(wallet,5),c=fixture(other);
+  const race=await Promise.all([reserve(a),reserve(b),reserve(c)]);
+  assert.equal(race.filter(x=>x.status==="fixture_reserved").length,2);
+  assert.equal(race.filter(x=>x.status==="fixture_wallet_busy").length,1);
+  assert.ok(race.every(x=>!x.broadcast&&!x.paymentAuthorized));
+  const winner=race[0].status==="fixture_reserved"?a:b,loser=winner===a?b:a;
+  const jobId=winner.plan.jobId;
+  const secondPool=new pg.Pool({connectionString:url,max:2});
+  try{
+   assert.equal((await reserve(winner,secondPool)).status,"fixture_already_recorded");
+   await assert.rejects(()=>reserve({...winner,proofDigest:hash("tampered")},secondPool),/fixture blocked/);
+   const claims=await Promise.allSettled([advance(jobId,1,"claim",1020),advance(jobId,1,"claim",1020,secondPool)]);
+   assert.equal(claims.filter(x=>x.status==="fulfilled").length,1);
+   assert.equal(claims.filter(x=>x.status==="rejected").length,1);
+   assert.equal((await advance(jobId,2,"uncertain",1350,secondPool)).phase,"uncertain");
+   assert.equal((await reserve({...loser,plan:{...loser.plan,deadline:1700}},secondPool,1400)).status,"fixture_wallet_busy");
+   await assert.rejects(()=>advance(jobId,3,"claim",1351,secondPool),/fixture blocked/);
+   await assert.rejects(()=>advance(jobId,3,"simulate_confirmed",1351,secondPool),/fixture blocked/);
+   assert.equal((await advance(c.plan.jobId,1,"claim",1030)).phase,"claimed");
+   assert.equal((await advance(c.plan.jobId,2,"simulate_confirmed",1310)).phase,"simulated_confirmed");
+   assert.equal((await reserve(fixture(other,4))).status,"fixture_wallet_busy");
+   assert.equal((await reserve(fixture(other,5))).status,"fixture_reserved");
+   const {rows}=await pool.query("SELECT phase,revision FROM verion_multi_job_fixture.events WHERE job_id=$1 ORDER BY revision",[jobId]);
+   assert.deepEqual(rows,[{phase:"reserved",revision:1},{phase:"claimed",revision:2},{phase:"uncertain",revision:3}]);
+   await assert.rejects(()=>pool.query("DELETE FROM verion_multi_job_fixture.events WHERE job_id=$1",[jobId]),/Immutable fixture event/);
+  }finally{await secondPool.end();}
+ }finally{await pool.end();}
+});
