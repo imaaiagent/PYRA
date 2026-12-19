@@ -58,8 +58,9 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
  let body="";for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096)return send(413,{error:"Too large"});}
  const upstream=await fetch(base+url.pathname.slice(4),{method:"POST",headers:{Authorization:"Bearer "+token,"X-Nevo-Owner":owner,"Content-Type":"application/json"},body,signal:AbortSignal.timeout(25000),redirect:"error",cache:"no-store"});return send(upstream.status,await upstream.json());
  }
- const enrollmentRoute=/^\/api\/my-agents\/([1-9][0-9]{0,77})\/(?:capabilities|research|assignments|market-automation|gas-wallet-review|privy-job-consent)$/.exec(url.pathname);
+ const enrollmentRoute=/^\/api\/my-agents\/([1-9][0-9]{0,77})\/(?:capabilities|research|assignments|market-automation|gas-wallet-review|privy-job-consent|payment-setup)$/.exec(url.pathname);
  if(enrollmentRoute&&["GET","POST"].includes(req.method)){
+  if(url.pathname.endsWith("/payment-setup")&&req.method!=="GET")return send(405,{error:"Read-only payment setup"});
   const owner=sessionOwner(req);if(!owner)return send(401,{error:"Sign first"});
   if(url.pathname.endsWith("/privy-job-consent")&&process.env.STANDARD_PRIVY_CONSENT_UI_ENABLED!=="true")return send(404,{error:"Consent unavailable"});
   if(req.method==="POST"&&url.pathname.endsWith("/assignments")&&process.env.ASSIGNMENT_PILOT_ENABLED!=="true")return send(403,{error:"Assignment pilot disabled"});
