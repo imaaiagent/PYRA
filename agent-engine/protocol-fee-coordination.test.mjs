@@ -16,6 +16,7 @@ import {persistReviewedFeeOutcome} from "./protocol-fee-accounting.mjs";
 import {generationSchemaStatements,installGenerationSchemaOnly,runGenerationSchemaRelease} from "./protocol-fee-generation-schema.mjs";
 import {Wallet,id,Interface} from "ethers";
 import {readFeeRecoveryStatus} from "./protocol-fee-recovery-status.mjs";
+import {JOB_PAYMENT_JOIN,JOB_PAYMENT_COLUMNS} from "./job-payment-read-model.mjs";
 import {generateKeyPairSync} from "node:crypto";
 import {feeRouteIdentity as d} from "./protocol-fee-release.mjs";
 import {routerTypedData} from "./router-settlement.mjs";
@@ -603,6 +604,10 @@ test("additive generation review migration preserves legacy SQL guards and accou
     assert.equal((await lc.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_receipt_links WHERE job_id=$1",[t.jobId])).rows[0].n,1);
     // Exercise the real read-model SQL against actual ledger rows in the
     // disposable transaction. RPC and vault are intentionally synthetic.
+    const publicRows=(await lc.query("SELECT j.id,j.status,"+JOB_PAYMENT_COLUMNS+" FROM nevo_robinhood.jobs j LEFT JOIN nevo_robinhood.payment_intents p ON p.job_id=j.id LEFT JOIN nevo_robinhood.local_settlement_attempts la ON la.job_id=j.id "+JOB_PAYMENT_JOIN+" WHERE j.id=$1",[t.jobId])).rows;
+    assert.equal(publicRows.length,1);
+    assert.equal(publicRows[0].payment_status,"confirmed");
+    assert.equal(publicRows[0].payment_tx_hash,tx4);
     const statusHead={number:300,timestamp:2300,hash:hash("status-head")};
     const readClient={query:(q,params)=>{
      if(q==="BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"||q==="ROLLBACK"||q.startsWith("SET LOCAL "))return Promise.resolve({rows:[]});
