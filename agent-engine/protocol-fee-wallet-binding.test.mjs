@@ -173,3 +173,53 @@ test("read-only setup API requires canonical owner, paused gates and a read-only
  await assert.rejects(()=>readAgentPaymentSetup({...args,sessionOwner:Wallet.createRandom().address}));
  assert.equal(connected,1);
 });
+
+import {bootstrapOwnerMessage,verifyBootstrapOwnerRequest,createRestrictedBootstrapWallet} from "./agent-wallet-bootstrap-create.mjs";
+test("restricted wallet creation requires exact owner approval and committed claim, never retries an ambiguous POST",async()=>{
+ const f=fixture(),now=1000,request={requestId:"81000000-0000-4000-8000-000000000111",agentId:"8",owner:f.owner.address,appId:"fixture-app",adminId:"fixture-admin",policyId:"bootstrap-policy",expiresAt:1600};
+ const signature=await f.owner.signMessage(bootstrapOwnerMessage(request)),sessionOwner=f.owner.address,s=verifyBootstrapOwnerRequest({request,signature,sessionOwner,now}),plan=buildBootstrapRequests(request);
+ const dbUrl="postgresql://fixture@postgres-f-so.railway.internal/railway";
+ const env={VERION_BOOTSTRAP_CREATE_ENABLED:"true",VERION_BOOTSTRAP_CREATE_RELEASE:"single-wallet-no-funds-v1",RAILWAY_SERVICE_NAME:"nevocops-wallet-provisioner",SETTLEMENT_PAUSED:"true",PAYMENT_EXECUTION_ENABLED:"false",SETTLEMENT_EXECUTION_ENABLED:"false",VERION_BOOTSTRAP_APPROVED_REQUEST_DIGEST:s.requestDigest,VERION_BOOTSTRAP_APPROVED_AGENT_ID:s.agentId,VERION_BOOTSTRAP_APPROVED_POLICY_ID:s.policyId,STANDARD_PRIVY_APP_ID:s.appId,STANDARD_PRIVY_EXPECTED_POLICY_OWNER_ID:s.adminId,ROBINHOOD_DATABASE_URL:dbUrl,VERION_BOOTSTRAP_APP_SECRET:"synthetic-write-only",STANDARD_PRIVY_READONLY_APP_SECRET:"synthetic-read-only"};
+ const head={hash:"fixture-block",number:1};
+ const provider={getNetwork:async()=>({chainId:4663n}),getBlock:async()=>head,getBalance:async()=>0n};
+ const vault={getAddress:async()=>d.vault,agents:async()=>({owner:sessionOwner})};
+ function harness({timeout=false}={}){
+  let exists=false,inserted=false,committed=false,posts=0;
+  const observations=[];
+  const policy={...plan.policy.body,id:s.policyId};
+  const wallet={...plan.wallet.body,id:"fixture-wallet",address:f.binding.gasWallet,exported_at:null,imported_at:null,archived_at:null};
+  const client={query:async(q)=>{
+   if(q.startsWith("SELECT EXISTS"))return {rows:[{conflict:false}]};
+   if(q.startsWith("INSERT INTO nevo_robinhood.agent_wallet_bootstrap_claims")){
+    if(inserted)return {rowCount:0};inserted=true;return {rowCount:1};
+   }
+   if(q==="COMMIT")committed=true;
+   return {rows:[]};
+  },release(){}};
+  const pool={options:{connectionString:dbUrl},connect:async()=>client,query:async(q)=>{observations.push(q);return {rowCount:1};}};
+  const fetchImpl=async(url,opt)=>{
+   if(opt.method==="POST"){
+    assert.equal(committed,true);assert.equal(url,"https://api.privy.io/v1/wallets");assert.equal(opt.headers["privy-idempotency-key"],s.requestDigest);
+    assert.deepEqual(JSON.parse(opt.body),plan.wallet.body);posts++;
+    if(timeout)throw Error("ambiguous network timeout");
+    exists=true;return {ok:true,text:async()=>JSON.stringify(wallet)};
+   }
+   assert.equal(opt.method,"GET");
+   if(url.includes("/policies/"))return {ok:true,text:async()=>JSON.stringify(policy)};
+   assert.equal(url,"https://api.privy.io/v1/wallets/ext_wal_"+s.externalId);
+   return exists?{ok:true,text:async()=>JSON.stringify(wallet)}:{ok:false,status:404};
+  };
+  return {pool,fetchImpl,observations,posts:()=>posts};
+ }
+ const good=harness(),args={...good,provider,vault,request,signature,sessionOwner,env,clock:()=>now*1000};
+ for(const patch of [{VERION_BOOTSTRAP_CREATE_ENABLED:"false"},{VERION_BOOTSTRAP_APPROVED_REQUEST_DIGEST:"other"},{SETTLEMENT_PAUSED:"false"},{RAILWAY_SERVICE_NAME:"nevocops-engine"},{VERION_BOOTSTRAP_APP_SECRET:env.STANDARD_PRIVY_READONLY_APP_SECRET}])assert.equal((await createRestrictedBootstrapWallet({...args,env:{...env,...patch}})).status,"wallet_bootstrap_blocked");
+ assert.equal((await createRestrictedBootstrapWallet({...args,sessionOwner:Wallet.createRandom().address})).status,"wallet_bootstrap_blocked");
+ assert.equal(good.posts(),0);
+ const result=await createRestrictedBootstrapWallet(args);
+ assert.equal(result.status,"bootstrap_wallet_observed");assert.equal(result.walletCreated,true);assert.equal(result.paymentAuthorized,false);assert.equal(good.posts(),1);
+ await createRestrictedBootstrapWallet(args);assert.equal(good.posts(),1);
+ const bad=harness({timeout:true}),badArgs={...args,...bad};
+ assert.equal((await createRestrictedBootstrapWallet(badArgs)).status,"bootstrap_reconciliation_required");
+ assert.equal((await createRestrictedBootstrapWallet(badArgs)).status,"bootstrap_claim_exists_no_retry");
+ assert.equal(bad.posts(),1);assert.ok(bad.observations.some(q=>q.includes("'uncertain'")));
+});
