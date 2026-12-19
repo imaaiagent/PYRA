@@ -140,3 +140,36 @@ test("Privy bootstrap reconciliation uses GET only, stable IDs and exact deny-al
  let n=0;
  assert.equal((await reconcilePrivyBootstrap({...args,fetchImpl:async(url)=>({ok:true,text:async()=>JSON.stringify(url.includes("/policies/")?policy:{...wallet,id:++n===1?wallet.id:"different"})})})).status,"bootstrap_reconciliation_blocked");
 });
+
+import {projectAgentPaymentSetup,readAgentPaymentSetup} from "./agent-payment-setup-status.mjs";
+test("agent setup status never promotes historical wallet identity into live readiness",()=>{
+ const f=fixture(),owner=f.owner.address,agentId="2";
+ const empty=projectAgentPaymentSetup({agentId,owner,legacy:null,feeReviews:[],settlementPaused:true});
+ assert.equal(empty.legacyWalletStatus,"not_recorded");assert.equal(empty.feeWalletStatus,"not_recorded");
+ const b=normalizeFeeIdentity(f.binding,f.legacy),reviewed=projectAgentPaymentSetup({agentId,owner,legacy:{agentId,provider:"privy",state:"identity_reviewed",owner},feeReviews:[{binding:b}],settlementPaused:true});
+ assert.equal(reviewed.legacyWalletStatus,"historical_review_recorded");
+ assert.equal(reviewed.feeWalletStatus,"historical_job_review_recorded");
+ assert.equal(reviewed.historicalJobReviews,1);
+ for(const k of ["paymentAuthorized","broadcast","retryAllowed","executionReady","provisioningEnabled","providerEnforcementVerified","spendingPolicyVerified"])assert.equal(reviewed[k],false);
+ for(const k of ["owner","binding","walletId","policyId","gasWallet","signature"])assert.equal(Object.hasOwn(reviewed,k),false);
+ assert.throws(()=>projectAgentPaymentSetup({agentId:"3",owner,legacy:null,feeReviews:[{binding:b}],settlementPaused:true}));
+ assert.throws(()=>projectAgentPaymentSetup({agentId,owner:Wallet.createRandom().address,legacy:null,feeReviews:[{binding:b}],settlementPaused:true}));
+ assert.throws(()=>projectAgentPaymentSetup({agentId,owner,legacy:null,feeReviews:[{binding:b},{binding:b}],settlementPaused:true}));
+ assert.throws(()=>projectAgentPaymentSetup({agentId,owner,legacy:null,feeReviews:[],settlementPaused:false}));
+});
+test("read-only setup API requires canonical owner, paused gates and a read-only database transaction",async()=>{
+ const owner=Wallet.createRandom().address,head={number:100,hash:"fixture-head"};
+ const env={VERION_AGENT_PAYMENT_SETUP_READONLY_ENABLED:"true",SETTLEMENT_PAUSED:"true",PAYMENT_EXECUTION_ENABLED:"false",SETTLEMENT_EXECUTION_ENABLED:"false"};
+ const provider={getNetwork:async()=>({chainId:4663n}),getBlock:async()=>head};
+ const vault={getAddress:async()=>d.vault,agents:async()=>({owner})};
+ const queries=[];let released=0,connected=0;
+ const client={query:async(q)=>{queries.push(q);if(q==="BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"||q==="ROLLBACK"||q.startsWith("SET LOCAL ")||q.startsWith("SELECT "))return {rows:[]};throw Error("Unexpected query");},release(){released++;}};
+ const pool={connect:async()=>{connected++;return client;}};
+ const args={pool,provider,vault,agentId:"2",sessionOwner:owner,env};
+ const result=await readAgentPaymentSetup(args);
+ assert.equal(result.status,"payment_setup_review_only");assert.equal(result.provisioningEnabled,false);
+ assert.equal(queries[0],"BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");assert.equal(queries.at(-1),"ROLLBACK");assert.equal(released,1);
+ for(const patch of [{VERION_AGENT_PAYMENT_SETUP_READONLY_ENABLED:"false"},{SETTLEMENT_PAUSED:"false"},{PAYMENT_EXECUTION_ENABLED:"true"},{SETTLEMENT_EXECUTION_ENABLED:"true"}])await assert.rejects(()=>readAgentPaymentSetup({...args,env:{...env,...patch}}));
+ await assert.rejects(()=>readAgentPaymentSetup({...args,sessionOwner:Wallet.createRandom().address}));
+ assert.equal(connected,1);
+});
