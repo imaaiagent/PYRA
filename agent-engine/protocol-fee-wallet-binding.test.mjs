@@ -111,7 +111,7 @@ test("Privy bootstrap request contracts deny all and bind stable external IDs to
  assert.equal(bootstrapExternalId({...identity,owner:Wallet.createRandom().address}),plan.externalId);
  assert.notEqual(bootstrapExternalId({...identity,agentId:"3"}),plan.externalId);
  assert.notEqual(bootstrapExternalId({...identity,appId:"another-app"}),plan.externalId);
- assert.deepEqual(plan.policy.body.rules,[{name:"Deny all wallet actions",method:"*",action:"DENY",conditions:[]}]);
+ assert.deepEqual(plan.policy.body.rules,[]);
  assert.deepEqual(plan.wallet.body.policy_ids,["bootstrap-policy"]);assert.deepEqual(plan.wallet.body.additional_signers,[]);
  assert.equal(plan.wallet.body.owner_id,identity.adminId);assert.equal(plan.providerMutation,false);
 });
@@ -135,7 +135,7 @@ test("Privy bootstrap reconciliation uses GET only, stable IDs and exact deny-al
  }
  assert.equal(calls.length,4);
  for(const patch of [{additional_signers:[{signer_id:"unexpected"}]},{policy_ids:["other"]},{external_id:"wrong"},{exported_at:"2026-12-19"},{owner_id:"other"}])assert.throws(()=>verifyBootstrapSnapshots({identity,policyId,policy,wallet:{...wallet,...patch}}));
- assert.throws(()=>verifyBootstrapSnapshots({identity,policyId,policy:{...policy,rules:[{...policy.rules[0],action:"ALLOW"}]},wallet}));
+ assert.throws(()=>verifyBootstrapSnapshots({identity,policyId,policy:{...policy,rules:[{name:"Unexpected permission",method:"eth_signTransaction",conditions:[],action:"ALLOW"}]},wallet}));
  assert.equal((await reconcilePrivyBootstrap({...args,fetchImpl:async()=>({ok:false,status:404})})).status,"bootstrap_reconciliation_blocked");
  let n=0;
  assert.equal((await reconcilePrivyBootstrap({...args,fetchImpl:async(url)=>({ok:true,text:async()=>JSON.stringify(url.includes("/policies/")?policy:{...wallet,id:++n===1?wallet.id:"different"})})})).status,"bootstrap_reconciliation_blocked");
