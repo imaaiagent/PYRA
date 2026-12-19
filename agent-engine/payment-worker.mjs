@@ -1,3 +1,11 @@
+import {runVersionedSchemaActivation} from "./protocol-fee-versioned-activation.mjs";
+import {runFrozenVersionedSchemaRelease} from "./protocol-fee-versioned-schema.mjs";
+import {observeVersionedPreflight} from "./protocol-fee-versioned-preflight.mjs";
+import {observeGenerationIncident} from "./protocol-fee-generation-incident.mjs";
+import {observeGenerationReadiness} from "./protocol-fee-generation-readiness.mjs";
+import {runGenerationSchemaActivation} from "./protocol-fee-generation-activation.mjs";
+import {runGenerationWorkerTick} from "./protocol-fee-generation-worker.mjs";
+import {runGenerationSchemaRelease} from "./protocol-fee-generation-schema.mjs";
 import {diagnoseHistoricalPrivyHandoff} from "./standard-privy-handoff.mjs";
 import {runCoordinatedPrivyPilot,reviewPrivyPilotBudget} from "./standard-privy-coordinated-pilot.mjs";
 import {inspectPrivyWorkerConfig} from "./standard-privy-worker-config-audit.mjs";
@@ -69,6 +77,18 @@ async function runDryRun(){
 for(const s of ["SIGINT","SIGTERM"])process.on(s,()=>{stop=true;});
 try{
  if((await provider.getNetwork()).chainId!==4663n)throw Error("Wrong chain");
+ // Explicit schema-only release. Default disabled. Do not enter the
+ // regular worker loop if the requested migration cannot be verified.
+ if(process.env.VERION_GENERATION_SCHEMA_INSTALL_ENABLED==="true"){
+  const schema=await runGenerationSchemaRelease({pool,provider,env:process.env});
+  console.log("VERION generation schema release",JSON.stringify(schema));
+  if(schema.status!=="generation_schema_installed_frozen")throw Error("Generation schema release blocked");
+ }
+ if(process.env.VERION_GENERATION_SCHEMA_ACTIVATE_ENABLED==="true"){
+  const activated=await runGenerationSchemaActivation({pool,provider,env:process.env});
+  console.log("VERION generation schema activation",JSON.stringify(activated));
+  if(activated.status!=="generation_schema_exact_job_activated")throw Error("Generation schema activation blocked");
+ }
  if(process.env.STANDARD_PRIVY_HISTORICAL_DIAGNOSTIC_ENABLED==="true")console.log("VERION Privy historical diagnostic",JSON.stringify(await diagnoseHistoricalPrivyHandoff({pool,provider})));
  if(process.env.STANDARD_PRIVY_WORKER_CONFIG_AUDIT_ENABLED==="true")console.log("VERION Privy worker config",JSON.stringify(inspectPrivyWorkerConfig(process.env,"payment")));
  // Opt-in observational check using existing Railway credentials. No AA
@@ -135,7 +155,44 @@ try{
 
  let nextCoordinatedPrivy=0,lastCoordinatedPrivyStatus="";
  if(process.env.STANDARD_PRIVY_PILOT_BUDGET_REVIEW_ENABLED==="true")console.log("VERION Privy pilot budget",JSON.stringify(await reviewPrivyPilotBudget({provider})));
+ if(process.env.VERION_GENERATION_READINESS_ENABLED==="true")console.log("VERION generation readiness",JSON.stringify(await observeGenerationReadiness({pool,provider:provider,role:"payment",env:process.env})));
+ if(process.env.VERION_VERSIONED_READINESS_ENABLED==="true"){
+  const readiness=await observeGenerationReadiness({pool,provider,role:"payment",env:process.env,versioned:true});
+  console.log("VERION versioned readiness",JSON.stringify(readiness));
+ }
+ // Activation independently obtains a fresh read-only observation while
+ // keeping the activation flag hidden only from that diagnostic gate.
+ if(process.env.VERION_VERSIONED_SCHEMA_ACTIVATE_ENABLED==="true"){
+  const readiness=await observeGenerationReadiness({pool,provider,role:"payment",env:{...process.env,VERION_VERSIONED_SCHEMA_ACTIVATE_ENABLED:"false",VERION_VERSIONED_READINESS_ENABLED:"true"},versioned:true});
+  const result=await runVersionedSchemaActivation({pool,provider,env:process.env,readiness});
+  console.log("VERION versioned schema activation",JSON.stringify(result));
+ }
+ if(process.env.VERION_GENERATION_INCIDENT_ENABLED==="true"||process.env.VERION_VERSIONED_INCIDENT_ENABLED==="true"){
+  const incident=await observeGenerationIncident({pool,provider,env:process.env});
+  console.log("VERION generation incident",JSON.stringify(incident));
+  if(process.env.VERION_VERSIONED_PREFLIGHT_ENABLED==="true"){
+   const preflight=await observeVersionedPreflight({pool,provider,env:process.env,incident});
+   console.log("VERION versioned preflight",JSON.stringify(preflight));
+   if(process.env.VERION_VERSIONED_SCHEMA_INSTALL_ENABLED==="true"){
+    const result=await runFrozenVersionedSchemaRelease({pool,provider,env:process.env,preflight});
+    console.log("VERION versioned frozen schema release",JSON.stringify(result));
+   }
+  }
+ }
+ let nextGenerationTick=0,lastGenerationStatus="",generationDispatchHalted=false;
  while(!stop){
+ if((process.env.VERION_GENERATION_WORKER_ENABLED==="true"||process.env.VERION_VERSIONED_WORKER_ENABLED==="true")&&!generationDispatchHalted&&Date.now()>=nextGenerationTick){
+  nextGenerationTick=Date.now()+5000;
+  const result=await runGenerationWorkerTick({pool,provider:provider,role:"payment",env:process.env,versioned:process.env.VERION_VERSIONED_WORKER_ENABLED==="true"});
+  const safeStage=["configuration","locked_review","credential_review","attempt","signing","hash","broadcast"].includes(result.stage)?result.stage:"";
+  const allowedReview=["disabled","live_candidate_review_blocked","live_review_budget_blocked","live_review_quote_blocked"],allowedStage=["configuration","contract","journal","provider","evidence_and_budget","quote","journal_binding","gate","authorization","chain","simulation_and_freshness","wallet_snapshot","route_simulation","node_components","base_fee_comparison","native_estimate","final_freshness","fee_budget"];
+  const details={stage:safeStage,reviewStatus:allowedReview.includes(result.reviewStatus)?result.reviewStatus:null,reviewStage:allowedStage.includes(result.reviewStage)?result.reviewStage:null,quoteStatus:["disabled","exact_fee_quote_blocked","exact_fee_budget_blocked"].includes(result.quoteStatus)?result.quoteStatus:null,quoteStage:allowedStage.includes(result.quoteStage)?result.quoteStage:null};
+  const diagnosticStatus=result.status+":"+JSON.stringify(details);
+  if(diagnosticStatus!==lastGenerationStatus){console.log("VERION generation worker:",result.status,JSON.stringify(details));lastGenerationStatus=diagnosticStatus;}
+  // A failed one-shot is terminal for this process, even before a durable
+  // attempt. Restart/activation requires a separate reviewed release.
+  if(["one_shot_blocked","attempt_manual_review","hash_recorded_manual_receipt_review","existing_attempt_manual_review"].includes(result.status)){generationDispatchHalted=true;console.log("VERION generation dispatch halted; reconcile before release");}
+ }
  if(process.env.STANDARD_PRIVY_COORDINATED_PILOT_ENABLED==="true"&&Date.now()>=nextCoordinatedPrivy){
  nextCoordinatedPrivy=Date.now()+5000;
  const result=await runCoordinatedPrivyPilot({pool,provider:provider,role:"payment"});

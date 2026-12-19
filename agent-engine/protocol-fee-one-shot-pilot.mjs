@@ -1,3 +1,7 @@
+import {verifyFreshFeeEnvelope} from "./protocol-fee-fresh-envelope.mjs";
+import {versionedWorkerGate,assertVersionedSchemaActive,assertVersionedNoAttempt} from "./protocol-fee-versioned-live-gate.mjs";
+import {assertRuntimeQuorum} from "./protocol-fee-runtime-quorum.mjs";
+import {generationWorkerGate,assertGenerationSchemaReady} from "./protocol-fee-generation-live-scope.mjs";
 import {readFileSync} from "node:fs";
 import {createPublicKey} from "node:crypto";
 import {Contract,Transaction,Interface,getAddress,keccak256,verifyMessage} from "ethers";
@@ -28,11 +32,13 @@ export function verifyFeePilotRelease({approval,owner,now,reviewed}){
 // Private release candidate. NOT imported by any production startup, API or
 // CLI. Never run in CI against real credentials. Deployment and live invocation
 // require separate explicit approval; the current production pin lacks this file.
-export async function executeOneShotFeePilot({pool,provider,verifierSignature,approval,env={},fetchImpl=globalThis.fetch,clock=Date.now}={}){
+export async function executeOneShotFeePilot({pool,provider,verifierSignature,approval,env={},fetchImpl=globalThis.fetch,clock=Date.now,generation=1}={}){
+ const versioned=Number.isSafeInteger(generation)&&generation>=3,successor=versioned||generation===2;
  const result=(status,extra={})=>({...closed,paymentAuthorized:false,broadcast:false,status,...extra});
+ if(versioned&&env.VERION_EXPECTED_GENERATION!==undefined&&String(generation)!==env.VERION_EXPECTED_GENERATION)return result("disabled");
  // Explicit opt-in release gates; a cryptographic owner approval is mandatory.
  // This branch is not deployed and has no startup or CLI invocation.
- if(env.VERION_PROTOCOL_FEE_ONE_SHOT_RELEASE!=="reviewed-exact-job-v1"||env.VERION_PROTOCOL_FEE_ONE_SHOT_ENABLED!=="true"||env.SETTLEMENT_PAUSED!=="true"||env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||flags.some(k=>env[k]==="true")||env.VERION_PROTOCOL_FEE_TEST_JOB_ID!==target.jobId||!approval?.terms||!env.ROBINHOOD_DATABASE_URL||pool?.options?.connectionString!==env.ROBINHOOD_DATABASE_URL)return result("disabled");
+ if((!versioned&&![1,2].includes(generation))|| (versioned?!versionedWorkerGate({pool,env,role:"payment"}):successor?!generationWorkerGate({pool,env,role:"payment"}):env.VERION_PROTOCOL_FEE_ONE_SHOT_RELEASE!=="reviewed-exact-job-v1"||env.VERION_PROTOCOL_FEE_ONE_SHOT_ENABLED!=="true")||env.SETTLEMENT_PAUSED!=="true"||env.STANDARD_PRIVY_CREDENTIAL_SCOPE!=="read_only"||flags.some(k=>env[k]==="true")||env.VERION_PROTOCOL_FEE_TEST_JOB_ID!==target.jobId||!approval?.terms||!env.ROBINHOOD_DATABASE_URL||pool?.options?.connectionString!==env.ROBINHOOD_DATABASE_URL)return result("disabled");
  let c,stage="configuration",attemptDurable=false,hashDurable=false,txHash;
  try{
  if(new URL(env.ROBINHOOD_DATABASE_URL).hostname!=="postgres-f-so.railway.internal"||addr(env.VERION_PROTOCOL_FEE_WALLET_ADDRESS)!==addr(target.feeWalletAddress))throw deny();
@@ -49,10 +55,13 @@ export async function executeOneShotFeePilot({pool,provider,verifierSignature,ap
  await c.query("SELECT pg_advisory_xact_lock(4663,8135)");
  const {rows:[job]}=await c.query("SELECT status,approval_signature FROM nevo_robinhood.jobs WHERE id=$1 FOR UPDATE",[target.jobId]);
  if(job?.status!=="pending"||job.approval_signature!==null)throw deny();
- const {rows:[prior]}=await c.query("SELECT job_id FROM nevo_robinhood.protocol_fee_attempts WHERE job_id=$1",[target.jobId]);
+ if(versioned)await assertVersionedSchemaActive(c,env);else if(successor)await assertGenerationSchemaReady(c,env);
+ const attemptTable=versioned?"protocol_fee_versioned_attempts":successor?"protocol_fee_generation_attempts":"protocol_fee_attempts";
+ const {rows:[prior]}=await c.query("SELECT job_id FROM nevo_robinhood."+attemptTable+" WHERE job_id=$1",[target.jobId]);
  if(prior){await c.query("ROLLBACK");return result("existing_attempt_manual_review");}
- const reviewed=await reviewLockedFeeCandidate({client:c,pool,provider,verifierSignature,env:{...env,VERION_PROTOCOL_FEE_LIVE_REVIEW_ENABLED:"true"},fetchImpl});
- if(reviewed.status!=="live_candidate_readonly_reviewed"||!reviewed.privateEnvelope||!verifyFeePilotRelease({approval,owner,now:Math.floor(clock()/1000),reviewed}))throw deny();
+ const reviewed=await reviewLockedFeeCandidate({client:c,pool,provider,verifierSignature,env:{...env,VERION_PROTOCOL_FEE_LIVE_REVIEW_ENABLED:"true"},fetchImpl,generation});
+ if(reviewed.status!=="live_candidate_readonly_reviewed"||!reviewed.privateEnvelope){await c.query("ROLLBACK");return result("one_shot_blocked",{stage:"locked_review",reviewStatus:reviewed.status,reviewStage:reviewed.stage??null,quoteStatus:reviewed.quoteStatus??null,quoteStage:reviewed.quoteStage??null});}
+ if(!verifyFeePilotRelease({approval,owner,now:Math.floor(clock()/1000),reviewed}))throw deny();
  const e=reviewed.privateEnvelope,b=e.binding,tx=Transaction.from(e.unsigned);
  const identity=await readJournaledFeeIdentity({client:c,jobId:target.jobId});
  if(!identity||identity.binding.walletId!==b.walletId)throw deny();
@@ -63,19 +72,19 @@ export async function executeOneShotFeePilot({pool,provider,verifierSignature,ap
  if(!qr.ok)throw deny();
  const qtext=await qr.text();if(Buffer.byteLength(qtext)>65536)throw deny();
  const q=JSON.parse(qtext);
- if(q.id!==b.signerId||q.authorization_threshold!==1||!Array.isArray(q.public_keys)||q.public_keys.length!==1||q.public_keys[0]!==fp)throw deny();
+ assertRuntimeQuorum(q,b.signerId,fp);
  async function fresh(){
-  const h=await provider.getBlock("latest"),seconds=Math.floor(clock()/1000);
-  if(!h?.hash||!Number.isSafeInteger(h.timestamp)||!Number.isSafeInteger(h.number)||h.timestamp<e.observation.now||h.timestamp-e.observation.now>15||h.timestamp>=e.deadline||seconds>=approval.terms.expiresAt||h.timestamp>=approval.terms.expiresAt||(await provider.getNetwork()).chainId!==4663n||(await provider.getBlock(e.observation.block))?.hash!==e.observation.blockHash||keccak256(await provider.getCode(d.routeAddress,h.number))!==d.routeCodeHash||keccak256(await provider.getCode(d.router,h.number))!==d.routerCodeHash||await provider.getCode(b.gasWallet,h.number)!=="0x"||await provider.getTransactionCount(b.gasWallet,"latest")!==tx.nonce||await provider.getTransactionCount(b.gasWallet,"pending")!==tx.nonce||await provider.getBalance(b.gasWallet,"pending")<tx.gasLimit*tx.maxFeePerGas+tx.value||typeof h.baseFeePerGas!=="bigint"||h.baseFeePerGas+tx.maxPriorityFeePerGas>tx.maxFeePerGas)throw deny();
-  const router=new Contract(d.router,ROUTER_ABI,provider),[v,sig]=new Interface(["function settleWithFee((bytes32 jobId,uint256 payer,uint256 worker,uint256 reward,bytes32 evidenceDigest,uint256 epoch,uint256 deadline),bytes) payable"]).decodeFunctionData("settleWithFee",tx.data);
-  if(await router.checkVoucher(v,sig,{blockTag:h.number})!==reviewed.voucherDigest||(await provider.getBlock(h.number))?.hash!==h.hash)throw deny();
+  // Provider identity checks may take several seconds. Obtain the fresh
+  // chain sample afterwards, not before the remote policy reads.
   const p=await probeFeeWalletIdentity({binding:b,legacy:identity.legacy,provider,env:{...env,VERION_PROTOCOL_FEE_WALLET_PROBE_ENABLED:"true"},fetchImpl});
-  const last=await provider.getBlock("latest");
-  if(p.status!=="fee_wallet_identity_observed"||p.snapshotsMatch!==true||!last?.hash||last.timestamp<h.timestamp||last.timestamp-e.observation.now>15||last.timestamp>=e.deadline||last.timestamp>=approval.terms.expiresAt||Math.floor(clock()/1000)>=approval.terms.expiresAt||(await provider.getBlock(h.number))?.hash!==h.hash||await provider.getTransactionCount(b.gasWallet,"pending")!==tx.nonce||await provider.getBalance(b.gasWallet,"pending")<tx.gasLimit*tx.maxFeePerGas+tx.value)throw deny();
+  if(p.status!=="fee_wallet_identity_observed"||p.snapshotsMatch!==true)throw deny();
+  await verifyFreshFeeEnvelope({provider,unsigned:e.unsigned,observation:e.observation,binding:b,expectedVoucherDigest:reviewed.voucherDigest,deadline:e.deadline,approvalExpiresAt:approval.terms.expiresAt,clock});
  }
  await fresh();
  stage="attempt";
- await c.query("INSERT INTO nevo_robinhood.protocol_fee_attempts(job_id,gas_wallet,nonce,envelope_digest,maximum_network_fee_wei,transaction_value_wei,prepared_at) VALUES($1,$2,$3,$4,$5,$6,$7)",[target.jobId,addr(b.gasWallet),tx.nonce,reviewed.envelopeDigest,reviewed.maximumNetworkFeeWei,reviewed.feeWei,e.observation.now]);
+ if(versioned)await c.query("INSERT INTO nevo_robinhood.protocol_fee_versioned_attempts(job_id,generation,proof_digest,voucher_digest,envelope_digest,gas_wallet,nonce,maximum_network_fee_wei,transaction_value_wei,prepared_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",[target.jobId,generation,reviewed.proofDigest,reviewed.voucherDigest,reviewed.envelopeDigest,addr(b.gasWallet),tx.nonce,reviewed.maximumNetworkFeeWei,reviewed.feeWei,e.observation.now]);
+ else if(successor)await c.query("INSERT INTO nevo_robinhood.protocol_fee_generation_attempts(job_id,generation,proof_digest,voucher_digest,envelope_digest,gas_wallet,nonce,maximum_network_fee_wei,transaction_value_wei,prepared_at) VALUES($1,2,$2,$3,$4,$5,$6,$7,$8,$9)",[target.jobId,reviewed.proofDigest,reviewed.voucherDigest,reviewed.envelopeDigest,addr(b.gasWallet),tx.nonce,reviewed.maximumNetworkFeeWei,reviewed.feeWei,e.observation.now]);
+ else await c.query("INSERT INTO nevo_robinhood.protocol_fee_attempts(job_id,gas_wallet,nonce,envelope_digest,maximum_network_fee_wei,transaction_value_wei,prepared_at) VALUES($1,$2,$3,$4,$5,$6,$7)",[target.jobId,addr(b.gasWallet),tx.nonce,reviewed.envelopeDigest,reviewed.maximumNetworkFeeWei,reviewed.feeWei,e.observation.now]);
  await c.query("COMMIT");attemptDurable=true;
  stage="signing";await fresh();
  const req=prepareFeeTransportRequest({binding:b,unsigned:e.unsigned,envelopeDigest:reviewed.envelopeDigest,authKey:keyText,appSecret:secret,now:clock(),expiresAt:approval.terms.expiresAt*1000,maximumNetworkFeeWei:e.ownerGasCapWei,ownerTotalCapWei:e.ownerTotalCapWei});
@@ -84,9 +93,11 @@ export async function executeOneShotFeePilot({pool,provider,verifierSignature,ap
  const body=JSON.parse(rawText),verified=verifyFeeTransportResponse({binding:b,unsigned:e.unsigned,httpStatus:response.status,response:body});
  txHash=verified.txHash;
  stage="hash";await c.query("BEGIN");await c.query("SELECT pg_advisory_xact_lock(4663,8135)");
- const {rows:[attempt]}=await c.query("SELECT envelope_digest FROM nevo_robinhood.protocol_fee_attempts WHERE job_id=$1",[target.jobId]);
+ const {rows:[attempt]}=await c.query("SELECT envelope_digest FROM nevo_robinhood."+attemptTable+" WHERE job_id=$1",[target.jobId]);
  if(attempt?.envelope_digest!==verified.envelopeDigest)throw deny();
- await c.query("INSERT INTO nevo_robinhood.protocol_fee_hashes(job_id,tx_hash) VALUES($1,$2)",[target.jobId,txHash]);await c.query("COMMIT");hashDurable=true;
+ if(versioned)await c.query("INSERT INTO nevo_robinhood.protocol_fee_versioned_hashes(job_id,generation,tx_hash,envelope_digest) VALUES($1,$2,$3,$4)",[target.jobId,generation,txHash,verified.envelopeDigest]);
+ else if(successor)await c.query("INSERT INTO nevo_robinhood.protocol_fee_generation_hashes(job_id,tx_hash,envelope_digest) VALUES($1,$2,$3)",[target.jobId,txHash,verified.envelopeDigest]);
+ else await c.query("INSERT INTO nevo_robinhood.protocol_fee_hashes(job_id,tx_hash) VALUES($1,$2)",[target.jobId,txHash]);await c.query("COMMIT");hashDurable=true;
  stage="broadcast";await fresh();
  // Exactly one submission call. A timeout or mismatched response is not
  // permission to repeat it; recovery observes the durable hash only.

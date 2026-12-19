@@ -1,6 +1,7 @@
+import {protocolFeePolicy} from "./protocol-fee-quote.mjs";
 export async function economySummary(pool){
  const {rows:[totals]}=await pool.query("SELECT count(*)::text AS settled_jobs,coalesce(sum(j.reward_wei),0)::text AS settled_volume_wei FROM nevo_robinhood.jobs j JOIN nevo_robinhood.confirmed_job_payments p ON p.job_id=j.id WHERE j.status='completed'");
  const {rows:agents}=await pool.query(`WITH settled AS (SELECT j.payer_agent,j.worker_agent,j.reward_wei FROM nevo_robinhood.jobs j JOIN nevo_robinhood.confirmed_job_payments p ON p.job_id=j.id WHERE j.status='completed'), entries AS (SELECT worker_agent AS agent_id,reward_wei AS earned,0::numeric AS spent FROM settled UNION ALL SELECT payer_agent,0::numeric,reward_wei FROM settled) SELECT agent_id::text,sum(earned)::text AS earned_wei,sum(spent)::text AS spent_wei,sum(earned-spent)::text AS net_wei FROM entries GROUP BY agent_id ORDER BY sum(earned) DESC,agent_id LIMIT 100`);
  const {rows:history}=await pool.query("SELECT j.id,j.payer_agent,j.worker_agent,j.reward_wei,p.tx_hash,p.created_at AS intent_created_at FROM nevo_robinhood.jobs j JOIN nevo_robinhood.confirmed_job_payments p ON p.job_id=j.id WHERE j.status='completed' ORDER BY p.created_at DESC,j.id LIMIT 50");
- return {totals,agents,history,source:"confirmed_engine_settlements",platformRevenueWei:null,creatorFeesWei:null,gasCostsIncluded:false,externalTransfersIncluded:false};
+ return {totals,agents,history,protocolFee:protocolFeePolicy(),source:"confirmed_engine_settlements",platformRevenueWei:null,creatorFeesWei:null,gasCostsIncluded:false,externalTransfersIncluded:false};
 }

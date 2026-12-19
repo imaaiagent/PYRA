@@ -58,6 +58,34 @@ BEGIN
  IF to_regclass('nevo_robinhood.privy_execution_receipts') IS NOT NULL THEN
  stmt:=stmt||$sql$ AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.privy_execution_receipts p WHERE p.job_id=o.job_id OR p.tx_hash=o.tx_hash)$sql$;
  END IF;
+ IF to_regclass('nevo_robinhood.protocol_fee_generation_outcomes') IS NOT NULL THEN
+ stmt:=stmt||$sql$
+ UNION ALL SELECT o.job_id,o.tx_hash,o.created_at FROM nevo_robinhood.protocol_fee_generation_outcomes o JOIN nevo_robinhood.jobs j ON j.id=o.job_id
+ JOIN nevo_robinhood.protocol_fee_generation_cutovers c ON c.job_id=o.job_id AND c.successor_proof_digest=o.proof_digest
+ WHERE o.status='confirmed' AND j.status='completed'
+ AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents p WHERE p.job_id=o.job_id OR p.tx_hash=o.tx_hash)
+ AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts p WHERE p.job_id=o.job_id OR p.tx_hash=o.tx_hash)
+ AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.router_intents p WHERE p.job_id=o.job_id OR p.tx_hash=o.tx_hash)
+ AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_outcomes p WHERE p.job_id=o.job_id OR p.tx_hash=o.tx_hash)$sql$;
+ IF to_regclass('nevo_robinhood.privy_execution_receipts') IS NOT NULL THEN
+ stmt:=stmt||$sql$ AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.privy_execution_receipts p WHERE p.job_id=o.job_id OR p.tx_hash=o.tx_hash)$sql$;
+ END IF;
+ END IF;
+ IF current_database()='verion_coordination_test' AND to_regclass('nevo_robinhood.protocol_fee_versioned_outcomes') IS NOT NULL THEN
+ stmt:=stmt||$sql$
+ UNION ALL SELECT o.job_id,o.tx_hash,o.created_at FROM nevo_robinhood.protocol_fee_versioned_outcomes o JOIN nevo_robinhood.jobs j ON j.id=o.job_id
+ JOIN nevo_robinhood.protocol_fee_versioned_attempts a ON a.job_id=o.job_id AND a.generation=o.generation AND a.proof_digest=o.proof_digest
+ JOIN nevo_robinhood.protocol_fee_current_authorization c ON c.job_id=o.job_id AND c.generation=o.generation AND c.proof_digest=o.proof_digest
+ WHERE o.status='confirmed' AND j.status='completed'
+ AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.payment_intents p WHERE p.job_id=o.job_id OR p.tx_hash=o.tx_hash)
+ AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.local_settlement_attempts p WHERE p.job_id=o.job_id OR p.tx_hash=o.tx_hash)
+ AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.router_intents p WHERE p.job_id=o.job_id OR p.tx_hash=o.tx_hash)
+ AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_outcomes p WHERE p.job_id=o.job_id OR p.tx_hash=o.tx_hash)
+ AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.protocol_fee_generation_outcomes p WHERE p.job_id=o.job_id OR p.tx_hash=o.tx_hash)$sql$;
+ IF to_regclass('nevo_robinhood.privy_execution_receipts') IS NOT NULL THEN
+ stmt:=stmt||$sql$ AND NOT EXISTS(SELECT 1 FROM nevo_robinhood.privy_execution_receipts p WHERE p.job_id=o.job_id OR p.tx_hash=o.tx_hash)$sql$;
+ END IF;
+ END IF;
  EXECUTE stmt;
 END; $view$;
 SELECT nevo_robinhood.refresh_protocol_fee_payment_view();

@@ -1,7 +1,7 @@
 import {formatEther,formatUnits} from "ethers";
 import {jobUuid,jobType,isResearchTrial} from "./job-lifecycle.js";
 export const hasJobResult=j=>j?.has_result===true||!!j?.result?.result;
-export const hasVerifiedResult=j=>hasJobResult(j)&&j.evidence_status==="verified";
+export const hasVerifiedResult=j=>hasJobResult(j)&&j.evidence_status==="verified"&&(!j.result?.result||(typeof j.result.digest==="string"&&/^[a-f0-9]{64}$/i.test(j.result.digest)&&j.evidence_result_digest===j.result.digest));
 const clean=v=>v==null?"Unavailable":String(v).replace(/[\r\n\t]+/g," ").replace(/[\u0000-\u001f\u007f]/g,"");
 const time=v=>{if(v==null)return "Unavailable";const d=new Date(v);return Number.isFinite(d.getTime())?d.toISOString():"Unavailable";};
 const amount=v=>{try{return formatEther(v)+" ETH";}catch{return "Unavailable";}};
@@ -82,6 +82,11 @@ const types={
  wallet_balance_report:{title:"Wallet balance report",fields:r=>[["Wallet",r.address],["From block",r.fromBlock],["From block hash",r.fromBlockHash],["To block",r.toBlock],["To block hash",r.toBlockHash],["Starting balance",amount(r.startBalanceWei)],["Ending balance",amount(r.endBalanceWei)],["Net balance change",amount(r.netChangeWei)]],note:"Net balance change is not a breakdown of transfers or trading profit."},
  token_supply_report:{title:"Token supply report",fields:r=>[["Token contract",r.token],["Name",r.name],["Symbol",r.symbol],["Decimals",r.decimals],["Total supply",supply(r)],["Raw supply",r.totalSupplyRaw],["Block",r.blockNumber],["Block hash",r.blockHash],["Contract fingerprint",r.contractCodeSha256]],note:"Read-only research trial; no payment. Total supply is not circulating supply, price, market cap or safety assessment."}
 };
+export function jobReportSummary(job){
+ const r=job?.result?.result,type=jobType(job);
+ if(!jobUuid(job?.id)||!r||r.type!==type||!Object.hasOwn(types,type)||typeof job.result.digest!=="string"||!/^[a-f0-9]{64}$/i.test(job.result.digest))return null;
+ const spec=types[type];return {title:spec.title,fields:spec.fields(r),note:spec.note,verified:hasVerifiedResult(job)};
+}
 export function buildJobReport(job){
  const r=job?.result?.result,type=jobType(job);
  if(!jobUuid(job?.id)||!r||r.type!==type||!Object.hasOwn(types,type)||typeof job.result.digest!=="string"||!/^[a-f0-9]{64}$/i.test(job.result.digest))return null;

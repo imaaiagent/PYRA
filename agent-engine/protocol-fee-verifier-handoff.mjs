@@ -1,3 +1,4 @@
+import {assertLegacyFeeGeneration} from "./protocol-fee-generation-fence.mjs";
 import {createPublicKey,createPrivateKey,publicEncrypt,privateDecrypt,createHash,constants} from "node:crypto";
 import {getAddress,verifyTypedData,verifyMessage,Wallet} from "ethers";
 import {feeRouteIdentity as d} from "./protocol-fee-release.mjs";
@@ -53,6 +54,7 @@ export async function issueReviewedFeeHandoff({pool,provider,approval,env={}}={}
  if(!a||Object.keys(approval).sort().join(",")!=="signature,terms"||addr(verifyMessage(feePilotReleaseMessage(a),approval.signature))!==addr(env.ROUTER_TEST_OWNER))throw deny();
  c=await pool.connect();await c.query("BEGIN");await c.query("SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='15s'");await c.query("SELECT pg_advisory_xact_lock(4663,8135)");
  const jobId=target.jobId;
+ await assertLegacyFeeGeneration({client:c,jobId});
  const {rows:[j]}=await c.query("SELECT status,approval_signature FROM nevo_robinhood.jobs WHERE id=$1 FOR UPDATE",[jobId]);
  const {rows:[r]}=await c.query("SELECT * FROM nevo_robinhood.protocol_fee_reservations WHERE job_id=$1",[jobId]);
  const {rows:[attempt]}=await c.query("SELECT job_id FROM nevo_robinhood.protocol_fee_attempts WHERE job_id=$1",[jobId]);

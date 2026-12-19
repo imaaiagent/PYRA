@@ -1,0 +1,17 @@
+# Archived settlement investigation and release boundary
+
+This diagnostic is not a payment release. Keep settlement paused and both browser intake and generation worker disabled.
+
+1. Create or reuse a Robinhood Chain MAINNET Alchemy application with archive access (chain ID 4663). Official reference: https://docs.robinhood.com/chain/connecting/
+2. Set `VERION_ARCHIVE_RPC_URL` only on the existing payment worker, as a secret; do not send its value in chat, commits, logs or screenshots. Keep `ROBINHOOD_RPC_URL` unchanged.
+3. Set `VERION_GENERATION_INCIDENT_ENABLED=true` and keep `VERION_GENERATION_WORKER_ENABLED=false`, `VERION_FEE_RECOVERY_AUTHORIZATION_ENABLED=false`, `SETTLEMENT_PAUSED=true`, `PAYMENT_EXECUTION_ENABLED=false`, `SETTLEMENT_EXECUTION_ENABLED=false`. Optional `VERION_ARCHIVE_INCIDENT_BLOCK=140289894` pins the previously observed voucher issuance block; timestamp and successor block are checked.
+4. Deploy only after the branch CI succeeds. Check the sanitized incident log: canonical chain and hash agreement, no attempts/hashes, expired voucher, historical reader archive, state identity, voucher simulation and both gas estimates. No raw key, signature, calldata or provider error body should appear.
+5. An archive result is historical evidence only. Do not turn on native-estimate release, fresh intake or worker execution on the strength of this diagnostic.
+
+The old pilot remains fenced. Production schema currently permits a single Generation 2 authorization, so another signature cannot be recorded safely without a new reviewed lifecycle migration. Do not delete the existing proposal, authorization or voucher, reset a nonce, or bypass the fence. Before a general release, replace per-job single-successor storage with append-only versioned authorizations, a database-enforced current-version fence, immutable attempts, and exactly-once receipt accounting. Require a fresh canonical no-attempt/no-hash/zero-nonce observation and fresh owner proof for a new authorization; any observed attempt or uncertain dispatch routes to reconciliation instead. Never issue an executable voucher before owner approval merely to obtain a gas estimate.
+
+## Observed incident, 17 December 2026
+
+Production archive diagnostic matched block 140289894 and validated the expired voucher and fee-route simulation. Both estimators reported 305944 gas units; NodeInterface reported 20370000 wei base fee, versus 20308000 wei in the block header. This reproduces the strict-equality quote rejection in historical state, not the original live failure stack. The padded limit is 367133; using the higher sample with 25% headroom costs 9348124012500 wei before priority fee, below the original 10000000000000 wei cap. The maximum affordable per-gas value is 27238085 wei. The headroom leaves at most 1775585 wei for priority fee under that cap. These are historical calculations, not a current quote.
+
+The candidate flag VERION_PROTOCOL_FEE_BASE_FEE_DRIFT_ENABLED is deliberately not set. Exact equality remains default. The proposed bounded discrepancy threshold is 1%, using the larger positive sample, both estimates, unchanged nonce and full fee budget checks; a higher latest base fee rejects the quote. Review this policy and validate on fresh canonical data before any release. Do not activate execution while the previous generation has expired or reuse an expired approval. Lifecycle migration remains outstanding.
