@@ -50,3 +50,48 @@ test("journal scope cannot substitute job, evidence, owner, or pending nonce",as
   assert.throws(()=>bindJournaledJobReview({...args,sessionOwner:Wallet.createRandom().address}));
  }
 });
+
+import {PAYMENT_CONFLICT_TABLES,classifyPlanningConflicts,observePlanningConflicts,projectJobPaymentPlan,classifyWalletPlanningBatch,readMultiJobPaymentPlan} from "./multi-job-payment-plan.mjs";
+test("multi-job public-safe plans preserve distinct owners, agents, rewards and nonzero nonces",async()=>{
+ const a=await fixture(1),b=await fixture(2);
+ for(const f of [a,b]){
+  const s=f.scope,plan=projectJobPaymentPlan({review:f.p,scope:s,owner:s.binding.owner,now:f.now});
+  assert.equal(plan.status,"job_payment_plan_review_only");
+  assert.equal(plan.jobId,s.binding.jobId);assert.equal(plan.nonce,s.nonce);
+  assert.equal(plan.rewardWei,s.binding.rewardWei);assert.equal(plan.feeWei,s.binding.feeWei);
+  assert.equal(plan.maxTotalWei,s.maxTotalWei);
+  for(const k of ["paymentAuthorized","broadcast","retryAllowed","executionReady","collectionEnabled"])assert.equal(plan[k],false);
+  for(const k of ["binding","legacy","signature","proofDigest","voucherDigest","walletId","policyId","gasWallet","ownerReview"])assert.equal(Object.hasOwn(plan,k),false);
+  assert.throws(()=>projectJobPaymentPlan({review:f.p,scope:s,owner:Wallet.createRandom().address,now:f.now}));
+  assert.throws(()=>projectJobPaymentPlan({review:{...f.p,terms:{...f.p.terms,maxTotalWei:"1"}},scope:s,owner:s.binding.owner,now:f.now}));
+  assert.throws(()=>projectJobPaymentPlan({review:f.p,scope:s,owner:s.binding.owner,now:s.deadline}));
+ }
+ assert.throws(()=>projectJobPaymentPlan({review:a.p,scope:b.scope,owner:b.scope.binding.owner,now:b.now}));
+});
+test("multi-job planning fences existing payment records and unknown journal state",async()=>{
+ const observations=PAYMENT_CONFLICT_TABLES.map(table=>({table,exists:false}));
+ assert.equal(classifyPlanningConflicts(observations).status,"no_payment_conflict_observed");
+ for(const table of PAYMENT_CONFLICT_TABLES){
+  const r=classifyPlanningConflicts(observations.map(o=>({...o,exists:o.table===table})));
+  assert.equal(r.status,"existing_payment_review_required");assert.equal(r.broadcast,false);
+ }
+ assert.throws(()=>classifyPlanningConflicts(observations.slice(1)));
+ assert.throws(()=>classifyPlanningConflicts([...observations.slice(1),observations[1]]));
+ const jobId=randomUUID(),calls=[];
+ const client={query:async(q,args)=>{calls.push(q);assert.deepEqual(args,[jobId]);return {rows:[{present:false}]};}};
+ assert.equal((await observePlanningConflicts(client,jobId)).status,"no_payment_conflict_observed");
+ assert.equal(calls.length,PAYMENT_CONFLICT_TABLES.length);assert.ok(calls.every(q=>q.startsWith("SELECT EXISTS")));
+ await assert.rejects(()=>observePlanningConflicts({query:async()=>({rows:[]})},jobId));
+ await assert.rejects(()=>observePlanningConflicts({query:async()=>{throw Error("relation missing");}},jobId));
+ const blocked=await readMultiJobPaymentPlan({jobId:"invalid",pool:{connect(){throw Error("unexpected");}}});
+ assert.equal(blocked.status,"job_payment_plan_unavailable");assert.equal(blocked.broadcast,false);
+});
+test("same-wallet jobs require serialization even when proposed nonces differ",()=>{
+ const wallet=Wallet.createRandom().address,other=Wallet.createRandom().address;
+ const entries=[{jobId:randomUUID(),wallet,nonce:4},{jobId:randomUUID(),wallet:wallet.toLowerCase(),nonce:5},{jobId:randomUUID(),wallet:other,nonce:4}];
+ const rows=classifyWalletPlanningBatch(entries);
+ assert.deepEqual(rows.map(r=>r.status),["wallet_serialization_required","wallet_serialization_required","isolated_wallet_plan_only"]);
+ assert.ok(rows.every(r=>r.paymentAuthorized===false&&r.broadcast===false&&r.retryAllowed===false));
+ assert.throws(()=>classifyWalletPlanningBatch([entries[0],entries[0]]));
+ assert.throws(()=>classifyWalletPlanningBatch([{...entries[0],nonce:-1}]));
+});
