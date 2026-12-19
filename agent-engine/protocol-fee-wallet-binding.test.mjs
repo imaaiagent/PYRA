@@ -40,3 +40,30 @@ test("probe is disabled unless explicitly read-only and paused",async()=>{
  }
  assert.equal(calls,0);
 });
+
+import {agentWalletSetupMessage,verifyAgentWalletSetup,planAgentJobPolicy,reviewAgentJobWallet} from "./agent-wallet-onboarding-review.mjs";
+test("agent wallet setup review is reusable across distinct jobs but each exact policy must be independently matched",async()=>{
+ const f=fixture(),now=1000,expiresAt=4600,identity=f.binding,legacy=f.legacy;
+ const signature=await f.owner.signMessage(agentWalletSetupMessage({identity,legacy,expiresAt}));
+ const setupInput={identity,legacy,sessionOwner:f.owner.address,expiresAt,signature};
+ const setup=verifyAgentWalletSetup({...setupInput,now});
+ assert.equal(setup.status,"agent_wallet_setup_reviewed_only");assert.equal(setup.walletCreated,false);assert.equal(setup.paymentAuthorized,false);
+ const job={id:identity.jobId,payer_agent:identity.agentId,worker_agent:"1",reward_wei:identity.rewardWei,status:"pending",approval_signature:null};
+ const other={...job,id:"81000000-0000-4000-8000-000000000100",worker_agent:"3",reward_wei:"20000000000000"};
+ const plan=planAgentJobPolicy({setup,job,now}),plan2=planAgentJobPolicy({setup,job:other,now});
+ assert.equal(plan.feeWei,"20000000000");assert.equal(plan2.feeWei,"40000000000");assert.equal(plan.policy.rules[0].conditions[2].value,plan.feeWei);assert.equal(plan2.policy.rules[0].conditions[2].value,plan2.feeWei);
+ const reviewed=reviewAgentJobWallet({setupInput,job,policy:f.policy,wallet:f.wallet,now});
+ assert.equal(reviewed.binding.jobId,job.id);assert.equal(reviewed.binding.gasWallet,identity.gasWallet.toLowerCase());assert.equal(reviewed.providerEnforcementVerified,false);
+ assert.throws(()=>reviewAgentJobWallet({setupInput,job:other,policy:f.policy,wallet:f.wallet,now}));
+ const policy2={...f.policy,id:"new-exact-policy",rules:plan2.policy.rules},wallet2={...f.wallet,policy_ids:[policy2.id],additional_signers:[{signer_id:identity.signerId,override_policy_ids:[policy2.id]}]};
+ const next=reviewAgentJobWallet({setupInput,job:other,policy:policy2,wallet:wallet2,now});
+ assert.equal(next.binding.jobId,other.id);assert.equal(next.binding.walletId,reviewed.binding.walletId);
+ for(const o of [setup,plan,plan2,reviewed,next])for(const k of ["paymentAuthorized","broadcast","walletCreated","policyChanged","fundingAuthorized","retryAllowed"])assert.equal(o[k],false);
+ // The setup signature is not a per-job fee identity signature.
+ assert.throws(()=>verifyFeeWalletReview({binding:reviewed.binding,legacy,expiresAt:1240,now,signature}));
+ for(const patch of [{agentId:"99"},{owner:Wallet.createRandom().address},{walletId:legacy.walletId},{signerId:legacy.signerId},{gasWallet:legacy.gasWallet},{policyOwnerId:identity.signerId}])assert.throws(()=>verifyAgentWalletSetup({...setupInput,identity:{...identity,...patch},now}));
+ for(const patch of [{payer_agent:"99"},{worker_agent:identity.agentId},{status:"completed"},{approval_signature:"existing"},{reward_wei:"0"}])assert.throws(()=>planAgentJobPolicy({setup,job:{...job,...patch},now}));
+ assert.throws(()=>verifyAgentWalletSetup({...setupInput,now:expiresAt}));
+ assert.throws(()=>reviewAgentJobWallet({setupInput,job,policy:f.policy,wallet:{...f.wallet,policy_ids:[f.policy.id,"extra"]},now}));
+ assert.throws(()=>reviewAgentJobWallet({setupInput,job,policy:f.policy,wallet:{...f.wallet,exported_at:"2026-12-19"},now}));
+});
