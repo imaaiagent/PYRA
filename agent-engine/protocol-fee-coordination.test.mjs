@@ -14,7 +14,8 @@ import {activateFrozenGenerationSchema,runGenerationSchemaActivation} from "./pr
 import {recoveryAuthorizationAvailable} from "./protocol-fee-browser-authorization.mjs";
 import {persistReviewedFeeOutcome} from "./protocol-fee-accounting.mjs";
 import {generationSchemaStatements,installGenerationSchemaOnly,runGenerationSchemaRelease} from "./protocol-fee-generation-schema.mjs";
-import {Wallet,id} from "ethers";
+import {Wallet,id,Interface} from "ethers";
+import {readFeeRecoveryStatus} from "./protocol-fee-recovery-status.mjs";
 import {generateKeyPairSync} from "node:crypto";
 import {feeRouteIdentity as d} from "./protocol-fee-release.mjs";
 import {routerTypedData} from "./router-settlement.mjs";
@@ -597,6 +598,17 @@ test("additive generation review migration preserves legacy SQL guards and accou
     assert.equal((await lc.query("SELECT count(*)::int AS n FROM nevo_robinhood.confirmed_job_payments WHERE job_id=$1",[t.jobId])).rows[0].n,1);
     assert.equal((await lc.query("SELECT count(*)::int AS n FROM nevo_robinhood.revenue_receipts WHERE tx_hash=$1",[tx4])).rows[0].n,1);
     assert.equal((await lc.query("SELECT count(*)::int AS n FROM nevo_robinhood.protocol_fee_receipt_links WHERE job_id=$1",[t.jobId])).rows[0].n,1);
+    // Exercise the real read-model SQL against actual ledger rows in the
+    // disposable transaction. RPC and vault are intentionally synthetic.
+    const statusHead={number:300,timestamp:2300,hash:hash("status-head")};
+    const readClient={query:(q,params)=>{
+     if(q==="BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"||q==="ROLLBACK"||q.startsWith("SET LOCAL "))return Promise.resolve({rows:[]});
+     assert.match(q,/^SELECT /);return lc.query(q,params);
+    },release(){}};
+    const statusAbi=new Interface(["function settled(bytes32) view returns(bool)"]);
+    const statusProvider={getNetwork:async()=>({chainId:4663n}),getBlock:async n=>n===250?{number:250,hash:block4}:statusHead,call:async()=>statusAbi.encodeFunctionResult("settled",[true])};
+    const status=await readFeeRecoveryStatus({pool:{connect:async()=>readClient},provider:statusProvider,vault:{agents:async()=>({owner:owner.address})},sessionOwner:owner.address,jobId:t.jobId,env:{}});
+    assert.equal(status.state,"payment_confirmed");assert.equal(status.paymentConfirmed,true);assert.equal(status.receipt.txHash,tx4);assert.equal(status.receipt.rewardWei,t.rewardWei);assert.equal(status.receipt.feeWei,t.feeWei);assert.equal(status.authorizationAvailable,false);
    }finally{await lc.query("ROLLBACK");lc.release();}
    const take={...common,now:1323,env:{...env,STANDARD_PRIVY_HANDOFF_ROLE:"payment"},privateKey,quote:{gasLimit:"100000",maxFeePerGas:"10000000",maxPriorityFeePerGas:"1000000"},observation:{...envelopeObservation,now:1323}};
    const paymentRace=await Promise.all([consumeGenerationReviewVoucher(take),consumeGenerationReviewVoucher(take)]);
