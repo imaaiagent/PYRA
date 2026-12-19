@@ -102,3 +102,41 @@ test("wallet provisioning rehearsal binds owner and agent; deny-all policy prece
  assert.throws(()=>step(uncertain,"claim_wallet"));assert.throws(()=>step(uncertain,"observe_wallet",wo));
  assert.throws(()=>step(p,"observe_policy",po,1600));
 });
+
+import {bootstrapExternalId,buildBootstrapRequests,verifyBootstrapSnapshots,reconcilePrivyBootstrap} from "./privy-bootstrap-adapter.mjs";
+test("Privy bootstrap request contracts deny all and bind stable external IDs to distinct agents",()=>{
+ const f=fixture(),identity={appId:"fixture-app",agentId:"2",owner:f.owner.address,adminId:"fixture-admin"};
+ const plan=buildBootstrapRequests({...identity,policyId:"bootstrap-policy"});
+ assert.match(plan.externalId,/^[a-f0-9]{64}$/);
+ assert.equal(bootstrapExternalId({...identity,owner:Wallet.createRandom().address}),plan.externalId);
+ assert.notEqual(bootstrapExternalId({...identity,agentId:"3"}),plan.externalId);
+ assert.notEqual(bootstrapExternalId({...identity,appId:"another-app"}),plan.externalId);
+ assert.deepEqual(plan.policy.body.rules,[{name:"Deny all wallet actions",method:"*",action:"DENY",conditions:[]}]);
+ assert.deepEqual(plan.wallet.body.policy_ids,["bootstrap-policy"]);assert.deepEqual(plan.wallet.body.additional_signers,[]);
+ assert.equal(plan.wallet.body.owner_id,identity.adminId);assert.equal(plan.providerMutation,false);
+});
+test("Privy bootstrap reconciliation uses GET only, stable IDs and exact deny-all snapshots",async()=>{
+ const f=fixture(),identity={appId:"fixture-app",agentId:"2",owner:f.owner.address,adminId:"fixture-admin"},policyId="bootstrap-policy";
+ const plan=buildBootstrapRequests({...identity,policyId});
+ const policy={...plan.policy.body,id:policyId};
+ const wallet={...plan.wallet.body,id:"bootstrap-wallet",address:f.binding.gasWallet,exported_at:null,imported_at:null,archived_at:null};
+ const env={VERION_BOOTSTRAP_READONLY_ENABLED:"true",SETTLEMENT_PAUSED:"true",STANDARD_PRIVY_CREDENTIAL_SCOPE:"read_only",PAYMENT_EXECUTION_ENABLED:"false",SETTLEMENT_EXECUTION_ENABLED:"false",STANDARD_PRIVY_APP_ID:identity.appId,STANDARD_PRIVY_EXPECTED_POLICY_OWNER_ID:identity.adminId,STANDARD_PRIVY_READONLY_APP_SECRET:"fixture-only"};
+ const calls=[];
+ const fetchImpl=async(url,options)=>{
+  calls.push(url);assert.equal(options.method,"GET");assert.equal(options.redirect,"error");
+  assert.ok(url==="https://api.privy.io/v1/policies/"+policyId||url==="https://api.privy.io/v1/wallets/ext_wal_"+plan.externalId);
+  return {ok:true,text:async()=>JSON.stringify(url.includes("/policies/")?policy:wallet)};
+ };
+ const args={identity,policyId,env,fetchImpl};
+ const result=await reconcilePrivyBootstrap(args);
+ assert.equal(result.status,"bootstrap_reconciliation_observed");assert.equal(result.walletId,wallet.id);assert.equal(result.providerEnforcementVerified,false);assert.equal(result.providerMutation,false);assert.equal(calls.length,4);
+ for(const patch of [{SETTLEMENT_PAUSED:"false"},{STANDARD_PRIVY_CREDENTIAL_SCOPE:"write"},{VERION_BOOTSTRAP_READONLY_ENABLED:"false"},{PAYMENT_EXECUTION_ENABLED:"true"}]){
+  assert.equal((await reconcilePrivyBootstrap({...args,env:{...env,...patch}})).status,"bootstrap_reconciliation_blocked");
+ }
+ assert.equal(calls.length,4);
+ for(const patch of [{additional_signers:[{signer_id:"unexpected"}]},{policy_ids:["other"]},{external_id:"wrong"},{exported_at:"2026-12-19"},{owner_id:"other"}])assert.throws(()=>verifyBootstrapSnapshots({identity,policyId,policy,wallet:{...wallet,...patch}}));
+ assert.throws(()=>verifyBootstrapSnapshots({identity,policyId,policy:{...policy,rules:[{...policy.rules[0],action:"ALLOW"}]},wallet}));
+ assert.equal((await reconcilePrivyBootstrap({...args,fetchImpl:async()=>({ok:false,status:404})})).status,"bootstrap_reconciliation_blocked");
+ let n=0;
+ assert.equal((await reconcilePrivyBootstrap({...args,fetchImpl:async(url)=>({ok:true,text:async()=>JSON.stringify(url.includes("/policies/")?policy:{...wallet,id:++n===1?wallet.id:"different"})})})).status,"bootstrap_reconciliation_blocked");
+});
