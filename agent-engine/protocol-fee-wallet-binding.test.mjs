@@ -158,7 +158,7 @@ test("agent setup status never promotes historical wallet identity into live rea
  assert.throws(()=>projectAgentPaymentSetup({agentId,owner,legacy:null,feeReviews:[],settlementPaused:false}));
 });
 test("read-only setup API requires canonical owner, paused gates and a read-only database transaction",async()=>{
- const owner=Wallet.createRandom().address,head={number:100,hash:"fixture-head"};
+ const owner=Wallet.createRandom().address,head={number:100,hash:"0x"+"ab".repeat(32),timestamp:1700000000};
  const env={VERION_AGENT_PAYMENT_SETUP_READONLY_ENABLED:"true",SETTLEMENT_PAUSED:"true",PAYMENT_EXECUTION_ENABLED:"false",SETTLEMENT_EXECUTION_ENABLED:"false"};
  const provider={getNetwork:async()=>({chainId:4663n}),getBlock:async()=>head};
  const vault={getAddress:async()=>d.vault,agents:async()=>({owner})};
@@ -167,7 +167,7 @@ test("read-only setup API requires canonical owner, paused gates and a read-only
  const pool={connect:async()=>{connected++;return client;}};
  const args={pool,provider,vault,agentId:"2",sessionOwner:owner,env};
  const result=await readAgentPaymentSetup(args);
- assert.equal(result.status,"payment_setup_review_only");assert.equal(result.provisioningEnabled,false);
+ assert.equal(result.status,"payment_setup_review_only");assert.equal(result.provisioningEnabled,false);assert.equal(result.owner,owner.toLowerCase());assert.equal(result.feeWalletObservation.status,"not_recorded");assert.equal(result.feeWalletObservation.wallets.length,0);assert.equal(result.feeWalletObservation.paymentAuthorized,false);
  assert.equal(queries[0],"BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");assert.equal(queries.at(-1),"ROLLBACK");assert.equal(released,1);
  for(const patch of [{VERION_AGENT_PAYMENT_SETUP_READONLY_ENABLED:"false"},{SETTLEMENT_PAUSED:"false"},{PAYMENT_EXECUTION_ENABLED:"true"},{SETTLEMENT_EXECUTION_ENABLED:"true"}])await assert.rejects(()=>readAgentPaymentSetup({...args,env:{...env,...patch}}));
  await assert.rejects(()=>readAgentPaymentSetup({...args,sessionOwner:Wallet.createRandom().address}));
