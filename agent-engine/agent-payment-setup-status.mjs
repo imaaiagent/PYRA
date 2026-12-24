@@ -4,6 +4,7 @@ import {getAddress,ZeroAddress} from "ethers";
 import {feeRouteIdentity as d} from "./protocol-fee-release.mjs";
 import {readSettlementIdentity} from "./standard-settlement-identity.mjs";
 import {readJournaledFeeIdentity} from "./protocol-fee-wallet-journal.mjs";
+import {observeReviewedFeeWallets} from "./fee-wallet-readonly-observation.mjs";
 const closed=Object.freeze({paymentAuthorized:false,broadcast:false,retryAllowed:false,executionReady:false,provisioningEnabled:false});
 const deny=()=>Error("Agent payment setup unavailable");
 const addr=x=>{const a=getAddress(x).toLowerCase();if(a===ZeroAddress)throw deny();return a;};
@@ -32,7 +33,7 @@ export async function readAgentPaymentSetup({pool,provider,vault,agentId,session
  if((await provider.getNetwork()).chainId!==4663n||addr(await vault.getAddress())!==addr(d.vault))throw deny();
  const head=await provider.getBlock("latest");
  if(!head?.hash||!Number.isSafeInteger(head.number)||addr((await vault.agents(agentId,{blockTag:head.number})).owner)!==owner)throw deny();
- let c;
+ let c,projected;const feeReviews=[];
  try{
   c=await pool.connect();
   await c.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
@@ -40,9 +41,12 @@ export async function readAgentPaymentSetup({pool,provider,vault,agentId,session
   const legacy=await readSettlementIdentity({client:c,agentId});
   const {rows}=await c.query("SELECT job_id FROM nevo_robinhood.protocol_fee_wallet_reviews WHERE agent_id=$1 ORDER BY job_id LIMIT 51",[agentId]);
   if(rows.length>50)throw deny();
-  const feeReviews=[];
   for(const row of rows)feeReviews.push(await readJournaledFeeIdentity({client:c,jobId:row.job_id}));
   if((await provider.getBlock(head.number))?.hash!==head.hash||addr((await vault.agents(agentId)).owner)!==owner)throw deny();
-  return projectAgentPaymentSetup({agentId,owner,legacy,feeReviews,settlementPaused:true});
+  projected=projectAgentPaymentSetup({agentId,owner,legacy,feeReviews,settlementPaused:true});
  }finally{if(c){await c.query("ROLLBACK").catch(()=>{});c.release();}}
+ // Release the read-only transaction before bounded public RPC observations.
+ const feeWalletObservation=await observeReviewedFeeWallets({provider,head,feeReviews,owner,agentId});
+ if((await provider.getBlock(head.number))?.hash!==head.hash||addr((await vault.agents(agentId)).owner)!==owner)throw deny();
+ return {...projected,owner,feeWalletObservation};
 }

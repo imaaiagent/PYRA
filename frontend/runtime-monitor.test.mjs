@@ -36,17 +36,25 @@ test("expired queued/running records never become assumed failures",()=>{
  assert.deepEqual(taskCounts([row,{...row,state:"running"},{...row,state:"verified"},{...row,state:"failed"}]),{queued:1,running:1,verified:1,failed:1});
 });
 
-const live={agentId,owner,mode:"on_demand_readonly",chainId:4663,observedAt:at,blockTimestamp:at,blockNumber:123,blockHash:"0x"+"ab".repeat(32),vaultBalanceWei:"60000",operatorGasBalanceWei:"150000",gasPriceWei:"1",gasEstimateWei:"150000",gasUnitsAssumption:150000,profileStatus:"enabled",checks:"clear",blockers:[],paymentAuthorized:false,executionAuthorized:false,broadcast:false,storageWritten:false,modelCalled:false};
+const live={agentId,owner,mode:"on_demand_readonly",chainId:4663,observedAt:at,blockTimestamp:at,blockNumber:123,blockHash:"0x"+"ab".repeat(32),vaultBalanceWei:"60000",operatorAccountType:"eoa",operatorBalanceWei:"150000",legacyFundingScope:"legacy_advisory_only",capitalReserveWei:"100",gasReserveWei:"100",maxGasWei:"100",operatorGasBalanceWei:"150000",gasPriceWei:"1",gasEstimateWei:"150000",gasUnitsAssumption:150000,profileStatus:"enabled",checks:"clear",blockers:[],paymentAuthorized:false,executionAuthorized:false,broadcast:false,storageWritten:false,modelCalled:false};
 test("live observation is owner-scoped and rejects inconsistent or unsafe responses",()=>{
  assert.equal(validatedLiveObservation(live,agentId,owner),live);
  for(const invalid of [{owner:"wrong"},{agentId:"3"},{chainId:1},{paymentAuthorized:true},{executionAuthorized:true},{broadcast:true},{storageWritten:true},{modelCalled:true},{gasEstimateWei:"1"},{gasPriceWei:null},{operatorGasBalanceWei:null},{blockHash:"wrong"},{profileStatus:"paused"}])assert.throws(()=>validatedLiveObservation({...live,...invalid},agentId,owner));
- const missing={...live,operatorGasBalanceWei:null,gasPriceWei:null,gasEstimateWei:null,checks:"blocked",blockers:["gas_quote_unavailable"]};
+ const missing={...live,operatorBalanceWei:null,operatorGasBalanceWei:null,gasPriceWei:null,gasEstimateWei:null,checks:"blocked",blockers:["gas_quote_unavailable"]};
  assert.equal(validatedLiveObservation(missing,agentId,owner),missing);
 });
 test("live snapshot and chain block have independent freshness checks",()=>{
- assert.deepEqual(liveObservationFreshness(live,now),{fresh:true,label:"Funding checks clear"});
+ assert.deepEqual(liveObservationFreshness(live,now),{fresh:true,label:"Live snapshot observed"});
  assert.equal(liveObservationFreshness(live,now+31000).fresh,false);
  assert.equal(liveObservationFreshness({...live,blockTimestamp:new Date(now-601000).toISOString()},now).fresh,false);
  assert.equal(liveObservationFreshness({...live,observedAt:new Date(now+61000).toISOString()},now).fresh,false);
  assert.equal(liveObservationFreshness(null,now).fresh,false);
+});
+
+test("contract operator observations cannot be shown as gas signer funding",()=>{
+ const contract={...live,operatorAccountType:"contract",operatorGasBalanceWei:null,checks:"blocked",blockers:["legacy_operator_not_plain_eoa"]};
+ assert.equal(validatedLiveObservation(contract,agentId,owner),contract);
+ assert.throws(()=>validatedLiveObservation({...contract,operatorGasBalanceWei:"150000"},agentId,owner));
+ assert.throws(()=>validatedLiveObservation({...live,legacyFundingScope:undefined},agentId,owner));
+ assert.equal(liveObservationFreshness(contract,now).label,"Live snapshot observed");
 });

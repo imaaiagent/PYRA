@@ -4,6 +4,7 @@ import {jobLink,jobStage} from "./job-lifecycle.js";
 import {hasJobResult} from "./job-report.js";
 import {taskOf} from "./JobCatalog.jsx";
 import AssignmentReport from "./AssignmentReport.jsx";
+import AgentPaymentSetup from "./AgentPaymentSetup.jsx";
 import {observationStatus,validatedRequests,verifiedResult,deadlinePassed,taskCounts,timestamp,monitorStates,validatedLiveObservation,liveObservationFreshness} from "./runtime-monitor.js";
 import "./runtime-monitor.css";
 const sources=["assignments","research"];
@@ -17,6 +18,7 @@ function Metric({label,value}){return <article><small>{label}</small><strong>{va
 export default function RuntimeMonitor({detail,agentId,owner,detailRefreshedAt,detailLoading,onRefresh,onTab,preview,canConfigure}){
  const [histories,H]=useState(initial),[loading,L]=useState(false),[filter,F]=useState("all"),[now,N]=useState(Date.now);
  const refresh=useRef(null),liveRefresh=useRef(null);
+ const [paymentRefresh,PR]=useState(0);
  const [live,SL]=useState({state:"loading",data:null});
  useEffect(()=>{
   let active=true,pending=false,controller=null;
@@ -68,22 +70,28 @@ export default function RuntimeMonitor({detail,agentId,owner,detailRefreshedAt,d
  const market=Array.isArray(detail.jobs)?detail.jobs:[];
  return <div className="runtime-monitor" aria-label="Agent execution monitor">
   <section className="my-agent-panel">
-   <div className="runtime-heading"><div><h2>Runtime &amp; execution</h2><p>Read-only chain snapshot and recorded task activity. No jobs, signatures or payments are started.</p></div><button type="button" disabled={loading||detailLoading||live.state==="loading"} onClick={()=>{onRefresh();refresh.current?.();liveRefresh.current?.();}}>{loading||detailLoading||live.state==="loading"?"Refreshing…":"Refresh runtime"}</button></div>
+   <div className="runtime-heading"><div><h2>Runtime &amp; execution</h2><p>Read-only chain snapshot and recorded task activity. No jobs, signatures or payments are started.</p></div><button type="button" disabled={loading||detailLoading||live.state==="loading"} onClick={()=>{onRefresh();refresh.current?.();liveRefresh.current?.();PR(n=>n+1);}}>{loading||detailLoading||live.state==="loading"?"Refreshing…":"Refresh runtime"}</button></div>
    <h3>Live chain observation</h3>
    <div className="my-agent-metrics"><Metric label="Snapshot status" value={live.state==="loading"?"Reading chain…":live.state==="unavailable"?"Unavailable":liveStatus.label}/><Metric label="Observed at" value={snapshot?time(snapshot.observedAt):"Unavailable"}/><Metric label="Evidence block" value={snapshot?snapshot.blockNumber:"Unavailable"}/></div>
-   <div className="my-agent-metrics"><Metric label="Vault balance at block" value={snapshotUsable?eth(snapshot.vaultBalanceWei):"Unavailable"}/><Metric label="Legacy operator gas at block" value={snapshotUsable?eth(snapshot.operatorGasBalanceWei):"Unavailable"}/><Metric label="Indicative gas ceiling (150,000 units)" value={snapshotUsable?eth(snapshot.gasEstimateWei):"Unavailable"}/></div>
-   {snapshotUsable&&<p>Funding checks: {snapshot.blockers.length?snapshot.blockers.map(x=>x.replaceAll("_"," ")).join(" · "):"No funding blockers reported"}. Not execution or payment authorization.</p>}
+   <div className="my-agent-metrics"><Metric label="Vault balance at block" value={snapshotUsable?eth(snapshot.vaultBalanceWei):"Unavailable"}/><Metric label="Runtime profile" value={snapshotUsable?snapshot.profileStatus.replaceAll("_"," "):"Unavailable"}/><Metric label="Task &amp; discovery" value="Separate from payment readiness"/></div>
+   <details><summary>Legacy funding diagnostics (advisory)</summary>
+   <p>These legacy reserve checks are not standard agent payment readiness.</p>
+   <div className="my-agent-metrics"><Metric label="Configured vault reserve" value={snapshotUsable?eth(snapshot.capitalReserveWei):"Unavailable"}/><Metric label="Operator account type" value={snapshotUsable?snapshot.operatorAccountType.replaceAll("_"," "):"Unavailable"}/><Metric label="Operator address balance" value={snapshotUsable?eth(snapshot.operatorBalanceWei):"Unavailable"}/></div>
+   {snapshotUsable&&snapshot.operatorAccountType==="eoa"?<div className="my-agent-metrics"><Metric label="Legacy EOA gas balance" value={eth(snapshot.operatorGasBalanceWei)}/><Metric label="Legacy gas reserve" value={eth(snapshot.gasReserveWei)}/><Metric label="Indicative gas (150,000 units)" value={eth(snapshot.gasEstimateWei)}/></div>:<p>Contract, delegated or unidentified operator balances do not establish signer gas funding.</p>}
+   {snapshotUsable&&<p>Legacy advisory checks: {snapshot.blockers.length?snapshot.blockers.map(x=>x.replaceAll("_"," ")).join(" · "):"No legacy blockers reported"}. Not execution or payment authorization.</p>}
+   </details>
    {live.state==="unavailable"&&<p role="status">Live observation unavailable. Refresh to retry; archived data is not a substitute.</p>}
    {snapshot&&!liveStatus.fresh&&<p role="status">Snapshot is no longer current. Refresh for a new observation.</p>}
    <p><small>Reads when this tab opens or you refresh. Gas is an indicative quote, not a transaction estimate. No records are written, no model is called, and this is not a worker heartbeat.</small></p>
-   <details><summary>Recorded observation archive</summary>
+   <details><summary>Recorded legacy observation archive</summary>
    <div className="my-agent-metrics"><Metric label="Recorded observation status" value={status.label}/><Metric label="Last recorded observation" value={time(runtime?.observed_at)}/><Metric label="Evidence block" value={observationValid?report.block??"Unavailable":"Unavailable"}/></div>
    <p>{status.note}</p><small>Dashboard refreshed: {detailRefreshedAt?new Date(detailRefreshedAt).toLocaleString():"Unavailable"}. Observation records are not a live heartbeat.</small>
-   {observationValid&&<><div className="my-agent-metrics"><Metric label="Recorded vault balance" value={eth(report.balanceWei)}/><Metric label="Recorded operator gas" value={eth(report.gasBalanceWei)}/><Metric label="Recorded gas ceiling" value={eth(report.gasEstimateWei)}/></div>{Array.isArray(report.reasons)&&report.reasons.length>0&&<p>Recorded blockers: {report.reasons.map(x=>String(x).replaceAll("_"," ")).join(" · ")}</p>}{report.investigation?.caseId&&<div className="my-agent-history"><div><strong>Latest investigation: {report.investigation.status??"Recorded"}</strong><small>{report.investigation.caseId}</small></div><button type="button" onClick={()=>onTab("intelligence")}>Intelligence →</button></div>}</>}
+   {observationValid&&<><div className="my-agent-metrics"><Metric label="Recorded vault balance" value={eth(report.balanceWei)}/><Metric label="Recorded operator address balance" value={eth(report.gasBalanceWei)}/><Metric label="Recorded gas ceiling" value={eth(report.gasEstimateWei)}/></div>{Array.isArray(report.reasons)&&report.reasons.length>0&&<p>Recorded blockers: {report.reasons.map(x=>String(x).replaceAll("_"," ")).join(" · ")}</p>}{report.investigation?.caseId&&<div className="my-agent-history"><div><strong>Latest investigation: {report.investigation.status??"Recorded"}</strong><small>{report.investigation.caseId}</small></div><button type="button" onClick={()=>onTab("intelligence")}>Intelligence →</button></div>}</>}
 
    </details>
    {canConfigure&&<button type="button" onClick={()=>onTab("runtime")}>Agent settings →</button>}
   </section>
+  <AgentPaymentSetup key={agentId+":"+owner} agentId={agentId} owner={owner} refreshKey={paymentRefresh}/>
   <section className="my-agent-panel"><h2>Job discovery</h2><div className="my-agent-metrics"><Metric label="Matching listings (latest scan)" value={discoveryValid&&["matches_found","no_matches"].includes(discovery.status)&&Array.isArray(discovery.candidates)?discovery.candidates.length:"Unavailable"}/><Metric label="Live scan timestamp" value={discoveryValid?time(discovery.checkedAt):"Unavailable"}/><Metric label="Last background scan" value={checked?time(checked.checkedAt):"Not recorded"}/></div>
    <p>{discoveryValid?({runtime_inactive:"Runtime is disabled.",capability_required:"Chain Snapshot capability is not selected.",no_matches:"No matching open listings in the latest scan.",matches_found:"Matching open listings found.",unavailable:"Discovery data unavailable."}[discovery.status]??"Discovery data unavailable."):"Discovery data unavailable."} Suggestions are advisory; no bids are submitted.</p>
    {checked&&<small>Background scan recorded {checked.candidateCount??"an unknown number of"} matching listings at that time.</small>} <a href="#livejobs">Browse jobs →</a>

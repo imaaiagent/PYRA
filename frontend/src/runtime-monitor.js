@@ -39,6 +39,7 @@ export function validatedLiveObservation(data,agentId,owner){
  const flags=["paymentAuthorized","executionAuthorized","broadcast","storageWritten","modelCalled"];
  const nullable=v=>v===null||uintText(v);
  if(data?.agentId!==agentId||data.owner!==owner||data.mode!=="on_demand_readonly"||data.chainId!==4663||flags.some(k=>data[k]!==false)||!Number.isSafeInteger(data.blockNumber)||data.blockNumber<0||!/^0x[0-9a-f]{64}$/i.test(data.blockHash??"")||timestamp(data.observedAt)===null||timestamp(data.blockTimestamp)===null||!uintText(data.vaultBalanceWei)||!nullable(data.operatorGasBalanceWei)||!nullable(data.gasPriceWei)||!nullable(data.gasEstimateWei)||data.gasUnitsAssumption!==150000||!["enabled","paused","not_configured","unavailable"].includes(data.profileStatus)||!["blocked","clear","unavailable"].includes(data.checks)||!Array.isArray(data.blockers)||data.blockers.some(x=>typeof x!=="string"||!x.length))throw Error("Invalid live observation");
+ if(data.legacyFundingScope!=="legacy_advisory_only"||!["eoa","contract","delegated","not_configured","owner_wallet","unavailable"].includes(data.operatorAccountType)||!nullable(data.operatorBalanceWei)||!nullable(data.capitalReserveWei)||!nullable(data.gasReserveWei)||!nullable(data.maxGasWei)||(data.operatorAccountType==="eoa"?data.operatorGasBalanceWei!==data.operatorBalanceWei:data.operatorGasBalanceWei!==null)||(["not_configured","owner_wallet"].includes(data.operatorAccountType)&&data.operatorBalanceWei!==null))throw Error("Invalid legacy operator observation");
  if((data.gasPriceWei===null)!==(data.gasEstimateWei===null)||(data.gasPriceWei!==null&&(BigInt(data.gasPriceWei)===0n||BigInt(data.gasPriceWei)*150000n!==BigInt(data.gasEstimateWei)))||(data.checks==="clear"&&(data.profileStatus!=="enabled"||data.blockers.length||data.operatorGasBalanceWei===null||data.gasEstimateWei===null))||(data.checks==="blocked"&&!data.blockers.length))throw Error("Inconsistent live observation");
  return data;
 }
@@ -47,5 +48,5 @@ export function liveObservationFreshness(data,now=Date.now()){
  const at=timestamp(data.observedAt),block=timestamp(data.blockTimestamp);
  if(at===null||block===null||at>now+60000||block>now+60000)return {fresh:false,label:"Time unavailable"};
  if(now-at>90000||now-block>observationWindowMs)return {fresh:false,label:"Snapshot stale"};
- return {fresh:true,label:data.checks==="blocked"?"Funding checks blocked":data.checks==="clear"?"Funding checks clear":"Funding checks unavailable"};
+ return {fresh:true,label:"Live snapshot observed"};
 }
