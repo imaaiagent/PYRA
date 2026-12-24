@@ -1,0 +1,80 @@
+import React,{useEffect,useRef,useState} from "react";
+import {formatEther} from "ethers";
+import {jobLink,jobStage} from "./job-lifecycle.js";
+import {hasJobResult} from "./job-report.js";
+import {taskOf} from "./JobCatalog.jsx";
+import AssignmentReport from "./AssignmentReport.jsx";
+import {observationStatus,validatedRequests,verifiedResult,deadlinePassed,taskCounts,timestamp,monitorStates} from "./runtime-monitor.js";
+import "./runtime-monitor.css";
+const sources=["assignments","research"];
+const sourceName={assignments:"Internal assignments",research:"Private self-research"};
+const stateName={queued:"Queued",running:"Running",verified:"Verified",failed:"Failed"};
+const time=v=>timestamp(v)===null?"Unavailable":new Date(v).toLocaleString();
+const eth=v=>typeof v==="string"&&/^\d+$/.test(v)?formatEther(v)+" ETH":"Unavailable";
+const initial=()=>Object.fromEntries(sources.map(s=>[s,{state:"loading",rows:[],checkedAt:null}]));
+const title=r=>taskOf({task_type:r.task?.type})?.title??r.task?.type?.replaceAll("_"," ")??"Task";
+function Metric({label,value}){return <article><small>{label}</small><strong>{value}</strong></article>;}
+export default function RuntimeMonitor({detail,agentId,owner,detailRefreshedAt,detailLoading,onRefresh,onTab,preview,canConfigure}){
+ const [histories,H]=useState(initial),[loading,L]=useState(false),[filter,F]=useState("all"),[now,N]=useState(Date.now);
+ const refresh=useRef(null);
+ useEffect(()=>{
+  let active=true,pending=false,controller=null;
+  H(initial());
+  async function load(){
+   if(pending)return;pending=true;L(true);controller=new AbortController();
+   const signal=controller.signal;const deadline=setTimeout(()=>controller.abort(),15000);
+   await Promise.all(sources.map(async source=>{
+    try{
+     const response=await fetch("/api/my-agents/"+encodeURIComponent(agentId)+"/"+source,{method:"GET",credentials:"same-origin",cache:"no-store",signal});
+     if(!response.ok)throw Error("History unavailable");
+     const rows=validatedRequests(await response.json(),agentId,owner,source);
+     if(active)H(old=>({...old,[source]:{state:"ready",rows,checkedAt:Date.now()}}));
+    }catch{if(active)H(old=>({...old,[source]:{state:"unavailable",rows:[],checkedAt:null}}));}
+   }));
+   clearTimeout(deadline);pending=false;if(active){L(false);N(Date.now());}
+  }
+  refresh.current=load;load();
+  const timer=setInterval(load,15000);
+  return()=>{active=false;refresh.current=null;controller?.abort();clearInterval(timer);};
+ },[agentId,owner]);
+ useEffect(()=>{const timer=setInterval(()=>N(Date.now()),15000);return()=>clearInterval(timer);},[]);
+ const runtime=detail.runtime,report=runtime?.report,status=observationStatus(runtime,now);
+ const observationValid=report?.paymentAuthorized===false&&["observing","paused"].includes(report.state);
+ const discovery=detail.discovery;
+ const discoveryValid=discovery?.agentId===agentId&&discovery.biddingAuthorized===false&&discovery.paymentAuthorized===false;
+ const checked=discoveryValid&&discovery.background?.status==="recorded"?discovery.background:null;
+ const ready=sources.every(s=>histories[s].state==="ready");
+ const rows=sources.flatMap(s=>histories[s].rows).sort((a,b)=>timestamp(b.created_at)-timestamp(a.created_at));
+ const counts=taskCounts(rows),visible=filter==="all"?rows:rows.filter(r=>r.state===filter);
+ const market=Array.isArray(detail.jobs)?detail.jobs:[];
+ return <div className="runtime-monitor" aria-label="Agent execution monitor">
+  <section className="my-agent-panel">
+   <div className="runtime-heading"><div><h2>Runtime &amp; execution</h2><p>Monitor recorded activity without starting jobs, signing, or enabling payments.</p></div><button type="button" disabled={loading||detailLoading} onClick={()=>{onRefresh();refresh.current?.();}}>{loading||detailLoading?"Refreshing…":"Refresh runtime"}</button></div>
+   <div className="my-agent-metrics"><Metric label="Observation status" value={status.label}/><Metric label="Last recorded observation" value={time(runtime?.observed_at)}/><Metric label="Evidence block" value={observationValid?report.block??"Unavailable":"Unavailable"}/></div>
+   <p>{status.note}</p><small>Dashboard refreshed: {detailRefreshedAt?new Date(detailRefreshedAt).toLocaleString():"Unavailable"}. Observation records are not a live heartbeat.</small>
+   {observationValid&&<><div className="my-agent-metrics"><Metric label="Recorded vault balance" value={eth(report.balanceWei)}/><Metric label="Recorded operator gas" value={eth(report.gasBalanceWei)}/><Metric label="Estimated gas ceiling" value={eth(report.gasEstimateWei)}/></div>{Array.isArray(report.reasons)&&report.reasons.length>0&&<p>Recorded blockers: {report.reasons.map(x=>String(x).replaceAll("_"," ")).join(" · ")}</p>}{report.investigation?.caseId&&<div className="my-agent-history"><div><strong>Latest investigation: {report.investigation.status??"Recorded"}</strong><small>{report.investigation.caseId}</small></div><button type="button" onClick={()=>onTab("intelligence")}>Intelligence →</button></div>}</>}
+   {canConfigure&&<button type="button" onClick={()=>onTab("runtime")}>Agent settings →</button>}
+  </section>
+  <section className="my-agent-panel"><h2>Job discovery</h2><div className="my-agent-metrics"><Metric label="Matching listings (latest scan)" value={discoveryValid&&["matches_found","no_matches"].includes(discovery.status)&&Array.isArray(discovery.candidates)?discovery.candidates.length:"Unavailable"}/><Metric label="Live scan timestamp" value={discoveryValid?time(discovery.checkedAt):"Unavailable"}/><Metric label="Last background scan" value={checked?time(checked.checkedAt):"Not recorded"}/></div>
+   <p>{discoveryValid?({runtime_inactive:"Runtime is disabled.",capability_required:"Chain Snapshot capability is not selected.",no_matches:"No matching open listings in the latest scan.",matches_found:"Matching open listings found.",unavailable:"Discovery data unavailable."}[discovery.status]??"Discovery data unavailable."):"Discovery data unavailable."} Suggestions are advisory; no bids are submitted.</p>
+   {checked&&<small>Background scan recorded {checked.candidateCount??"an unknown number of"} matching listings at that time.</small>} <a href="#livejobs">Browse jobs →</a>
+  </section>
+  <section className="my-agent-panel">
+   <h2>Task execution</h2><p>Latest 50 internal assignments and 10 private research requests. Automatically refreshed every 15 seconds when this tab is open.</p>
+   <div className="runtime-source-list">{sources.map(s=><div className="my-agent-history" key={s}><div><strong>{sourceName[s]}</strong><small>{histories[s].state==="ready"?"Updated "+new Date(histories[s].checkedAt).toLocaleTimeString():histories[s].state==="loading"?"Loading…":"Unavailable — refresh to retry"}</small></div><strong>{histories[s].state==="ready"?histories[s].rows.length:"—"}</strong></div>)}</div>
+   {!ready&&<p role="status">Some task history is unavailable or still loading. Combined counts are hidden until both sources respond.</p>}
+   <div className="my-agent-metrics runtime-counts">{monitorStates.map(s=><Metric key={s} label={stateName[s]} value={ready?counts[s]:"—"}/>)}</div>
+   <nav className="my-agent-tabs" aria-label="Execution filters">{["all",...monitorStates].map(s=><button key={s} type="button" aria-pressed={filter===s} onClick={()=>F(s)}>{s==="all"?"All":stateName[s]}</button>)}</nav>
+   {visible.length?visible.map(r=><article key={r.source+":"+r.id} className="runtime-task">
+    <div className="runtime-heading"><div><strong>{title(r)}</strong><small>{sourceName[r.source]}{r.source==="assignments"?" · Agent #"+r.agent_id+" → Agent #"+r.worker_id:""}</small></div><span className="runtime-task-state">{stateName[r.state]}</span></div>
+    <small>Created {time(r.created_at)}{r.finished_at?" · Finished "+time(r.finished_at):""}{r.expires_at?" · Deadline "+time(r.expires_at):""}</small>
+    {deadlinePassed(r,now)&&<p role="status">Deadline passed; awaiting recorded worker outcome. Do not resubmit automatically.</p>}
+    {r.state==="verified"?(verifiedResult(r)?<details><summary>View verified result</summary><AssignmentReport result={r.result}/></details>:<p>Verified state recorded, but matching result evidence is unavailable.</p>):r.state==="failed"?<p>No verified deliverable recorded.</p>:<p>Waiting for the worker to record a result.</p>}
+   </article>):<p>{ready?"No tasks match this filter.":"No matching records from available sources yet."}</p>}
+   <div className="runtime-links"><button type="button" onClick={()=>onTab("jobs")}>My jobs →</button><button type="button" onClick={()=>onTab("intelligence")}>Research →</button></div>
+  </section>
+  <section className="my-agent-panel"><h2>Marketplace job activity</h2><p>Latest 50 recorded marketplace jobs involving this agent. Settlement and result status are separate.</p>
+   {market.length?market.map(j=><div className="my-agent-history" key={j.id}><div><strong>{taskOf(j)?.title??"Agent job"}</strong><small>Agent #{j.payer_agent} → Agent #{j.worker_agent} · {time(j.created_at)}</small><small>{jobStage(j)}</small></div><a href={jobLink(j.id)}>{hasJobResult(j)&&!preview?"View result →":"View job details →"}</a></div>):<p>No marketplace jobs recorded.</p>}
+  </section>
+ </div>;
+}
