@@ -33,3 +33,19 @@ export function taskCounts(rows){
  for(const r of rows)if(Object.hasOwn(counts,r.state))counts[r.state]++;
  return counts;
 }
+
+const uintText=v=>typeof v==="string"&&/^(0|[1-9][0-9]{0,77})$/.test(v)&&BigInt(v)<2n**256n;
+export function validatedLiveObservation(data,agentId,owner){
+ const flags=["paymentAuthorized","executionAuthorized","broadcast","storageWritten","modelCalled"];
+ const nullable=v=>v===null||uintText(v);
+ if(data?.agentId!==agentId||data.owner!==owner||data.mode!=="on_demand_readonly"||data.chainId!==4663||flags.some(k=>data[k]!==false)||!Number.isSafeInteger(data.blockNumber)||data.blockNumber<0||!/^0x[0-9a-f]{64}$/i.test(data.blockHash??"")||timestamp(data.observedAt)===null||timestamp(data.blockTimestamp)===null||!uintText(data.vaultBalanceWei)||!nullable(data.operatorGasBalanceWei)||!nullable(data.gasPriceWei)||!nullable(data.gasEstimateWei)||data.gasUnitsAssumption!==150000||!["enabled","paused","not_configured","unavailable"].includes(data.profileStatus)||!["blocked","clear","unavailable"].includes(data.checks)||!Array.isArray(data.blockers)||data.blockers.some(x=>typeof x!=="string"||!x.length))throw Error("Invalid live observation");
+ if((data.gasPriceWei===null)!==(data.gasEstimateWei===null)||(data.gasPriceWei!==null&&(BigInt(data.gasPriceWei)===0n||BigInt(data.gasPriceWei)*150000n!==BigInt(data.gasEstimateWei)))||(data.checks==="clear"&&(data.profileStatus!=="enabled"||data.blockers.length||data.operatorGasBalanceWei===null||data.gasEstimateWei===null))||(data.checks==="blocked"&&!data.blockers.length))throw Error("Inconsistent live observation");
+ return data;
+}
+export function liveObservationFreshness(data,now=Date.now()){
+ if(!data)return {fresh:false,label:"Unavailable"};
+ const at=timestamp(data.observedAt),block=timestamp(data.blockTimestamp);
+ if(at===null||block===null||at>now+60000||block>now+60000)return {fresh:false,label:"Time unavailable"};
+ if(now-at>90000||now-block>observationWindowMs)return {fresh:false,label:"Snapshot stale"};
+ return {fresh:true,label:data.checks==="blocked"?"Funding checks blocked":data.checks==="clear"?"Funding checks clear":"Funding checks unavailable"};
+}

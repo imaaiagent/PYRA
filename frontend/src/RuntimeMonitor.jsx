@@ -4,7 +4,7 @@ import {jobLink,jobStage} from "./job-lifecycle.js";
 import {hasJobResult} from "./job-report.js";
 import {taskOf} from "./JobCatalog.jsx";
 import AssignmentReport from "./AssignmentReport.jsx";
-import {observationStatus,validatedRequests,verifiedResult,deadlinePassed,taskCounts,timestamp,monitorStates} from "./runtime-monitor.js";
+import {observationStatus,validatedRequests,verifiedResult,deadlinePassed,taskCounts,timestamp,monitorStates,validatedLiveObservation,liveObservationFreshness} from "./runtime-monitor.js";
 import "./runtime-monitor.css";
 const sources=["assignments","research"];
 const sourceName={assignments:"Internal assignments",research:"Private self-research"};
@@ -16,7 +16,26 @@ const title=r=>taskOf({task_type:r.task?.type})?.title??r.task?.type?.replaceAll
 function Metric({label,value}){return <article><small>{label}</small><strong>{value}</strong></article>;}
 export default function RuntimeMonitor({detail,agentId,owner,detailRefreshedAt,detailLoading,onRefresh,onTab,preview,canConfigure}){
  const [histories,H]=useState(initial),[loading,L]=useState(false),[filter,F]=useState("all"),[now,N]=useState(Date.now);
- const refresh=useRef(null);
+ const refresh=useRef(null),liveRefresh=useRef(null);
+ const [live,SL]=useState({state:"loading",data:null});
+ useEffect(()=>{
+  let active=true,pending=false,controller=null;
+  SL({state:"loading",data:null});
+  async function load(){
+   if(pending)return;pending=true;SL(old=>({...old,state:"loading"}));controller=new AbortController();const deadline=setTimeout(()=>controller.abort(),15000);
+   try{
+    const response=await fetch("/api/my-agents/"+encodeURIComponent(agentId)+"/runtime-observation",{method:"GET",credentials:"same-origin",cache:"no-store",signal:controller.signal});
+    if(!response.ok)throw Error("Observation unavailable");
+    const data=validatedLiveObservation(await response.json(),agentId,owner);
+    if(active)SL({state:"ready",data});
+   }catch{if(active)SL({state:"unavailable",data:null});}
+   finally{clearTimeout(deadline);pending=false;if(active)N(Date.now());}
+  }
+  liveRefresh.current=load;load();
+  return()=>{active=false;liveRefresh.current=null;controller?.abort();};
+ },[agentId,owner]);
+ const snapshot=live.data?.agentId===agentId&&live.data?.owner===owner?live.data:null;
+ const liveStatus=liveObservationFreshness(snapshot,now),snapshotUsable=liveStatus.fresh&&live.state==="ready";
  useEffect(()=>{
   let active=true,pending=false,controller=null;
   H(initial());
@@ -49,10 +68,20 @@ export default function RuntimeMonitor({detail,agentId,owner,detailRefreshedAt,d
  const market=Array.isArray(detail.jobs)?detail.jobs:[];
  return <div className="runtime-monitor" aria-label="Agent execution monitor">
   <section className="my-agent-panel">
-   <div className="runtime-heading"><div><h2>Runtime &amp; execution</h2><p>Monitor recorded activity without starting jobs, signing, or enabling payments.</p></div><button type="button" disabled={loading||detailLoading} onClick={()=>{onRefresh();refresh.current?.();}}>{loading||detailLoading?"Refreshing…":"Refresh runtime"}</button></div>
-   <div className="my-agent-metrics"><Metric label="Observation status" value={status.label}/><Metric label="Last recorded observation" value={time(runtime?.observed_at)}/><Metric label="Evidence block" value={observationValid?report.block??"Unavailable":"Unavailable"}/></div>
+   <div className="runtime-heading"><div><h2>Runtime &amp; execution</h2><p>Read-only chain snapshot and recorded task activity. No jobs, signatures or payments are started.</p></div><button type="button" disabled={loading||detailLoading||live.state==="loading"} onClick={()=>{onRefresh();refresh.current?.();liveRefresh.current?.();}}>{loading||detailLoading||live.state==="loading"?"Refreshing…":"Refresh runtime"}</button></div>
+   <h3>Live chain observation</h3>
+   <div className="my-agent-metrics"><Metric label="Snapshot status" value={live.state==="loading"?"Reading chain…":live.state==="unavailable"?"Unavailable":liveStatus.label}/><Metric label="Observed at" value={snapshot?time(snapshot.observedAt):"Unavailable"}/><Metric label="Evidence block" value={snapshot?snapshot.blockNumber:"Unavailable"}/></div>
+   <div className="my-agent-metrics"><Metric label="Vault balance at block" value={snapshotUsable?eth(snapshot.vaultBalanceWei):"Unavailable"}/><Metric label="Legacy operator gas at block" value={snapshotUsable?eth(snapshot.operatorGasBalanceWei):"Unavailable"}/><Metric label="Indicative gas ceiling (150,000 units)" value={snapshotUsable?eth(snapshot.gasEstimateWei):"Unavailable"}/></div>
+   {snapshotUsable&&<p>Funding checks: {snapshot.blockers.length?snapshot.blockers.map(x=>x.replaceAll("_"," ")).join(" · "):"No funding blockers reported"}. Not execution or payment authorization.</p>}
+   {live.state==="unavailable"&&<p role="status">Live observation unavailable. Refresh to retry; archived data is not a substitute.</p>}
+   {snapshot&&!liveStatus.fresh&&<p role="status">Snapshot is no longer current. Refresh for a new observation.</p>}
+   <p><small>Reads when this tab opens or you refresh. Gas is an indicative quote, not a transaction estimate. No records are written, no model is called, and this is not a worker heartbeat.</small></p>
+   <details><summary>Recorded observation archive</summary>
+   <div className="my-agent-metrics"><Metric label="Recorded observation status" value={status.label}/><Metric label="Last recorded observation" value={time(runtime?.observed_at)}/><Metric label="Evidence block" value={observationValid?report.block??"Unavailable":"Unavailable"}/></div>
    <p>{status.note}</p><small>Dashboard refreshed: {detailRefreshedAt?new Date(detailRefreshedAt).toLocaleString():"Unavailable"}. Observation records are not a live heartbeat.</small>
-   {observationValid&&<><div className="my-agent-metrics"><Metric label="Recorded vault balance" value={eth(report.balanceWei)}/><Metric label="Recorded operator gas" value={eth(report.gasBalanceWei)}/><Metric label="Estimated gas ceiling" value={eth(report.gasEstimateWei)}/></div>{Array.isArray(report.reasons)&&report.reasons.length>0&&<p>Recorded blockers: {report.reasons.map(x=>String(x).replaceAll("_"," ")).join(" · ")}</p>}{report.investigation?.caseId&&<div className="my-agent-history"><div><strong>Latest investigation: {report.investigation.status??"Recorded"}</strong><small>{report.investigation.caseId}</small></div><button type="button" onClick={()=>onTab("intelligence")}>Intelligence →</button></div>}</>}
+   {observationValid&&<><div className="my-agent-metrics"><Metric label="Recorded vault balance" value={eth(report.balanceWei)}/><Metric label="Recorded operator gas" value={eth(report.gasBalanceWei)}/><Metric label="Recorded gas ceiling" value={eth(report.gasEstimateWei)}/></div>{Array.isArray(report.reasons)&&report.reasons.length>0&&<p>Recorded blockers: {report.reasons.map(x=>String(x).replaceAll("_"," ")).join(" · ")}</p>}{report.investigation?.caseId&&<div className="my-agent-history"><div><strong>Latest investigation: {report.investigation.status??"Recorded"}</strong><small>{report.investigation.caseId}</small></div><button type="button" onClick={()=>onTab("intelligence")}>Intelligence →</button></div>}</>}
+
+   </details>
    {canConfigure&&<button type="button" onClick={()=>onTab("runtime")}>Agent settings →</button>}
   </section>
   <section className="my-agent-panel"><h2>Job discovery</h2><div className="my-agent-metrics"><Metric label="Matching listings (latest scan)" value={discoveryValid&&["matches_found","no_matches"].includes(discovery.status)&&Array.isArray(discovery.candidates)?discovery.candidates.length:"Unavailable"}/><Metric label="Live scan timestamp" value={discoveryValid?time(discovery.checkedAt):"Unavailable"}/><Metric label="Last background scan" value={checked?time(checked.checkedAt):"Not recorded"}/></div>

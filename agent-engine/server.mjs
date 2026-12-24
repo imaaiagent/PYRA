@@ -20,6 +20,7 @@ import {capabilityDirectory,getCapability} from "./capability-registry.mjs";
 import {tokenResearchPilotEnabled} from "./token-research-pilot.mjs";
 import {walletReportPilotEnabled,walletReportPaymentEnabled} from "./wallet-report-pilot.mjs";
 import {ownedAgent,ownerDirectory,ownerDetail} from "./owner-dashboard.mjs";
+import {readRuntimeObservation} from "./runtime-readonly-observation.mjs";
 import {readManualPrivyReview,saveManualPrivyReview,installManualPrivyReviewSchema} from "./standard-privy-manual-review.mjs";
 import {installPrivyConsentSchema} from "./standard-privy-consent-schema.mjs";
 import {installPrivyExecutionSchema} from "./standard-privy-execution-schema.mjs";
@@ -327,6 +328,15 @@ http.createServer(async(req,res)=>{
     x.consent.payer!==consentRoute[1]||x.consent.expiresAt!==x.deadline||!Number.isSafeInteger(x.deadline))return send(400,{error:"Invalid consent request"});
    return send(200,await saveLockedPrivyProductionConsent({pool,provider:rpc,sessionOwner:owner,consent:x.consent,deadline:x.deadline,epoch:x.epoch,evidenceDigest:x.evidenceDigest,signature:x.signature}));
   }catch{return send(403,{error:"Consent unavailable or rejected. No payment executed."});}
+ }
+ const observationRoute=/^\/my-agents\/([1-9][0-9]{0,77})\/runtime-observation$/.exec(req.url);
+ if(observationRoute){
+  if(req.method!=="GET")return send(405,{error:"Read-only runtime observation"});
+  if(!authorized(req.headers.authorization))return send(401,{error:"Unauthorized"});
+  if(!pool)return send(503,{error:"Database unavailable"});
+  const owner=req.headers["x-nevo-owner"];
+  if(typeof owner!=="string"||!/^0x[0-9a-f]{40}$/.test(owner))return send(401,{error:"Owner required"});
+  try{const result=await readRuntimeObservation({pool,provider:rpc,vault,owner,agentId:observationRoute[1]});return result?send(200,result):send(404,{error:"Agent not found"});}catch{return send(503,{error:"Runtime observation unavailable"});}
  }
  const ownerRoute=/^\/my-agents(?:\/([1-9][0-9]{0,77}))?$/.exec(req.url);
  if(req.method==="GET"&&ownerRoute){
