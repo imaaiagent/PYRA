@@ -25,7 +25,19 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
  const publicPreview=process.env.NEVOCOPS_PUBLIC_PREVIEW==="true";
  if(url.pathname==="/api/access-mode"&&req.method==="GET")return send(200,{mode:publicPreview?"public_preview":"pilot"});
  if(/^\/api\/auth\/(?:challenge|verify|session|logout)$/.test(url.pathname)){if(!allowed(req.method))return send(429,{error:"Rate limited"});return await walletAuth(req,res,send,url.pathname);}
- if(/^\/api\/settlement-preview\/[0-9a-f-]{36}$/.test(url.pathname)&&req.method==="GET"){
+ if(/^\/api\/fee-recovery-authorization\/[0-9a-f-]{36}$/.test(url.pathname)&&["GET","POST"].includes(req.method)){
+  const owner=sessionOwner(req);if(!owner)return send(401,{error:"Sign first"});
+  if(process.env.VERION_FEE_RECOVERY_AUTHORIZATION_ENABLED!=="true"&&process.env.VERION_VERSIONED_AUTHORIZATION_ENABLED!=="true")return send(404,{error:"Recovery authorization unavailable"});
+  if(!base||!token)return send(503,{error:"Not configured"});if(!allowed(req.method))return send(429,{error:"Rate limited"});
+  let body;
+  if(req.method==="POST"){
+   if(!/^application\/json(?:\s*;|$)/i.test(req.headers["content-type"]||""))return send(415,{error:"JSON required"});
+   body="";for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>2048)return send(413,{error:"Too large"});}
+  }
+  const upstream=await fetch(base+url.pathname.slice(4),{method:req.method,headers:{Authorization:"Bearer "+token,"X-Nevo-Owner":owner,"Content-Type":"application/json"},body,signal:AbortSignal.timeout(25000),redirect:"error",cache:"no-store"});
+  return send(upstream.status,await upstream.json());
+ }
+ if(/^\/api\/(?:settlement-preview|fee-recovery-status|fee-recovery-preview)\/[0-9a-f-]{36}$/.test(url.pathname)&&req.method==="GET"){
  const owner=sessionOwner(req);if(!owner)return send(401,{error:"Sign first"});
  if(!base||!token)return send(503,{error:"Not configured"});if(!allowed(req.method))return send(429,{error:"Rate limited"});
  const upstream=await fetch(base+url.pathname.slice(4),{headers:{Authorization:"Bearer "+token,"X-Nevo-Owner":owner},signal:AbortSignal.timeout(15000),redirect:"error",cache:"no-store"});return send(upstream.status,await upstream.json());
@@ -46,8 +58,10 @@ http.createServer({requestTimeout:20000,headersTimeout:10000,maxHeaderSize:8192}
  let body="";for await(const chunk of req){body+=chunk;if(Buffer.byteLength(body)>4096)return send(413,{error:"Too large"});}
  const upstream=await fetch(base+url.pathname.slice(4),{method:"POST",headers:{Authorization:"Bearer "+token,"X-Nevo-Owner":owner,"Content-Type":"application/json"},body,signal:AbortSignal.timeout(25000),redirect:"error",cache:"no-store"});return send(upstream.status,await upstream.json());
  }
- const enrollmentRoute=/^\/api\/my-agents\/([1-9][0-9]{0,77})\/(?:capabilities|research|assignments|market-automation|gas-wallet-review|privy-job-consent)$/.exec(url.pathname);
+ const enrollmentRoute=/^\/api\/my-agents\/([1-9][0-9]{0,77})\/(?:capabilities|research|assignments|market-automation|gas-wallet-review|privy-job-consent|payment-setup|runtime-observation)$/.exec(url.pathname);
  if(enrollmentRoute&&["GET","POST"].includes(req.method)){
+  if(url.pathname.endsWith("/payment-setup")&&req.method!=="GET")return send(405,{error:"Read-only payment setup"});
+  if(url.pathname.endsWith("/runtime-observation")&&req.method!=="GET")return send(405,{error:"Read-only runtime observation"});
   const owner=sessionOwner(req);if(!owner)return send(401,{error:"Sign first"});
   if(url.pathname.endsWith("/privy-job-consent")&&process.env.STANDARD_PRIVY_CONSENT_UI_ENABLED!=="true")return send(404,{error:"Consent unavailable"});
   if(req.method==="POST"&&url.pathname.endsWith("/assignments")&&process.env.ASSIGNMENT_PILOT_ENABLED!=="true")return send(403,{error:"Assignment pilot disabled"});

@@ -32,3 +32,16 @@ test("intermediary renewal is read-only effect recovery, requiring exact owner, 
  assert.deepEqual(verifyRenewalReceiptEffect(input),{status:"router_effect_observed",directTransactionMatches:false,paymentAuthorized:false});
  for(const change of [{actual:{...actual,from:plan.verifier}},{actual:{...actual,value:1n}},{receipt:{...receipt,status:0}},{receipt:{...receipt,logs:[]}},{receipt:{...receipt,logs:logs.map(l=>({...l,address:actual.to}))}},{expectedEpoch:"3"},{plan:{...plan,workers:["3"]}},{plan:{...plan,transactions:base.transactions}}])assert.throws(()=>verifyRenewalReceiptEffect({...input,...change}));
 });
+
+test("expired same-scope policy renews in a single owner transaction without revocation or escrow changes",()=>{
+ const amount=parseEther("0.00001"),plan=buildRouterPolicyPlan({...args,agentId:"2",recipients:["1"],max:"0.00001",daily:"0.00001",total:"0.00001"});
+ const terms={verifier:plan.verifier,maxPayment:amount,dailyLimit:amount,totalLimit:amount,expiresAt:999n};
+ const policy={owner:plan.owner,epoch:5n,terms};
+ const x={plan,agent:{owner:plan.owner,operator:plan.router,balance:amount,maxPayment:amount,dailyLimit:amount,day:0n,spent:0n},policy,gasPolicy:{relayer:ZeroAddress,bounty:0n,totalLimit:0n,spent:0n},escrow:5000000000000n,timestamp:1000};
+ const p=buildExistingRouterRenewal(x);
+ assert.equal(p.mode,"existing_router_renewal");assert.equal(p.expectedEpoch,"5");assert.equal(p.paymentAuthorized,false);assert.deepEqual(p.transactions,[plan.transactions[0]]);assert.equal(p.transactions[0].value,"0x0");
+ for(const change of [{expiresAt:1001n},{expiresAt:0n},{verifier:args.vault},{maxPayment:1n},{dailyLimit:1n},{totalLimit:1n}])assert.throws(()=>buildExistingRouterRenewal({...x,policy:{...policy,terms:{...terms,...change}}}));
+ assert.throws(()=>buildExistingRouterRenewal({...x,policy:{...policy,owner:args.router}}));
+ assert.throws(()=>buildExistingRouterRenewal({...x,gasPolicy:{...x.gasPolicy,bounty:1n}}));
+ assert.throws(()=>buildExistingRouterRenewal({...x,agent:{...x.agent,spent:1n}}));
+});

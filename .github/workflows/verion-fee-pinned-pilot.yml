@@ -1,17 +1,32 @@
 name: VERION pinned fee pilot candidate
 on:
   push:
-    branches: [verion-fee-pilot-payment-window-review, verion-fee-pilot-verifier-window-review]
+    branches: [verion-fee-pilot-payment-window-review, verion-fee-pilot-verifier-window-review, verion-fee-expiry-recovery-review]
 permissions:
   contents: read
 jobs:
   isolated-release-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: fixture
+          POSTGRES_PASSWORD: fixture
+          POSTGRES_DB: verion_coordination_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U fixture -d verion_coordination_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       SETTLEMENT_PAUSED: "true"
       PAYMENT_EXECUTION_ENABLED: "false"
       SETTLEMENT_EXECUTION_ENABLED: "false"
+      VERION_COORDINATION_TEST_DATABASE_URL: "postgresql://fixture:fixture@127.0.0.1:5432/verion_coordination_test"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -19,7 +34,13 @@ jobs:
           node-version: 22
       - run: npm install --ignore-scripts --no-audit --no-fund
         working-directory: agent-engine
-      - run: node --test protocol-fee-authorization-preview.test.mjs protocol-fee-verifier-handoff.test.mjs protocol-fee-one-shot-pilot.test.mjs protocol-fee-live-review.test.mjs protocol-fee-exact-quote.test.mjs protocol-fee-reservation.test.mjs protocol-fee-release.test.mjs protocol-fee-reward-budget.test.mjs protocol-fee-wallet-binding.test.mjs protocol-fee-pilot-preflight.test.mjs
+      - run: node --test protocol-fee-job-authorization.test.mjs protocol-fee-recovery-status.test.mjs protocol-fee-coordination.test.mjs protocol-fee-expiry-observation.test.mjs protocol-fee-authorization-preview.test.mjs protocol-fee-verifier-handoff.test.mjs protocol-fee-one-shot-pilot.test.mjs protocol-fee-live-review.test.mjs protocol-fee-exact-quote.test.mjs protocol-fee-reservation.test.mjs protocol-fee-release.test.mjs protocol-fee-reward-budget.test.mjs protocol-fee-wallet-binding.test.mjs protocol-fee-pilot-preflight.test.mjs runtime-readonly-observation.test.mjs fee-wallet-readonly-observation.test.mjs
         working-directory: agent-engine
       - run: node --input-type=module -e 'await import("./protocol-fee-operator.mjs"); await import("./protocol-fee-role-audit.mjs"); await import("./protocol-fee-pilot-preflight.mjs"); console.log("Explicit CLI modules import without startup side effects")'
         working-directory: agent-engine
+      - run: node --check server.mjs && node --check payment-worker.mjs && node --check queue.mjs
+        working-directory: agent-engine
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: frontend
+      - run: npm run build && node --check serve.mjs
+        working-directory: frontend

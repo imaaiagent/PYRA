@@ -24,16 +24,23 @@ export function buildRouterPolicyPlan({agentId,owner,router,vault,verifier,max,d
  return {agentId,owner,router,vault,verifier,workers,max,daily,total,expiresAt,paymentAuthorized:false,gasPlan,transactions};
 }
 
- // Restricted renewal of a revoked Agent #2 policy on the existing router.
+ // Restricted renewal of a revoked or expired Agent #2 policy on the existing router.
  // Existing vault allowance remains unchanged; no legacy bounty or funding.
  export function buildExistingRouterRenewal({plan,agent,policy,gasPolicy,escrow,timestamp}){
+ const priorOwner=getAddress(policy.owner),revoked=priorOwner===ZeroAddress;
+ const prior=policy.terms;
+ const expiredSameScope=!revoked&&priorOwner===addr(plan.owner)&&
+  typeof prior?.expiresAt==="bigint"&&prior.expiresAt>0n&&prior.expiresAt<=BigInt(timestamp)&&
+  addr(prior.verifier)===addr(plan.verifier)&&prior.maxPayment===parseEther(plan.max)&&
+  prior.dailyLimit===parseEther(plan.daily)&&prior.totalLimit===parseEther(plan.total);
+
  if(plan.agentId!=="2"||plan.workers.length!==1||plan.workers[0]!=="1"||plan.gasPlan||
  parseEther(plan.max)!==parseEther(plan.daily)||parseEther(plan.max)!==parseEther(plan.total)||
  plan.expiresAt-timestamp>86400||plan.expiresAt<=timestamp||
  addr(agent.owner)!==addr(plan.owner)||addr(agent.operator)!==addr(plan.router)||
- getAddress(policy.owner)!==ZeroAddress||policy.epoch<1n||
+ (!revoked&&!expiredSameScope)||policy.epoch<1n||
  getAddress(gasPolicy.relayer)!==ZeroAddress||gasPolicy.bounty!==0n||gasPolicy.totalLimit!==0n||gasPolicy.spent!==0n||
- escrow!==5000000000000n)throw Error("Existing-router renewal requires a revoked policy, one recipient, equal caps and disabled legacy gas");
+ escrow!==5000000000000n)throw Error("Existing-router renewal requires a revoked policy or an expired same-scope policy, one recipient, equal caps and disabled legacy gas");
  const amount=parseEther(plan.max),used=agent.day===BigInt(timestamp)/86400n?agent.spent:0n;
  if(agent.balance<amount||agent.maxPayment<amount||agent.dailyLimit<used+amount)throw Error("Existing vault allowance insufficient");
  return {...plan,mode:"existing_router_renewal",currentOperator:agent.operator,expectedEpoch:String(policy.epoch),gasBalanceWei:String(escrow),transactions:[plan.transactions[0]],paymentAuthorized:false};
